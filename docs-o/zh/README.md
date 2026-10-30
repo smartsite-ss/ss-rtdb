@@ -49,6 +49,7 @@
 | 09 | [开发者指南](./09-developer-guide.md) | 仓库结构、测试、基准、贡献方式 |
 | 10 | [Smart Site 数据模拟客户端](./10-smart-site-demo.md) | 按真实 Smart Site 标签向服务写入模拟实时数据（联调 / 压测 / 验收） |
 | 11 | [存储格式与写入路径（细化设计）](./11-segment-format.md) | 理解段文件物理布局、块编码与 CRC、写入链路、WAL 与恢复的底层细节 |
+| 12 | [立项逻辑：为什么自研 ss-rtdb](./12-product-rationale.md) | 了解产品动因、选型方法与边界；含在线体验入口 https://smartsite.top:8081/admin/ |
 
 新用户建议按 **01 → 03 → 04** 阅读；运维人员建议按 **02 → 08** 阅读。
 
@@ -176,6 +177,7 @@ Apache License 2.0。每个源文件都带有标准 Apache-2.0 文件头；提�
 
 | 日期 | 变更 | 处理模型 |
 | ---- | ---- | -------- |
+| 2026-10-30 | 文档索引新增 12 — 立项逻辑：为什么自研 ss-rtdb（含在线体验入口；由 `docs-e/80-宣传` 迁入并改为 docs-o 内的交叉引用） | Hy4-preview |
 | 2026-10-17 | 创建中文文档索引；补齐 09 开发者指南链接，修正许可章节引用 | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 文档索引新增 10 — Smart Site 数据模拟客户端 | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 快速上手补充控制台登录（首启默认管理员 `admin` / `ss-rtdb`）与 `POST /api/v1/auth/login` 示例 | DeepSeek-V4.1-Flash |
