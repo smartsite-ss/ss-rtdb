@@ -126,6 +126,9 @@ const userInitial = computed(() => (sessionUser.value?.username ?? '?').slice(0,
  */
 const apiDocsUrl = computed(() => `${normalizeApiBaseUrl(appliedSettings.value.apiBaseUrl)}/api/docs`);
 
+/** Companion SCADA (组态平台) console on the same site; the top bar keeps a prominent jump to it */
+const SMART_SCADA_URL = 'http://smartsite.top:8080';
+
 const loginNoticeText = computed(() =>
   authNotice.value === null ? '' : t(authNotice.value.key, authNotice.value.params),
 );
@@ -369,6 +372,15 @@ onUnmounted(() => {
           <p>{{ t('app.subtitle') }}</p>
         </div>
         <div class="topbar-tools">
+          <a
+            class="scada-jump"
+            :href="SMART_SCADA_URL"
+            target="_blank"
+            rel="noopener noreferrer"
+            :title="t('app.scada.jumpTitle')"
+          >
+            {{ t('app.scada.jump') }}<span aria-hidden="true">↗</span>
+          </a>
           <a class="link-button" :href="apiDocsUrl" target="_blank" rel="noopener noreferrer">
             {{ t('tabs.apiDocs') }}<span aria-hidden="true">↗</span>
           </a>

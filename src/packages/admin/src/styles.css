@@ -258,6 +258,29 @@ body {
   gap: 8px;
 }
 
+/* Prominent jump to the Smart Scada console, left of the API-docs link in the top bar */
+.scada-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 14px;
+  color: #ffffff;
+  background: var(--primary);
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+}
+
+.scada-jump:hover {
+  background: var(--primary-strong);
+  border-color: var(--primary-strong);
+  color: #ffffff;
+}
+
 .link-button {
   display: inline-flex;
   align-items: center;
@@ -410,6 +433,16 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+}
+
+/* Brand logo links to the product site (cursor + hover cue so it reads as clickable) */
+.login-top-logo-link {
+  display: block;
+  border-radius: 8px;
+}
+
+.login-top-logo-link:hover {
+  opacity: 0.82;
 }
 
 .login-top-logo {

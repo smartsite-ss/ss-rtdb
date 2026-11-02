@@ -70,7 +70,15 @@ const SMART_SCADA_URL = 'http://smartsite.top:8080';
     <img class="login-watermark" :src="brandIcon" alt="" aria-hidden="true" />
 
     <header class="login-top">
-      <img class="login-top-logo" :src="brandLogoFull" alt="Smart Site" />
+      <a
+        class="login-top-logo-link"
+        href="https://smartsite.top"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="t('app.brand.siteTitle')"
+      >
+        <img class="login-top-logo" :src="brandLogoFull" alt="Smart Site" />
+      </a>
       <button class="small login-locale" :title="t('app.locale.switchTitle')" @click="toggleLocale">
         {{ t('app.locale.switch') }}
       </button>
