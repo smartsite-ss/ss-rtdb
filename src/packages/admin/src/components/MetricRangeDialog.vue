@@ -7,15 +7,18 @@
 
 <script setup lang="ts">
 /**
- * Modal "query one metric" dialog, opened by the `Select` button of a metric-inventory row.
+ * Modal "export historical data" dialog, opened by the `Export` button of a metric-inventory row.
  *
- * The dialog **opens with the query already run** over **today** (local midnight → now), so the common "what did
- * this tag record today" question needs no extra click; the query itself is the same
- * `POST /api/v1/query/range` call the preview tab issues.
+ * Flow: pick a **time range** with the shared range control (default today, local midnight → now), then
+ * **Query and export CSV** — one click queries `POST /api/v1/query/range` and downloads every returned point as
+ * CSV. A plain `Query` button fills the preview table without downloading, so an operator can inspect the range
+ * first and export afterwards.
  *
  * The result is a **paged list**: 20 rows on open, with a page bar (50 / 100 / 200 rows available), because a day
  * of one-second samples is 86 400 points and rendering them all would freeze the dialog. The **CSV export always
- * contains every returned point**, independent of the page size.
+ * contains every returned point**, independent of the page size; the `Limit` input caps how much the query may
+ * return (default = the server's own default of 100 000 points), and the dialog warns when the result hits that
+ * cap because the export would then be truncated.
  *
  * The dialog owns its query state only: the inventory keeps its own selection highlight, and every open starts
  * from today again, so the last range of one metric never leaks into the next one.
@@ -44,7 +47,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{ close: [] }>();
 
-const DEFAULT_LIMIT = 2_000;
+/** Default row cap: the server's own default, so a whole day of 1 s samples exports without truncation */
+const DEFAULT_LIMIT = 100_000;
 /** Point-list page sizes: the dialog opens on a 20-row list; the CSV export always carries every point */
 const PAGE_SIZES = [20, 50, 100, 200] as const;
 const DEFAULT_PAGE_SIZE = 20;
@@ -56,6 +60,8 @@ const startInput = ref('');
 const endInput = ref('');
 const limitInput = ref(String(DEFAULT_LIMIT));
 const series = ref<RtdbJsonSeries | null>(null);
+/** Limit actually applied by the last successful query (drives the truncation warning) */
+const appliedLimit = ref(DEFAULT_LIMIT);
 /** Elapsed wall time of the last successful query (ms), shown in the summary line */
 const queryElapsedMs = ref<number | null>(null);
 /** Point-list page (1-based) and its size; every query starts again on page 1 */
@@ -88,7 +94,8 @@ function resetRange(): void {
 
 resetRange();
 
-async function runQuery(): Promise<void> {
+/** Run the range query for the selected range; returns whether it produced a result */
+async function runQuery(): Promise<boolean> {
   const start = fromDateTimeLocalValue(startInput.value);
   const end = fromDateTimeLocalValue(endInput.value);
   const parsedLimit = Number(limitInput.value);
@@ -100,11 +107,19 @@ async function runQuery(): Promise<void> {
     if (end < start) throw new Error(t('metrics.error.endBeforeStart'));
     return props.client.queryRange(props.database, props.metric.metricName, start, end, limit);
   });
-  if (result === undefined) return;
+  if (result === undefined) return false;
   queryElapsedMs.value = performance.now() - startedAt;
+  appliedLimit.value = limit;
   series.value = result;
   // A new result set always starts on the first page.
   currentPage.value = 1;
+  return true;
+}
+
+/** Primary action of the export dialog: query the selected range, then download its CSV in the same click */
+async function queryAndExport(): Promise<void> {
+  if (!(await runQuery())) return;
+  exportCsv();
 }
 
 /**
@@ -156,8 +171,8 @@ onUnmounted(() => {
   <div class="dialog-backdrop" @click.self="emit('close')">
     <div class="dialog" role="dialog" aria-modal="true">
       <div class="card-title">
-        <span class="mono break-all">{{ metric.metricName }}</span>
-        <span class="card-title-note">POST /api/v1/query/range</span>
+        <span>{{ t('metrics.exportDialog.title') }}</span>
+        <span class="card-title-note mono break-all">{{ metric.metricName }}</span>
       </div>
 
       <div class="toolbar">
@@ -175,7 +190,10 @@ onUnmounted(() => {
           <label class="field-label">{{ t('metrics.limit') }}</label>
           <input v-model="limitInput" type="number" min="1" step="1" class="dialog-limit" :disabled="busy" />
         </div>
-        <button class="primary" :disabled="busy" @click="runQuery">{{ t('metrics.query') }}</button>
+        <button class="primary" :disabled="busy" @click="queryAndExport">
+          {{ t('metrics.exportDialog.queryAndExport') }}
+        </button>
+        <button :disabled="busy" @click="runQuery">{{ t('metrics.query') }}</button>
         <button :disabled="busy || series === null" @click="exportCsv">{{ t('metrics.exportCsv') }}</button>
         <button :disabled="busy" @click="emit('close')">{{ t('metrics.dialog.close') }}</button>
       </div>
@@ -190,6 +208,9 @@ onUnmounted(() => {
               duration: formatElapsed(queryElapsedMs ?? 0),
             })
           }}
+        </p>
+        <p v-if="series.points.length >= appliedLimit" class="alert">
+          {{ t('metrics.dialog.truncated', { limit: appliedLimit }) }}
         </p>
         <p v-if="series.points.length === 0" class="empty-hint">{{ t('metrics.dialog.empty') }}</p>
         <template v-else>

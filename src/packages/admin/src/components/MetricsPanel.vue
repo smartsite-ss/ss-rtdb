@@ -10,9 +10,9 @@
  * Metric browser: pick a database, pick a metric, then preview a time range raw, window-aggregated or
  * point-in-time interpolated.
  *
- * The inventory's `Select` button opens a modal query dialog instead: it queries one metric over a range that
- * defaults to **today** and exports the returned points as CSV, while the preview tab keeps the chart-based
- * workflow (presets, aggregation, interpolation, XLS export).
+ * The inventory's `Export` button opens the **export historical data** dialog instead: it queries one metric over a
+ * range that defaults to **today** and downloads the returned points as CSV, while the preview tab keeps the
+ * chart-based workflow (presets, aggregation, interpolation, XLS export).
  *
  * Uses `GET /api/v1/databases`, `GET /api/v1/metrics/{db}` plus `POST /api/v1/query/range` /
  * `POST /api/v1/query/aggregate` / `POST /api/v1/query/at` only, so the preview is exactly the data a
@@ -103,7 +103,7 @@ const databases = ref<string[]>([]);
 const selectedDatabase = ref('');
 const metrics = ref<RtdbMetricSummary[]>([]);
 const selectedMetric = ref('');
-/** Metric of the open query dialog (`null` = dialog closed); opened by the inventory's `Select` button */
+/** Metric of the open export dialog (`null` = dialog closed); opened by the inventory's `Export` button */
 const dialogMetric = ref<RtdbMetricSummary | null>(null);
 const startInput = ref('');
 const endInput = ref('');
@@ -392,9 +392,9 @@ async function loadMetrics(): Promise<void> {
 }
 
 /**
- * Inventory row action: open the query dialog for that metric (today by default, with a CSV export).
+ * Inventory row action: open the export dialog for that metric (today by default, with a CSV export).
  *
- * The preview tab keeps its own state, so the dialog is additive: an operator can check one tag's day without
+ * The preview tab keeps its own state, so the dialog is additive: an operator can export one tag's day without
  * losing the chart of another one.
  */
 function selectMetric(metricName: string): void {
@@ -702,8 +702,13 @@ watch(
               <td class="mono">{{ formatLiveValue(livePoint(metric.metricName)) }}</td>
               <td class="mono">{{ liveUpdatedAt(metric.metricName) }}</td>
               <td>
-                <button class="small" :disabled="busy" @click="selectMetric(metric.metricName)">
-                  {{ t('metrics.view') }}
+                <button
+                  class="small"
+                  :title="t('metrics.exportHistoryTitle')"
+                  :disabled="busy"
+                  @click="selectMetric(metric.metricName)"
+                >
+                  {{ t('metrics.exportHistory') }}
                 </button>
               </td>
             </tr>

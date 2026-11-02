@@ -58,6 +58,9 @@ function useToken(): void {
 }
 
 const isBundledForm = (): boolean => normalizeApiBaseUrl(baseUrl.value).length === 0;
+
+/** Companion SCADA (组态平台) console hosted on the same site (opened in a new tab from the sign-in card) */
+const SMART_SCADA_URL = 'http://smartsite.top:8080';
 </script>
 
 <template>
@@ -147,6 +150,10 @@ const isBundledForm = (): boolean => normalizeApiBaseUrl(baseUrl.value).length =
         <button class="primary login-submit" type="submit" :disabled="props.busy">
           {{ props.busy ? t('app.login.busy') : t('app.login.submit') }}
         </button>
+
+        <a class="login-scada" :href="SMART_SCADA_URL" target="_blank" rel="noopener noreferrer">
+          {{ t('app.login.smartScada') }}<span aria-hidden="true">↗</span>
+        </a>
 
         <p v-if="props.noticeText.length > 0" class="alert login-notice" :class="props.noticeTone">
           {{ props.noticeText }}
