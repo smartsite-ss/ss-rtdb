@@ -57,7 +57,7 @@ CRC 作用域、写入十步链路、WAL 行格式与安全点、启动恢复，
 | ---- | ---- | ---- | ---- |
 | 0x00 | 8B | magic | ASCII `"SSRTDB01"` |
 | 0x08 | u16 | version | 格式版本，当前 `1`；不匹配抛 `E_CORRUPT_SEGMENT` |
-| 0x0A | u16 | flags | bit0 `zlibBlock`＝段内含整块 zlib 包装的块；bit1 `hasBackfillBlock`＝段内含乱序回填块 |
+| 0x0A | u16 | flags | bit0 `zlibBlock`＝段内含整块 zlib 包装的块；bit1 `hasBackfillBlock` 为格式预留位，当前写路径不设置 |
 | 0x0C | u32 | date | `yyyyMMdd` |
 | 0x10 | i64 | createdAt | 毫秒 epoch |
 | 0x18 | 8B | reserved | 0 |
@@ -80,7 +80,7 @@ flags 的时序约束：段头在**建段时**一次性写入（flags=0）；写
 | tsRawLen | u32 | **落盘**时间戳负载字节数（见下） |
 | valRawLen | u32 | **落盘**值负载字节数（见下） |
 | tsMin / tsMax | i64×2 | 块内毫秒时间戳范围 |
-| flags | u16 | bit0 `backfill`＝乱序回填块；bit2 `qualityPresent`＝块尾附带每点 1B 质量数组；bit3 `receivedTime`＝块尾附带 16B 服务器接收时间窗口 |
+| flags | u16 | bit0 `backfill` 为格式预留位，当前写路径不设置；bit2 `qualityPresent`＝块尾附带每点 1B 质量数组；bit3 `receivedTime`＝块尾附带 16B 服务器接收时间窗口 |
 | reserved | u16 | 0 |
 | crc32 | u32 | 覆盖整个 BlockData（含质量数组与接收时间窗口尾，见 §4） |
 
@@ -182,7 +182,11 @@ codecId 已固定进格式，**不得复用或重排**：
    到期且 ≥ `blockMinPoints`；显式 `flush()`；缓冲字节水位触顶。
 8. **滚动判定**：追加前测试"当前段字节 + 估计块大小 > `segmentMaxBytes`"——三种触发与三种
    不滚动的例外见 08 §1.1（块永不跨段；空段不滚；序号达 999 继续追加）。
-9. **排序 + 编码**：块内时间戳稳定升序，时间戳/值分别编码（§3），质量数组按位追加，填块头与 CRC。
+9. **按数据日拆块 + 排序 + 编码**：待落盘点先按数据时间戳所属的自然日分组，每天单独成块；
+   块内时间戳稳定升序，时间戳/值分别编码（§3），质量数组按位追加，填块头与 CRC。
+   **一个块永不跨两个日目录**：读侧按日目录剪枝，若跨日块按其最早时间戳归入旧日目录，
+   新日目录的范围查询就看不到块里较新的点。乱序回补（今天写入 → 昨天补发 → 再写今天）
+   因此分别落到两个日目录；历史日的补发数据写成该日目录下的新容量段，已封口的段始终不重写、不重排。
 10. **落段**：`appendBlock` 追加整块字节 + 追加段内索引项。
 11. **fsync 段文件 → 推进 WAL 安全点**（顺序不可颠倒）：`fsyncPolicy='wal'` 时每次有块
     落段就 fsync 活动段文件，**然后**才允许完成批次、推进安全点（§6）——保证"WAL 释放的
@@ -286,3 +290,4 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 2026-10-17 | 创建本页：段文件物理布局、编码与 CRC、写入十步链路、WAL 行格式与安全点（含"WAL 涨满清零"的解释）、启动恢复、常量与钳制表 | GLM-5.3-Flash |
 | 2026-10-17 | §2.2 块 flags 新增 bit3 `receivedTime`：块尾 16B `[receivedMin][receivedMax]` 服务器接收时间窗口（计入 `totalLength` 与 CRC 链）；§4 CRC 链同步 | GLM-5.3-Flash |
 | 2026-10-18 | 质量位落地：§1 目录树补 `retention.json` / `quality.json`；§2.2 flags bit2 `qualityPresent` 由预留改为实装（块尾 `pointCount` B 质量数组，全 Good 零开销）；§4 CRC 链纳入质量数组；§5 写入链路新增质量落盘策略步骤（reject / drop）；§6 WAL `q` 语义更新；§8 常量表补 `qualityStore` / `qualityOnReject` 与质量值域 | DeepSeek-V4.1-Flash |
+| 2026-11-07 | §2.1 / §2.2 flags 的 backfill 位标注为格式预留；§5 第 9 步补「按数据日拆块」：跨日块会使日目录剪枝漏点，回补数据改落历史日目录的新容量段 | Tencent Hunyuan Hy |

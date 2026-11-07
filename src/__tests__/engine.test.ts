@@ -16,6 +16,7 @@ import { after, describe, it } from 'node:test';
 
 import { RtdbEngine } from '../packages/core/src/engine.ts';
 import { ERROR_CODE, isRtdbError } from '../packages/core/src/errors.ts';
+import { dateNumberFromTimestamp } from '../packages/core/src/format.ts';
 import { SegmentStore } from '../packages/core/src/segment-store.ts';
 import type { SegmentReader } from '../packages/core/src/segment-reader.ts';
 import { WriteAheadLog } from '../packages/core/src/wal.ts';
@@ -230,6 +231,69 @@ describe('引擎: 写入与查询可见性', () => {
       });
       assert.ok(persisted.received !== undefined, 'received 应随块持久化并在重开后可读');
       assert.ok(persisted.received.min <= persisted.received.max);
+    } finally {
+      await reopened.close();
+    }
+  });
+});
+
+/* ---------- 跨日乱序回补 ---------- */
+
+describe('引擎: 跨日乱序回补', () => {
+  it('当前时间写入 → 昨天补发 → 再写当前时间：落盘与重开后两天数据均可查', async () => {
+    const dataDir = createDataDir();
+    const today = new Date(2026, 0, 10, 12, 0, 0).getTime();
+    const yesterday = new Date(2026, 0, 9, 12, 0, 0).getTime();
+    assert.notEqual(dateNumberFromTimestamp(today), dateNumberFromTimestamp(yesterday));
+
+    const engine = await openEngine(dataDir);
+    try {
+      assert.equal((await engine.writeBatch('db', pointsFrom('m.backfill', [1, 2, 3], today))).accepted, 3);
+      assert.equal((await engine.writeBatch('db', pointsFrom('m.backfill', [4, 5, 6], yesterday))).accepted, 3);
+      assert.equal((await engine.writeBatch('db', pointsFrom('m.backfill', [7, 8, 9], today + 10_000))).accepted, 3);
+
+      // 未成块阶段：缓冲点按数据时间戳归并，三段数据都可见
+      const buffered = await engine.queryRange('db', 'm.backfill', {
+        start: yesterday,
+        end: today + 20_000,
+      });
+      assert.deepStrictEqual(buffered.points.map((point) => point.value), [4, 5, 6, 1, 2, 3, 7, 8, 9]);
+    } finally {
+      // close() = flushAll + seal，跨日缓冲在此落段
+      await engine.close();
+    }
+
+    const reopened = await openEngine(dataDir);
+    try {
+      const yesterdaySeries = await reopened.queryRange('db', 'm.backfill', {
+        start: yesterday,
+        end: today - 1,
+      });
+      assert.deepStrictEqual(yesterdaySeries.points.map((point) => point.value), [4, 5, 6]);
+
+      const todaySeries = await reopened.queryRange('db', 'm.backfill', {
+        start: today,
+        end: today + 20_000,
+      });
+      assert.deepStrictEqual(todaySeries.points.map((point) => point.value), [1, 2, 3, 7, 8, 9]);
+
+      const all = await reopened.queryRange('db', 'm.backfill', {
+        start: yesterday,
+        end: today + 20_000,
+      });
+      assert.deepStrictEqual(all.points.map((point) => point.value), [4, 5, 6, 1, 2, 3, 7, 8, 9]);
+      assert.ok(
+        all.points.every((point, index) => index === 0 || all.points[index - 1].timestamp <= point.timestamp),
+        '重开后点应按时间戳升序',
+      );
+      assert.equal(
+        await reopened.queryCount('db', 'm.backfill', { start: yesterday, end: today + 20_000, exact: true }),
+        9,
+      );
+      assert.deepStrictEqual(await reopened.queryLast('db', 'm.backfill'), {
+        timestamp: today + 12_000,
+        value: 9,
+      });
     } finally {
       await reopened.close();
     }

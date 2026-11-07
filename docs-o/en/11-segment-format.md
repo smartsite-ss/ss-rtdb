@@ -59,7 +59,7 @@ Except for the ASCII magic, **every integer is little-endian (LE)**. Top to bott
 | ------ | ---- | ----- | ------- |
 | 0x00 | 8B | magic | ASCII `"SSRTDB01"` |
 | 0x08 | u16 | version | format version, currently `1`; mismatch throws `E_CORRUPT_SEGMENT` |
-| 0x0A | u16 | flags | bit0 `zlibBlock` = the segment contains a zlib-wrapped whole block; bit1 `hasBackfillBlock` = contains an out-of-order backfill block |
+| 0x0A | u16 | flags | bit0 `zlibBlock` = the segment contains a zlib-wrapped whole block; bit1 `hasBackfillBlock` is a reserved format bit, not set by the current write path |
 | 0x0C | u32 | date | `yyyyMMdd` |
 | 0x10 | i64 | createdAt | ms epoch |
 | 0x18 | 8B | reserved | 0 |
@@ -83,7 +83,7 @@ with the on-disk header would fail read-side verification.
 | tsRawLen | u32 | **on-disk** timestamp payload byte count (see below) |
 | valRawLen | u32 | **on-disk** value payload byte count (see below) |
 | tsMin / tsMax | i64×2 | ms timestamp range within the block |
-| flags | u16 | bit0 `backfill` = out-of-order backfill block; bit2 `qualityPresent` = a 1B-per-point quality array is appended at the block tail; bit3 `receivedTime` = a 16B server receive-time window is appended at the block tail |
+| flags | u16 | bit0 `backfill` is a reserved format bit, not set by the current write path; bit2 `qualityPresent` = a 1B-per-point quality array is appended at the block tail; bit3 `receivedTime` = a 16B server receive-time window is appended at the block tail |
 | reserved | u16 | 0 |
 | crc32 | u32 | covers the whole BlockData (including the quality array and the receive-time window tail, §4) |
 
@@ -91,8 +91,7 @@ Block data: `BlockData = tsEncoded(tsRawLen B) ++ valEncoded(valRawLen B) ++ qua
 when flags bit3 is set it is followed by `receivedWindow(16B) = [receivedMin i64][receivedMax i64]`
 (ms epoch; `totalLength` and the block CRC scope grow accordingly). Legacy blocks without the flag
 parse as `receivedMin/receivedMax = null` with unchanged behavior — the receive-time window is arrival
-traceability at **block/batch granularity** (backfill identification, link-latency observation),
-not stored per point.
+traceability at **block/batch granularity** (link-latency observation), not stored per point.
 
 **Quality array (flags bit2)**: one u8 bit field per point, in the same order as `tsEncoded`:
 `bit7-6 severity` (00 Good / 01 Uncertain / 10 Bad / 11 Reserved, read as Bad),
@@ -200,9 +199,14 @@ One `append` call = one batch; the full pipeline:
 8. **Rolling check**: before appending, test "current segment bytes + estimated block size >
    `segmentMaxBytes`" — the three triggers and three no-roll exceptions are in 08 §1.1 (blocks never
    split across segments; empty segments do not roll; at sequence 999 keep appending).
-9. **Sort + encode**: timestamps are stably sorted ascending within the block; timestamps and values
-   are encoded separately (§3), the quality array is appended bit-wise, and the block header and CRC
-   are filled in.
+9. **Day split + sort + encode**: the drained points are first grouped by the data day of their
+   timestamp, with one block per day; timestamps are stably sorted ascending within each block,
+   timestamps and values encoded separately (§3), the quality array appended bit-wise, and the block
+   header and CRC filled in. **A block never spans two day directories**: the read side prunes by day
+   directory, so a cross-day block filed under its earliest timestamp would hide its newer points from
+   a query on the later day. Out-of-order backfill (write now → backfill yesterday → write now again)
+   therefore lands in two day directories, and late points for a historical day become a fresh capacity
+   segment there — sealed segments are never rewritten or re-sorted.
 10. **Append to segment**: `appendBlock` writes the whole block bytes plus an index entry.
 11. **fsync the segment → advance the WAL safe point** (order must not be swapped): with
     `fsyncPolicy='wal'` every committed block triggers an fsync of the active segment file, and only
@@ -315,3 +319,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-10-17 | Page created: segment physical layout, encoding & CRCs, ten-step write path, WAL line format & safe point (including the "WAL fills then resets" explanation), startup recovery, constants & clamp table | GLM-5.3-Flash |
 | 2026-10-17 | §2.2 block flags add bit3 `receivedTime`: 16B `[receivedMin][receivedMax]` server receive-time window at the block tail (included in `totalLength` and the CRC chain); §4 CRC chain updated | GLM-5.3-Flash |
 | 2026-10-18 | Quality flags implemented: §1 directory tree gains `retention.json` / `quality.json`; §2.2 flag bit2 `qualityPresent` turns from reserved into real (a `pointCount`-byte quality array at the block tail, zero cost for all-Good blocks); §4 CRC chain includes the quality array; §5 write path gains the quality store policy step (reject / drop); §6 WAL `q` semantics updated; §8 constants add `qualityStore` / `qualityOnReject` and the quality value range | DeepSeek-V4.1-Flash |
+| 2026-11-07 | §2.1 / §2.2 mark the backfill flag bits as reserved; §5 step 9 documents the data-day block split — a cross-day block makes day-directory pruning lose points, so backfilled data becomes a fresh segment in the historical day directory | Tencent Hunyuan Hy |

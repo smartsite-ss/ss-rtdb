@@ -15,9 +15,7 @@
         ├── 20261017-000.idx  # per-segment index snapshot (rebuildable from the .seg)
         ├── 20261017-001.seg  # rolled over when the previous one hit storage.segment.maxBytes
         ├── 20261017-001.idx
-        ├── 20261017.wal      # write-ahead log (current day only; truncated after flush)
-        ├── 20261017.bfill.seg   # backfill sidecar (out-of-window / historical writes)
-        └── 20261017.bfill.idx
+        └── 20261017.wal      # write-ahead log (current day only; truncated after flush)
 ```
 
 Two-level design:
@@ -28,6 +26,9 @@ Two-level design:
   at block boundaries, so a block never spans two segments. Three-digit zero padding keeps
   lexicographic order equal to time order, and the date prefix keeps files identifiable outside their
   directory.
+- **Out-of-order backfill** = late historical points are split into a block of their own data day and
+  appended as a fresh capacity segment in that day's directory; sealed segments are never rewritten or
+  re-sorted, and day-directory pruning still returns every point (see 11 §5).
 
 ### 1.1 Segment creation and rolling rules
 
@@ -39,7 +40,9 @@ A new `.seg` is created at exactly three moments:
    fsync.
 2. **Day rollover**: when a block's timestamp enters a new local day, the next day directory and segment
    are **pre-created synchronously** (mkdir + create, <1 ms) and the old segment is sealed automatically —
-   day boundaries stay complete for day-pruned queries.
+   day boundaries stay complete for day-pruned queries. Backfilling into a **historical day** uses the same
+   branch: drained points are already split by data day, so the historical block pre-creates a fresh segment
+   in that day's directory while sealed segments stay immutable.
 3. **Capacity rollover**: before appending a block, `bytesWritten + estimated block bytes >
    storage.segment.maxBytes` (default 200 MiB) seals the old segment and creates the next sequence.
 
@@ -197,7 +200,7 @@ already-written data is never rewritten.
 
 On every start (or after `restore`):
 
-1. Scan each database's day directories and load / rebuild segment indexes (including `.bfill.idx`).
+1. Scan each database's day directories and load / rebuild the index of every capacity segment (`-NNN.idx`).
 2. Replay the current day's WAL, de-duplicating against the segment tail by timestamp.
 3. Truncate any half block (CRC failure) and log a warning.
 
@@ -208,9 +211,10 @@ before the WAL safe point is advanced) or still inside the WAL (group-`fsync`ed 
 safe. Clients only need to retry a failed batch — writes are idempotent by
 `(metric, timestamp)`.
 
-Out-of-window writes go to a **backfill sidecar** (`yyyyMMdd.bfill.seg`) instead of mutating a sealed
-main segment; queries merge main and backfill data by timestamp, preferring the main segment on
-collisions.
+Out-of-window writes (backfill) never mutate a sealed segment: the write side splits the drained points
+into single-day blocks, and historical points land in a fresh capacity segment in their own day directory;
+queries prune day directories by timestamp range and merge the segments, preferring points already in a
+segment on collisions (see 11 §5).
 
 ## 9. Monitoring
 
@@ -317,4 +321,5 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-10-18 | §10 capacity tuning adds a "query memory ceiling" row: query primitives scan block cluster by block cluster, decoupling memory from the hit point count (`count exact` / aggregate / `queryAt` / descending `range` no longer materialize every hit point) | GLM-5.3-Flash |
 | 2026-10-18 | §10 capacity tuning adds "segment index cache ceiling" and "block count under high write rates" rows: per-segment index caching (sealed segments reuse the parsed `.idx`, active segments scan only appended blocks, globally capped at 400 000 entries) and the blocks ≈ metrics × 86400/`flushIntervalMs`×1000 relationship | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §10 adds an "event-loop blocking under high write rates" row: the fallback flush is sliced (yield every 2 metrics, one `fsync` per sweep); measured at 20k points/s the worst single-sweep stall dropped from ~210–275 ms to ≤58 ms | DeepSeek-V4.1-Flash |
+| 2026-11-07 | §1 removes the unimplemented `.bfill` sidecar from the directory tree and documents out-of-order backfill; §8 recovery and backfill wording changed to day-split blocks plus a fresh segment in the historical day directory (sealed segments are never rewritten) | Tencent Hunyuan Hy |
 | 2026-10-18 | §3 backup gains a day range (`rtdbctl backup --from/--to`, API `startDay`/`endDay`, `manifest.json`); §4 restore now distinguishes replacement (full) from merge (day range, data outside the range is kept) | DeepSeek-V4.1-Flash |

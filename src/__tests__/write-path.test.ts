@@ -121,7 +121,8 @@ describe('写路径: 点数水位', () => {
     assert.equal(store.listDayDirectories(DATABASE).length, 0, '被拒批次不得产生任何落盘');
 
     // 上界可过：1 + 99_999 = 100_000（不超即放行）
-    const exactly = writer.append(floatPoints('m.many', base, MIN_MAX_PENDING_POINTS - 1));
+    // 步长 100ms 保证这 10 万点不跨数据日，避免按数据日拆块把「连续成块数」断言混入跨日效应
+    const exactly = writer.append(floatPoints('m.many', base, MIN_MAX_PENDING_POINTS - 1, 100));
     assert.equal(exactly.accepted, MIN_MAX_PENDING_POINTS - 1);
     const expectedBlocks = Math.floor((MIN_MAX_PENDING_POINTS - 1) / blockTargetPoints);
     assert.equal(exactly.blockCount, expectedBlocks, '剩余点数应按目标块 4096 连续成块');
@@ -203,6 +204,47 @@ describe('写路径: 背压与跨天顺序', () => {
     assert.equal(flushed.blockCount, 1);
     assert.equal(flushed.pointCount, 10);
     writer.close();
+  });
+
+  it('当前时间 → 昨天补发 → 再写当前时间：缓冲按数据日拆块，各归其日目录', () => {
+    const { store, writer } = createFixture({ blockTargetPoints: 4096 });
+    const today = new Date(2026, 0, 6, 10, 0, 0).getTime();
+    const yesterday = new Date(2026, 0, 5, 10, 0, 0).getTime();
+    assert.notEqual(dateNumberFromTimestamp(today), dateNumberFromTimestamp(yesterday));
+
+    writer.append(floatPoints('m.backfill', today, 10));
+    writer.append(floatPoints('m.backfill', yesterday, 10));
+    writer.append(floatPoints('m.backfill', today + 30_000, 10));
+    assert.equal(writer.pendingPointCount, 30, '三批点仍在同一缓冲中等待成块');
+
+    const flushed = writer.flushAll();
+    assert.equal(flushed.blockCount, 2, '两天应各成一个块，不得出现跨日块');
+    assert.equal(flushed.pointCount, 30);
+    assert.equal(writer.pendingPointCount, 0);
+
+    const days = store.listDayDirectories(DATABASE);
+    assert.equal(days.length, 2, '两个数据日应各有一个日目录');
+    for (const day of days) {
+      assert.equal(store.listSegmentSequences(DATABASE, day).length, 1, '每天一个容量段');
+    }
+    writer.close();
+
+    const reader = new SegmentReader({ store });
+    const locations = reader.locateBlocks(DATABASE, 'm.backfill', yesterday, today + 40_000);
+    assert.equal(locations.length, 2, '按日剪枝应命中两个块');
+    for (const location of locations) {
+      assert.equal(
+        dateNumberFromTimestamp(location.entry.timestampMin),
+        dateNumberFromTimestamp(location.entry.timestampMax),
+        '块的时间范围不得跨日',
+      );
+    }
+
+    const readBack = reader.readMetricPoints(DATABASE, 'm.backfill', {
+      start: yesterday,
+      end: today + 40_000,
+    });
+    assert.equal(readBack.length, 30, '两天数据都应可读回');
   });
 });
 

@@ -20,6 +20,10 @@
  *      buffer to disk, then accept the new points (day directory boundary integrity)
  *   4. `close()`: full flush + seal the current day's segment
  *
+ * Out-of-order backfill: `commitBlock` splits every drained slice by **data day**, so yesterday's late points
+ * and today's points never share a block or a day directory. Sealed segments stay immutable — a late day is
+ * appended as a new capacity segment under that day's directory rather than rewriting history.
+ *
  * Validation scope: **reject the whole batch** — any illegal point throws E_INVALID_POINT (with the in-batch
  * index) and does not modify any buffer state; metric first-write locking (value type mismatch throws
  * E_TYPE_MISMATCH), the lock table is kept for the lifetime of this writer.
@@ -538,7 +542,14 @@ export class SegmentWriter {
 
   /**
    * Encode and remove `count` points from the buffer, appending to the active segment (the store completes
-   * rolling / cross-day sealing if needed)
+   * rolling / cross-day sealing if needed).
+   *
+   * The drained points are **split by data day before encoding**: a block must never contain points from two
+   * day directories. The read side prunes by day directory (`SegmentReader.locateBlocks`), so a block spanning
+   * two days and filed under its earliest timestamp makes its newer points invisible to a query on the later
+   * day — the "write now, backfill yesterday, write now again" loss. Splitting also keeps sealed segments
+   * immutable: an out-of-order day is appended as a fresh capacity segment in its own day directory instead
+   * of rewriting or re-sorting an already sealed one.
    *
    * Block bytes are borrowed from `bufferPool` and returned immediately after `appendBlock` (the store does not
    * hold the block bytes, it only registers index metadata); if an error is thrown between borrow and return
@@ -559,38 +570,52 @@ export class SegmentWriter {
     // receive times (invariant: every point's receive time ∈ [receivedMin, receivedMax]).
     const receivedMin = buffer.receivedMin ?? Date.now();
     const receivedMax = buffer.receivedMax ?? receivedMin;
-    const block = encodeSegmentBlock(
-      this.bufferPool,
-      buffer.metricName,
-      buffer.valueType,
-      timestamps,
-      values,
-      qualities,
-      receivedMin,
-      receivedMax,
-    );
 
-    try {
-      const opened = this.store.openActiveSegment(this.database, block.timestampMin, block.blockBytes.length);
-      if (opened.sealed !== null) result.sealedSegments.push(opened.sealed);
-
-      // Set the segment header flag when the block has zlib whole-block wrapping (must be done before sealing, otherwise the in-memory header covered by the Footer CRC does not match the actual one)
-      if (block.valueCodecId === CODEC_ID.zlibWrap) {
-        this.store.setSegmentHeaderFlag(this.database, SEGMENT_HEADER_FLAG.zlibBlock);
+    for (const indices of groupIndicesByDay(timestamps)) {
+      const dayTimestamps = new Array<number>(indices.length);
+      const dayValues = new Array<Point['value']>(indices.length);
+      const dayQualities = new Array<number>(indices.length);
+      for (let index = 0; index < indices.length; index += 1) {
+        const source = indices[index];
+        dayTimestamps[index] = timestamps[source];
+        dayValues[index] = values[source];
+        dayQualities[index] = qualities[source];
       }
 
-      this.store.appendBlock(this.database, block.blockBytes, {
-        metricName: buffer.metricName,
-        pointCount: block.pointCount,
-        timestampMin: block.timestampMin,
-        timestampMax: block.timestampMax,
-      });
-      this.blocksSinceSegmentFsync += 1;
-    } finally {
-      this.bufferPool.release(block.blockBytes);
+      const block = encodeSegmentBlock(
+        this.bufferPool,
+        buffer.metricName,
+        buffer.valueType,
+        dayTimestamps,
+        dayValues,
+        dayQualities,
+        receivedMin,
+        receivedMax,
+      );
+
+      try {
+        // Every block now lives on a single day, so timestampMin picks the correct day directory.
+        const opened = this.store.openActiveSegment(this.database, block.timestampMin, block.blockBytes.length);
+        if (opened.sealed !== null) result.sealedSegments.push(opened.sealed);
+
+        // Set the segment header flag when the block has zlib whole-block wrapping (must be done before sealing, otherwise the in-memory header covered by the Footer CRC does not match the actual one)
+        if (block.valueCodecId === CODEC_ID.zlibWrap) {
+          this.store.setSegmentHeaderFlag(this.database, SEGMENT_HEADER_FLAG.zlibBlock);
+        }
+
+        this.store.appendBlock(this.database, block.blockBytes, {
+          metricName: buffer.metricName,
+          pointCount: block.pointCount,
+          timestampMin: block.timestampMin,
+          timestampMax: block.timestampMax,
+        });
+        this.blocksSinceSegmentFsync += 1;
+      } finally {
+        this.bufferPool.release(block.blockBytes);
+      }
+      result.blockCount += 1;
+      result.pointCount += block.pointCount;
     }
-    result.blockCount += 1;
-    result.pointCount += block.pointCount;
   }
 }
 
@@ -816,6 +841,45 @@ function encodeSegmentBlock(
     timestampMax,
     valueCodecId: encodedValues.codecId,
   };
+}
+
+/**
+ * Group drained point indices by their **data day**, with the days in ascending order.
+ *
+ * Ascending days leave the active segment on the newest day after a flush, which avoids an extra seal/create
+ * round trip on the next ordinary write. Inside a group the original write order is preserved, so equal
+ * timestamps keep their arrival order through the block's stable sort.
+ */
+function groupIndicesByDay(timestamps: readonly number[]): number[][] {
+  const count = timestamps.length;
+  if (count === 0) return [];
+
+  // Fast path: when the earliest and latest timestamps share a day, every point in between does too
+  // (local day boundaries are monotonic). This keeps the ordinary single-day block at two Date
+  // constructions instead of one per point on the hot write path.
+  let minTimestamp = timestamps[0];
+  let maxTimestamp = timestamps[0];
+  for (let index = 1; index < count; index += 1) {
+    const timestamp = timestamps[index];
+    if (timestamp < minTimestamp) minTimestamp = timestamp;
+    if (timestamp > maxTimestamp) maxTimestamp = timestamp;
+  }
+  const minDay = dateNumberFromTimestamp(minTimestamp);
+  if (minDay === dateNumberFromTimestamp(maxTimestamp)) {
+    const indices = new Array<number>(count);
+    for (let index = 0; index < count; index += 1) indices[index] = index;
+    return [indices];
+  }
+
+  const groups = new Map<number, number[]>();
+  for (let index = 0; index < count; index += 1) {
+    const dateNumber = dateNumberFromTimestamp(timestamps[index]);
+    const group = groups.get(dateNumber);
+    if (group === undefined) groups.set(dateNumber, [index]);
+    else group.push(index);
+  }
+  const dateNumbers = [...groups.keys()].sort((left, right) => left - right);
+  return dateNumbers.map((dateNumber) => groups.get(dateNumber) as number[]);
 }
 
 /** Stable ascending sort of block timestamps (equal timestamps keep write order; quality flags follow) */
