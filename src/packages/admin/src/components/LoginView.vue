@@ -22,7 +22,8 @@
  */
 
 import { ref } from 'vue';
-import { t, toggleLocale } from '../i18n';
+import { t } from '../i18n';
+import LocaleMenu from './LocaleMenu.vue';
 import { normalizeApiBaseUrl } from '../settings';
 import brandLogoFull from '../assets/brand/logo-full.png';
 import brandIcon from '../assets/brand/logo-icon-256.png';
@@ -59,7 +60,7 @@ function useToken(): void {
 
 const isBundledForm = (): boolean => normalizeApiBaseUrl(baseUrl.value).length === 0;
 
-/** Companion SCADA (组态平台) console hosted on the same site (opened in a new tab from the sign-in card) */
+/** Companion SCADA console hosted on the same site (opened in a new tab from the sign-in card) */
 const SMART_SCADA_URL = 'http://smartsite.top:8080';
 </script>
 
@@ -79,9 +80,7 @@ const SMART_SCADA_URL = 'http://smartsite.top:8080';
       >
         <img class="login-top-logo" :src="brandLogoFull" alt="Smart Site" />
       </a>
-      <button class="small login-locale" :title="t('app.locale.switchTitle')" @click="toggleLocale">
-        {{ t('app.locale.switch') }}
-      </button>
+      <LocaleMenu class="login-locale" />
     </header>
 
     <main class="login-stage">

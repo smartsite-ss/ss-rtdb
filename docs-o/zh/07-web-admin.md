@@ -115,18 +115,29 @@ API 基址 —— 内建形态下是相对路径，独立部署形态下是 `<�
 
 ## 5. 界面语言
 
-控制台内置两种语言，默认 **英文**：
+控制台内置 **14 种界面语言**，默认 **英文**：
 
-| 语言 | 覆盖范围 | 说明 |
-| ---- | -------- | ---- |
-| `en`（默认） | 全部界面文案 | 词条基准（`packages/admin/src/locales/en.ts`） |
-| `zh` | 全部界面文案 | 按 `Record<MessageKey, string>` 约束（`packages/admin/src/locales/zh.ts`），漏译会导致构建失败 |
+| 语言 | 代码 | 词典 |
+| ---- | ---- | ---- |
+| 简体中文 | `zh` | `packages/admin/src/locales/zh.ts` |
+| 英文（默认） | `en` | `packages/admin/src/locales/en.ts`（词条基准） |
+| 繁體中文 | `zh-TW` | `packages/admin/src/locales/zh-TW.ts` |
+| 日本語 | `ja` | `packages/admin/src/locales/ja.ts` |
+| 한국어 | `ko` | `packages/admin/src/locales/ko.ts` |
+| ไทย | `th` | `packages/admin/src/locales/th.ts` |
+| Deutsch | `de` | `packages/admin/src/locales/de.ts` |
+| Français | `fr` | `packages/admin/src/locales/fr.ts` |
+| Русский | `ru` | `packages/admin/src/locales/ru.ts` |
+| Português (Brasil) | `pt-BR` | `packages/admin/src/locales/pt-BR.ts` |
+| Bahasa Indonesia | `id` | `packages/admin/src/locales/id.ts` |
+| Tiếng Việt | `vi` | `packages/admin/src/locales/vi.ts` |
+| Español (México) | `es-MX` | `packages/admin/src/locales/es-MX.ts` |
+| Türkçe | `tr` | `packages/admin/src/locales/tr.ts` |
 
-- 顶栏按钮（登录页为右上角）在英文界面显示 `中文`、在中文界面显示 `EN`，点击即切换。
+- 顶栏与登录页右上角是语言下拉菜单（`components/LocaleMenu.vue`）：按钮显示当前语言代码（`CN` / `EN` / `TW` / `JP`…），展开后每行是「代码徽标 + 本地语言名」，当前语言以左侧主色条与高亮徽标标出；点击即切换，点击菜单外或按 Esc 关闭。
+- 所有词典均按 `Record<MessageKey, string>` 约束于英文基准（`locales/en.ts`），任一语言漏译都会让 `npm run typecheck --workspace @ss/rtdb-admin`（`npm run build` 也会执行）报错，词典之间不会漂移。
 - 选择保存在 `localStorage` 的 `rtdbAdminLocale` 键中，刷新后保持；`<html lang>` 与页面标题同步切换。
 - 切换语言完全在本地完成：不会向服务端发送任何请求，已经显示在界面上的提示会按新语言重新渲染。
-- 新增界面文案必须同时补齐两份词典（AGENTS.md §4 第 12 条）：只有英文键、没有中文键时，
-  `npm run typecheck --workspace @ss/rtdb-admin`（`npm run build` 也会执行）会直接报错，两份词典不会漂移。
 - 词条中可包含 `{placeholder}` 占位段（如 `{database}`、`{days}`、`{time}`），由 `t()` 用面板传入的值填充。
 
 ## 6. 故障排查
@@ -185,3 +196,4 @@ API 基址 —— 内建形态下是相对路径，独立部署形态下是 `<�
 | 2026-10-18 | 侧边栏导航顺序调整：**指标**移到**数据库**之后（总览只留状态；数据组为 数据库 / 指标 / 备份） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 品牌与登录页重做：接入 Smart Site logo v3（`src/assets/brand/`，登录页横版品牌位 + 卡片图标 + 侧边栏图标 + favicon）；登录页改为「深色品牌区（网格/光晕/特性清单/版本与站点）+ 白色登录卡（图标标题、密码可见性切换、服务地址、令牌折叠区、版权）」并补齐窄屏布局；§1 补充品牌资源说明 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 控制台改为**登录门禁 + 侧边栏工作区**：未登录只显示全屏登录页（服务地址、口令登录、令牌登录、连通性测试），会话校验通过后才挂载主界面；布局重排为左侧分组导航（总览 / 数据 / 安全）+ 顶栏 + 内容区，连接设置移入 **Connection** 对话框，状态面板按五组卡片展示，并补充窄屏折叠与表格横向滚动；§2 / §3 / §4 / §5 / §6 同步更新 | DeepSeek-V4.1-Flash |
+| 2026-11-14 | 界面语言扩展至 14 种（简繁中文、英、日、韩、泰、德、法、俄、葡（巴西）、印尼、越、西（墨西哥）、土）；语言切换改为下拉菜单并在按钮上显示当前语言代码；§5「界面语言」重写为语言 / 代码 / 词典对照表 | DeepSeek-V4.1-Flash |

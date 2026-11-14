@@ -28,8 +28,7 @@ export const zh: Record<MessageKey, string> = {
   'app.signedOut': '已退出登录。',
   'app.tokenRejected': '本地令牌已失效，请重新登录。',
   'app.tokenRejectedHint': '令牌未被接受 —— {message}',
-  'app.locale.switch': 'EN',
-  'app.locale.switchTitle': '切换到英文',
+  'app.locale.menuTitle': '切换语言',
 
   'app.settings.baseUrl': 'API 基址（留空 = 与页面同源，内置形态）',
   'app.settings.save': '保存',

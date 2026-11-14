@@ -205,7 +205,8 @@ async function backupCommand(environment: CliEnvironment): Promise<number> {
 async function restoreCommand(environment: CliEnvironment): Promise<number> {
   const database = requirePositional(environment, 0, 'database');
 
-  // 归档还原通道：`restore <db> --archive <yyyyMMdd>`（整日替换，与整库 restore 共用命令名）
+  // Archive restore path: `restore <db> --archive <yyyyMMdd>` (replaces whole days and shares the
+  // command name with a full-database restore).
   const archiveArgument = flagString(environment.parsed, 'archive');
   if (archiveArgument !== undefined) {
     const dateNumber = parseDateFolderName(archiveArgument);

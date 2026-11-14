@@ -27,8 +27,7 @@ export const en = {
   'app.signedOut': 'Signed out.',
   'app.tokenRejected': 'The stored token was rejected; please sign in again.',
   'app.tokenRejectedHint': 'The token was not accepted — {message}',
-  'app.locale.switch': '中文',
-  'app.locale.switchTitle': 'Switch language to Chinese',
+  'app.locale.menuTitle': 'Switch language',
 
   'app.settings.baseUrl': 'API base URL (empty = same origin, bundled form)',
   'app.settings.save': 'Save',

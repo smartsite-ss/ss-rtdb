@@ -39,7 +39,8 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Hiragino Sans', 'Yu Gothic UI', 'Malgun Gothic',
+    'Leelawadee UI', system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
 }
@@ -452,13 +453,13 @@ body {
   height: auto;
 }
 
-.login-top .login-locale {
+.login-top .login-locale button {
   color: #d5deec;
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.2);
 }
 
-.login-top .login-locale:hover:not(:disabled) {
+.login-top .login-locale button:hover:not(:disabled) {
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.45);
 }
@@ -514,7 +515,7 @@ body {
   text-decoration: none;
 }
 
-.login-locale {
+.login-locale button {
   height: 28px;
 }
 

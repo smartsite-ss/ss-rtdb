@@ -85,6 +85,7 @@ ss-rtdb/
 │   ├── rtdbctl.bat           #   rtdbctl 包装脚本
 │   ├── demo-smart-site.bat   #   Smart Site 模拟客户端包装（list/dry/once/stream/run）
 │   ├── start-demo-server.bat #   启动演示服务器；bench/vars 再起压测客户端，remote 做远程冒烟
+│   ├── push-remote.bat       #   双远端推送：先推 origin（GitHub），再推 gitee（main → master）
 │   └── sea\build-sea.mjs     #   SEA 实现：esbuild bundle + --experimental-sea-config + postject
 ├── release/                  # 发布产物（build-release.bat 生成，**不入库**）
 └── docs-o/                   # en/ 原始英文文档，zh/ 中文译本（逐页对应）
@@ -167,33 +168,41 @@ cli ────┼──> server ──> core
       }
       ```
 
-11. **后台代码注释一律英文（强制，无例外）**：
-    - 适用范围：所有非前端代码——`src/packages/{core,server,cli,client-node}/src/**`、
-      `src/packages/demo/**`、`src/__tests__/**`、`src/scripts/**`、`bin/**`、构建配置与 README 之外的
-      代码文件；含注释、JSDoc、日志文案、错误信息、变量/函数/类型命名。
-    - 中文只允许出现在 `docs-o/`、`docs-e/`、根 `README.md`、`AGENTS.md` 与前端语言包
-      `src/packages/admin/src/locales/zh.ts`（以及未来的其它 `locales/zh*.ts`）中。
-    - 提交前自检（应为空；命中即需改写为英文）：
+11. **代码注释一律英文（强制）**：
+    - 适用范围：**全部代码文件**，包括前端 `src/packages/admin/**` —— `src/**` 下的
+      `.ts` / `.js` / `.mjs` / `.vue` / `.css` / `.html` / `.py`、`src/__tests__/**`、`src/scripts/**`、
+      `bin/**`、构建配置；含行内注释、块注释、JSDoc、模板与样式注释、构建配置说明。
+      **新增文件与本次改动的代码必须使用英文注释**；历史文件中的中文注释在修改该文件时一并
+      改为英文，不要求一次性重写全部存量。
+    - 日志文案、错误信息、变量/函数/类型命名同样使用英文。中文只允许出现在 `docs-o/`、`docs-e/`、
+      根 `README.md`、`AGENTS.md`、前端语言包 `src/packages/admin/src/locales/**` 的
+      **用户可见文案**、`i18n.ts` 中 `LOCALE_OPTIONS` 的本地语言名，以及测试 / 演示夹具中的中文
+      **数据值**（如设备名、指标名）。
+    - 注释引用既有中文文档路径时可保留路径原文（如 `docs-e/03-详细设计/...`），说明文字仍用英文。
+    - 提交前对本次改动涉及的文件自检（应为空；命中即需改写为英文）：
 
       ```bash
-      grep -rnP '[\x{4e00}-\x{9fff}]' --include='*.ts' src/packages/*/src \
-        | grep -v '/locales/zh' | grep -v '^src/packages/admin/'
+      git diff HEAD --name-only -- src bin \
+        | grep -vE '(/locales/|admin/src/i18n\.ts)$' \
+        | xargs -r grep -nP '[\x{4e00}-\x{9fff}]'
       ```
 
 12. **前端必须支持多语言（强制，无例外）**：
     - 所有前端界面（当前为 `src/packages/admin`）的**用户可见文案**必须取自 i18n 语言资源，
       禁止在 `.vue` / `.ts` 中硬编码整句中文或英文（`console` 调试日志、`code`/`mono` 展示的
       协议字段名、HTTP 路径与错误码除外）。
-    - **默认语言为英文（`en`）**，必须同时提供**中文（`zh`）**；语言选择持久化在浏览器本地
-      （`localStorage`），刷新后保持。
-    - 新增/修改文案时**必须同时补齐 `en` 与 `zh` 两个键**；缺失键回退到英文并保留键名占位，
-      不允许运行时抛错。语言资源按界面域分文件（`locales/en.ts` / `locales/zh.ts`）。
+    - **默认语言为英文（`en`）**，必须同时提供**中文（`zh`）**；当前语言集为
+      `en` / `zh` / `zh-TW` / `ja` / `ko` / `th` / `de` / `fr` / `ru` / `pt-BR` / `id` / `vi` /
+      `es-MX` / `tr`，增删语言须同步 `packages/admin/src/i18n.ts` 的 `LOCALE_OPTIONS` 与词典。
+      语言选择持久化在浏览器本地（`localStorage`），刷新后保持。
+    - 新增/修改文案时**必须同时补齐全部语言词典的键**，每份词典都以 `Record<MessageKey, string>`
+      约束于 `locales/en.ts`；缺键会导致 `vue-tsc` 失败，不允许运行时回退或抛错。
     - 提交前自检（`.vue` 模板与脚本中不应出现成句中文）：
 
       ```bash
       grep -rnP '[\x{4e00}-\x{9fff}]' --include='*.vue' src/packages/admin/src
       grep -rnP '[\x{4e00}-\x{9fff}]' --include='*.ts' src/packages/admin/src \
-        | grep -v '/locales/zh'
+        | grep -v '/locales/' | grep -v 'admin/src/i18n\.ts'
       ```
 
 ## 5. 代码约定
@@ -265,10 +274,13 @@ cli ────┼──> server ──> core
 ```bash
 git push                                # GitHub
 git push gitee main:master              # Gitee（否则 git 会推 origin）
+bin\push-remote.bat                     # 先 origin 后 gitee（main 自动映射为 master）
+bin\push-remote.bat main master         # 也可显式指定本地分支与 gitee 分支
 ```
 
-- 提交信息沿用现行风格，使用前缀说明类型，例如
-  `feat(core): …`、`fix(server): …`、`docs: …`、`test: …`。
+- **提交信息一律使用英文（强制，无例外）**，**由 AI 生成的提交标题、提交正文、PR 描述等提交相关说明同样使用英文**，
+  不得使用中文或中英混写；沿用类型前缀说明变更类型，例如
+  `feat(core): …`、`fix(server): …`、`docs: …`、`test: …`，细节写入英文正文。
 - 若本机网络把 `github.com` 解析到不可达 IP（表现为 `Failed to connect to github.com port 443`
   或 `Recv failure: Connection was reset`），可临时绕过解析，无需改任何 git 配置：
 
@@ -315,3 +327,6 @@ git push gitee main:master              # Gitee（否则 git 会推 origin）
 | 2026-10-18 | §2 命令表与 §3 布局补充 `bin\start-demo-server.bat remote`（对已发布实例 `https://smartsite.top:8081` 写入 1 批 44 点并 `--verify`，支持 `--duration` 等持续写入与令牌三级回退）；详见文档 10 §3.5 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | `remote` 增加位置参数目标地址（`host[:port]` 自动补 `https://`，或完整 URL），即 `remote smartsite.top:8081 --duration 60 --interval 1000`；文档 10 §3.5 中英同步 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | `remote` 令牌改为“登录后铸造 `role=write` 无过期的 `demo-remote` 令牌并缓存到 `bin\rtdb.remote.token`”：`console login` 令牌单会话语义会被并发 admin 登录吊销，实测 60 s 长跑第 50 s 起全部 `401 E_AUTH`；重试等待改 `ping`（`timeout` 在 stdin 重定向时直接退出） | DeepSeek-V4.1-Flash |
+| 2026-11-14 | §4 第 12 条：前端语言扩展至 14 种（en / zh / zh-TW / ja / ko / th / de / fr / ru / pt-BR / id / vi / es-MX / tr），全部词典以 `Record<MessageKey, string>` 约束；第 11 条中文豁免范围改为整个 `locales/**`，两处自检 grep 同步排除 `locales/` | DeepSeek-V4.1-Flash |
+| 2026-11-14 | 新增 `bin\push-remote.bat` 双远端推送脚本（先 origin 后 gitee，main → master；含分支 / 分离 HEAD / 出站包 >50MB 守卫与 GitHub 不可达时的手动重试提示）；§3 布局同步 | DeepSeek-V4.1-Flash |
+| 2026-11-14 | §4 第 11 条改为「代码注释一律英文」，覆盖前端 `src/packages/admin/**`，自检改为只检查本次改动文件并排除语言包与 `i18n.ts` 的本地语言名；§9 明确提交信息（含 AI 生成的提交标题 / 正文 / PR 描述）一律英文，不得中英混写；同步清理 `commands.ts`、`App.vue`、`LoginView.vue` 中的既有中文注释 | DeepSeek-V4.1-Flash |

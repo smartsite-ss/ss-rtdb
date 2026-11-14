@@ -24,13 +24,14 @@ import { RtdbAdminApiClient, RtdbAdminApiError } from './api';
 import { loadAdminSettings, normalizeApiBaseUrl, saveAdminSettings } from './settings';
 import type { AdminSettings } from './settings';
 import { describeError } from './async';
-import { t, toggleLocale } from './i18n';
+import { t } from './i18n';
 import type { MessageKey } from './locales/en';
 import brandIcon from './assets/brand/logo-icon-64.png';
 import AccessPanel from './components/AccessPanel.vue';
 import BackupPanel from './components/BackupPanel.vue';
 import ConnectionDialog from './components/ConnectionDialog.vue';
 import DatabasesPanel from './components/DatabasesPanel.vue';
+import LocaleMenu from './components/LocaleMenu.vue';
 import LoginView from './components/LoginView.vue';
 import MetricsPanel from './components/MetricsPanel.vue';
 import StatusPanel from './components/StatusPanel.vue';
@@ -126,7 +127,7 @@ const userInitial = computed(() => (sessionUser.value?.username ?? '?').slice(0,
  */
 const apiDocsUrl = computed(() => `${normalizeApiBaseUrl(appliedSettings.value.apiBaseUrl)}/api/docs`);
 
-/** Companion SCADA (组态平台) console on the same site; the top bar keeps a prominent jump to it */
+/** Companion SCADA console on the same site; the top bar keeps a prominent jump to it */
 const SMART_SCADA_URL = 'http://smartsite.top:8080';
 
 const loginNoticeText = computed(() =>
@@ -384,9 +385,7 @@ onUnmounted(() => {
           <a class="link-button" :href="apiDocsUrl" target="_blank" rel="noopener noreferrer">
             {{ t('tabs.apiDocs') }}<span aria-hidden="true">↗</span>
           </a>
-          <button class="small" :title="t('app.locale.switchTitle')" @click="toggleLocale">
-            {{ t('app.locale.switch') }}
-          </button>
+          <LocaleMenu />
         </div>
       </header>
 
