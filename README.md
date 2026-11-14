@@ -1,5 +1,9 @@
 # ss-rtdb
 
+<a id="zh" name="zh"></a>
+
+**简体中文** | [English](#en)
+
 面向工业与物联网场景的**轻量级实时 / 时序数据库**。一套引擎、两种形态、零运行时依赖。
 
 `ss-rtdb` 以**嵌入式库**或**独立服务**两种形态提供，两者共享同一个引擎与同一套磁盘数据格式 ——
@@ -10,7 +14,23 @@
 | **A — 嵌入式库** | `@ss/rtdb-core` | 进程内直接调用引擎，无网络、无部署 | SQLite |
 | **B — 独立服务** | `rtdb-server`（配套 `rtdbctl`、SDK、Web 控制台） | 单进程暴露 HTTP API，多客户端、多语言 | InfluxDB |
 
-## 能力概览
+## 界面截图 / Screenshots
+
+以下截图来自在线演示实例（<https://smartsite.top:8081/admin/>，中文界面）。
+Screenshots of the live demo instance at <https://smartsite.top:8081/admin/> (Chinese UI).
+
+| 截图与说明 / Screenshot and description |
+| :---: |
+| ![管理端登录](./docs-o/assets/admin/login.png)<br>**登录页 / Sign-in** — 账号口令或 Bearer 令牌两种登录方式，右上角下拉可切换 14 种界面语言。<br>Sign in with a user name and password or a bearer token; the picker in the top-right corner switches between 14 UI languages. |
+| ![运行状态总览](./docs-o/assets/admin/status.png)<br>**运行状态总览 / Status** — 概览、写入与 WAL、存储与缓存、运行环境与查询延迟，支持 5 秒自动刷新。<br>Overview, write and WAL, storage and cache, runtime and query latency, with a 5-second auto refresh. |
+| ![数据库管理](./docs-o/assets/admin/databases.png)<br>**数据库管理 / Databases** — 建库、按整日目录的保留策略、备份与冷归档。<br>Create databases, set whole-day retention, back up and archive. |
+| ![指标清单](./docs-o/assets/admin/metrics.png)<br>**指标清单 / Metrics** — 按前缀浏览指标，查看值类型、点位数与最近点位。<br>Browse metrics by prefix and inspect their value type, point count and latest point. |
+| ![指标查询](./docs-o/assets/admin/metric-query.png)<br>**指标查询 / Metric query** — 选数据库与时间范围，查看 `range` 结果并导出 CSV。<br>Pick a database and time range, inspect the `range` result and export it as CSV. |
+| ![访问控制 · 令牌](./docs-o/assets/admin/access-tokens.png)<br>**访问控制 · 令牌 / Access tokens** — 用户与角色管理，签发和吊销 API 令牌。<br>Manage users and roles, and issue or revoke API tokens. |
+
+## 简体中文
+
+### 能力概览
 
 - **写入**：兼容 InfluxDB Line Protocol，同时支持 JSON 批量写入；目标吞吐 ≥5 万点/秒，写入按
   `(指标, 时间戳)` 幂等，可安全重试。
@@ -28,7 +48,7 @@
 > 设计上的非目标：仅支持单节点（当前版本不提供集群）；没有 SQL 引擎、JOIN、事务，
 > 除“一库一目录”隔离外不支持多租户。
 
-## 文档
+### 文档
 
 中文为完整译本，英文为原始文档，两套逐页对应：
 
@@ -50,7 +70,7 @@
 
 新用户建议按 **01 → 03 → 04** 阅读；运维人员建议按 **02 → 08** 阅读。
 
-## 快速上手
+### 快速上手
 
 要求：**Node.js ≥ 24**（源码通过 Node 原生 TypeScript 类型剥离直接运行）与 npm。
 
@@ -108,7 +128,7 @@ await rtdb.writeBatch('plant_a', [
 await rtdb.close();
 ```
 
-## 在线演示
+### 在线演示
 
 仓库附带一个已部署的公开实例，无需本地安装即可体验 Web 控制台与 HTTP API：
 
@@ -136,7 +156,7 @@ bin\start-demo-server.bat remote smartsite.top:8081 --duration 60 --interval 100
 
 位置参数目标地址、令牌解析顺序与退出码含义见[文档 10 §3.5](./docs-o/zh/10-smart-site-demo.md)。
 
-## 仓库结构
+### 仓库结构
 
 ```
 ss-rtdb/
@@ -158,13 +178,196 @@ ss-rtdb/
     └── zh/                      # 中文文档
 ```
 
-## 许可证与联系
+### 许可证与联系
 
 Apache License 2.0 —— 每个源文件都带有标准 Apache-2.0 文件头；提交补丁前请先阅读
 [开发者指南 §6 编码规范](./docs-o/zh/09-developer-guide.md)。
 
 - 网站：<https://smartsite.top/>
 - 联系：zkxxa@qq.com，zcwebms@gmail.com
+
+---
+
+<a id="en" name="en"></a>
+
+## English
+
+[简体中文](#zh) | **English**
+
+A **lightweight real-time / time-series database** for industrial and IoT workloads. One engine, two
+forms, zero runtime dependencies.
+
+`ss-rtdb` ships both as an **embedded library** and as a **standalone service**. The two share the same
+engine and the same on-disk data format, so you can start in-process and later hand the data directory to
+the server with **no migration at all**.
+
+| Form | Package / binary | What it is | Comparable to |
+| ---- | ---------------- | ---------- | ------------- |
+| **A — Embedded library** | `@ss/rtdb-core` | Calls the engine in-process; no network, no deployment | SQLite |
+| **B — Standalone service** | `rtdb-server` (with `rtdbctl`, SDKs and the web console) | One process exposes an HTTP API to many clients in many languages | InfluxDB |
+
+### Highlights
+
+- **Writes**: accepts InfluxDB line protocol as well as JSON batches; the target throughput is ≥50k
+  points/s and writes are idempotent per `(metric, timestamp)`, so retries are always safe.
+- **Queries**: only four primitives — `range`, `last`, `count` and `aggregate`
+  (`avg` / `sum` / `min` / `max` / `count` / `last`, where `avg` is time-weighted).
+- **Storage**: one directory per day with capacity-rolled segment files inside; block encoding uses
+  Gorilla / delta-of-delta / RLE / dictionary coding for ≥10× whole-block compression.
+- **Durability**: WAL plus per-block CRC; sealed segments are immutable; power-loss injection testing
+  reports zero corruption.
+- **Operations**: whole-day retention, cold archive (`tar.gz`), backup-by-copying-the-directory, offline
+  repair, built-in status, Prometheus metrics and a liveness probe.
+- **Zero runtime dependencies**: the engine, server, CLI and both SDKs use nothing but the Node / Python
+  standard library — no native modules, no `.node` / `.exe` artifacts.
+- **Multi-user**: `admin` / `write` / `readonly` roles, scrypt password hashing and revocable API tokens.
+
+> Deliberate non-goals: single node only (this release has no clustering); no SQL engine, JOINs or
+> transactions; no multi-tenancy beyond the "one database, one directory" isolation.
+
+### Documentation
+
+English is the original text and Chinese is the full translation; the two sets map page for page.
+
+| # | English docs | 中文文档 |
+| - | ------------ | -------- |
+| — | [Docs home](./docs-o/en/README.md) | [文档首页](./docs-o/zh/README.md) |
+| 01 | [Installation](./docs-o/en/01-installation.md) | [安装](./docs-o/zh/01-installation.md) |
+| 02 | [Configuration](./docs-o/en/02-configuration.md) | [配置](./docs-o/zh/02-configuration.md) |
+| 03 | [Running the server & `rtdbctl`](./docs-o/en/03-running-and-cli.md) | [运行服务与 `rtdbctl` CLI](./docs-o/zh/03-running-and-cli.md) |
+| 04 | [HTTP API](./docs-o/en/04-http-api.md) | [HTTP API](./docs-o/zh/04-http-api.md) |
+| 05 | [Client SDKs](./docs-o/en/05-client-sdks.md) | [客户端 SDK（Node 与 Python）](./docs-o/zh/05-client-sdks.md) |
+| 06 | [Embedded engine](./docs-o/en/06-embedded-engine.md) | [嵌入式引擎（形态 A）](./docs-o/zh/06-embedded-engine.md) |
+| 07 | [Web admin console](./docs-o/en/07-web-admin.md) | [Web 管理控制台](./docs-o/zh/07-web-admin.md) |
+| 08 | [Operations & maintenance](./docs-o/en/08-operations.md) | [运维与维护](./docs-o/zh/08-operations.md) |
+| 09 | [Developer guide](./docs-o/en/09-developer-guide.md) | [开发者指南](./docs-o/zh/09-developer-guide.md) |
+| 10 | [Smart Site demo client](./docs-o/en/10-smart-site-demo.md) | [Smart Site 数据模拟客户端](./docs-o/zh/10-smart-site-demo.md) |
+| 11 | [Storage format & write path](./docs-o/en/11-segment-format.md) | [存储格式与写入路径（细化设计）](./docs-o/zh/11-segment-format.md) |
+| 12 | [Product rationale: why we built ss-rtdb](./docs-o/en/12-product-rationale.md) | [立项逻辑：为什么自研 ss-rtdb](./docs-o/zh/12-product-rationale.md) |
+
+New users should read **01 → 03 → 04**; operators should read **02 → 08**.
+
+### Quick start
+
+Requirements: **Node.js ≥ 24** (the sources run directly through Node's native TypeScript type
+stripping) and npm.
+
+```bash
+# 1. Install the workspace dependencies (the npm workspace root is src/)
+cd src
+npm install
+
+# 2. Start the server (foreground)
+npm start --workspace @ss/rtdb-server
+# -> rtdb-server started: http://127.0.0.1:6180 (dataDir=./rtdb-data)
+```
+
+On the first start with authentication enabled (the default) the server generates a token and writes it
+to `./rtdb.token`:
+
+```bash
+cat rtdb.token          # Linux / macOS
+type rtdb.token         # Windows cmd
+
+TOKEN=$(cat rtdb.token)
+
+curl -X POST "http://127.0.0.1:6180/api/v1/write?db=plant_a" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: text/plain" \
+  --data-binary $'station01.powerMeter.kwh 1024.5\nstation01.powerMeter.kwh 1030.25'
+
+curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"db":"plant_a","metricName":"station01.powerMeter.kwh"}'
+```
+
+Credential-free health checks: `/healthz`, `/api/v1/status`, `/metrics` (Prometheus).
+Web console: <http://127.0.0.1:6180/admin/> (build the `admin` package first, see document 07).
+
+The console opens on the sign-in page: on the first start, when the user directory is empty, the default
+administrator `admin` / `ss-rtdb` is created (see document 02 §6.4). Signing in exchanges those
+credentials for an API token; you can also call the login endpoint directly:
+
+```bash
+curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"ss-rtdb"}'
+```
+
+Embedded usage (form A):
+
+```ts
+import { RtdbEngine } from '@ss/rtdb-core';
+
+const rtdb = new RtdbEngine({ dataDir: './rtdb-data' });
+await rtdb.open();
+await rtdb.writeBatch('plant_a', [
+  { metricName: 'station01.powerMeter.kwh', timestamp: Date.now(), value: 1024.5 },
+]);
+await rtdb.close();
+```
+
+### Live demo
+
+A public instance is deployed with the repository, so the web console and the HTTP API can be tried
+without a local installation:
+
+| Item | Address / notes |
+| ---- | --------------- |
+| Entry point | <https://smartsite.top:8081/> (302 redirect to the console) |
+| Web console | <https://smartsite.top:8081/admin/> |
+| Credentials | `admin` / `ss-rtdb` (bootstrap administrator — change the password right after signing in) |
+| Sample data | Database `smart_site_remote`: 44 simulated metrics (f64 / i64 / bool / string, 1 s sampling) |
+| No-auth endpoints | `/healthz`, `/api/v1/status`, `/metrics` (Prometheus) |
+| API reference | `/api/docs` (OpenAPI JSON at `/api/docs/openapi.json`) |
+
+```bash
+curl https://smartsite.top:8081/healthz
+curl https://smartsite.top:8081/api/v1/status
+```
+
+> The port is **TLS-only**: `http://…:8081` fails the handshake (`wrong version number`), use `https://`.
+> Queries and writes need a token (the console exchanges your credentials for one). The sample data is
+> written by this repository's simulation client and can be regenerated at any time:
+
+```bat
+cd f:\work\smartdata\202603_trace\trunk\code\ss-rtdb
+bin\start-demo-server.bat remote smartsite.top:8081 --duration 60 --interval 1000
+```
+
+The positional target, the token resolution order and the exit codes are documented in
+[document 10 §3.5](./docs-o/en/10-smart-site-demo.md).
+
+### Repository layout
+
+```
+ss-rtdb/
+├── bin/                         # start / packaging scripts (start-server / build-release / build-sea ...)
+├── conf/                        # rtdb-server.json — default server config, auto-loaded from the working directory
+├── src/                         # npm workspace root (run every npm command here)
+│   └── packages/
+│       ├── core/                # @ss/rtdb-core      — engine, zero runtime dependencies
+│       ├── server/              # @ss/rtdb-server    — the form-B HTTP service (rtdb-server)
+│       ├── cli/                 # @ss/rtdb-cli       — rtdbctl
+│       ├── admin/               # @ss/rtdb-admin     — Vue 3 web console
+│       └── demo/                # demo and test clients (npm workspace) + shared config
+│           ├── client-node/     # @ss/rtdb-client    — Node.js SDK
+│           ├── client-python/   # ss-rtdb-client     — Python SDK (standard library only)
+│           ├── client-smart-site/ # Smart Site real-time data simulation client
+│           └── conf/            # rtdb-server.json / client-smart-site.json
+└── docs-o/
+    ├── en/                      # English documentation
+    └── zh/                      # Chinese documentation
+```
+
+### License and contact
+
+Apache License 2.0 — every source file carries the standard Apache-2.0 header. Read
+[developer guide §6 coding conventions](./docs-o/en/09-developer-guide.md) before sending a patch.
+
+- Website: <https://smartsite.top/>
+- Contact: zkxxa@qq.com, zcwebms@gmail.com
 
 ---
 
@@ -179,3 +382,6 @@ Apache License 2.0 —— 每个源文件都带有标准 Apache-2.0 文件头；
 | 2026-10-17 | 仓库结构补充 `bin/` 与 `conf/`（服务端默认配置 `conf/rtdb-server.json`，运行时自动加载） | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 文档索引新增 11 — 存储格式与写入路径（细化设计，中英对照） | GLM-5.3-Flash |
 | 2026-10-18 | 新增「在线演示」章节：公开实例 <https://smartsite.top:8081/> 的控制台入口、默认管理员、示例数据库 `smart_site_remote`、观测端点与接口文档，并说明端口为 TLS-only、模拟数据可由 `bin\start-demo-server.bat remote` 重新生成 | DeepSeek-V4.1-Flash |
+| 2026-11-14 | 改为单文件双语：顶部语言切换，先英文全量与英文文档索引，`---` 之后为中文全量；GitHub 与 Gitee 均渲染同一份 `README.md`，两端都能直接看到中英内容 | DeepSeek-V4.1-Flash |
+| 2026-11-14 | 双语顺序调整为中文优先：`## 简体中文` 全量在前，`---` 之后为 `## English` 全量；两段各带语言切换链接，`README.md` 首屏即为中文 | DeepSeek-V4.1-Flash |
+| 2026-11-14 | 新增「界面截图 / Screenshots」章节，收录管理端登录、运行状态、数据库管理、指标清单、指标查询、访问控制令牌 6 张实拍截图；图片以英文文件名存于 `docs-o/assets/admin/` | DeepSeek-V4.1-Flash |
