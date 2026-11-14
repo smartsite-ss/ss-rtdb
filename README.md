@@ -185,6 +185,7 @@ Apache License 2.0 —— 每个源文件都带有标准 Apache-2.0 文件头；
 
 - 网站：<https://smartsite.top/>
 - 联系：zkxxa@qq.com，zcwebms@gmail.com
+- 相关项目与微信二维码：[见文末「相关项目与联系」](#related)
 
 ---
 
@@ -368,6 +369,47 @@ Apache License 2.0 — every source file carries the standard Apache-2.0 header.
 
 - Website: <https://smartsite.top/>
 - Contact: zkxxa@qq.com, zcwebms@gmail.com
+- Related projects and WeChat QR codes: [see "Related projects & contact" below](#related)
+
+---
+
+<a id="related" name="related"></a>
+
+## 相关项目与联系 / Related projects & contact
+
+### 相关项目 / Related projects
+
+两个项目同属 Smart Site 体系，一个负责画面组态与设备采集，一个负责时序存储，配合使用即可覆盖
+「采集 → 组态 → 存储 → 分析」的完整链路。
+Both projects belong to the Smart Site family: one handles HMI configuration and device acquisition,
+the other provides time-series storage. Used together they cover the full
+"acquire → configure → store → analyse" chain.
+
+| 项目 / Project | 说明 / Description | 地址 / Links |
+| -------------- | ----------------- | ------------ |
+| **ss-scada**（Smart Site） | 开源 SCADA 组态软件与工业数据可视化平台：拖拽式 HMI 组态、Modbus / OPC UA / MQTT / S7 采集、报警与脚本引擎、内置历史数据服务。<br>Open-source SCADA configuration software and industrial data visualisation platform: drag-and-drop HMI editing, Modbus / OPC UA / MQTT / S7 acquisition, alarm and script engines, built-in history service. | [Gitee](https://gitee.com/stuhu/ss-scada) · [GitHub](https://github.com/smartsite-ss/ss-scada) · [在线演示 / Demo](https://smartsite.top/)（`test` / `test`） |
+| **ss-rtdb**（本项目 / this repo） | 轻量级实时 / 时序数据库：可作 ss-scada 的历史数据后端，也可独立嵌入任何 Node / Python 应用。<br>Lightweight real-time / time-series database: usable as ss-scada's history backend, or embedded in any Node / Python application on its own. | [Gitee](https://gitee.com/stuhu/ss-rtdb) · [GitHub](https://github.com/smartsite-ss/ss-rtdb) · [在线演示 / Demo](https://smartsite.top:8081/admin/) |
+
+### 联系 / Contact
+
+技术交流、商务合作或定制开发，欢迎通过下列任一方式联系。
+For technical exchange, commercial cooperation or custom development, use any channel below.
+
+<table>
+  <tr>
+    <td align="center"><img src="./docs-o/assets/contact/official-account.jpg" width="220" /><br /><strong>微信公众号</strong><br />WeChat official account<br />产品动态与更新通知 / Product news and release notes</td>
+    <td align="center"><img src="./docs-o/assets/contact/video-account.jpg" width="220" /><br /><strong>视频号</strong><br />WeChat Channels<br />产品演示与使用教程 / Demos and tutorials</td>
+    <td align="center"><img src="./docs-o/assets/contact/developer-wechat.png" width="220" /><br /><strong>开发者微信</strong><br />Developer WeChat<br />技术交流与商务咨询 / Technical exchange and business enquiries</td>
+  </tr>
+</table>
+
+- 联系电话 / Phone：15116488853
+- 邮箱 / Email：zkxxa@qq.com，zcwebms@gmail.com
+
+> 如果 ss-rtdb 对你有帮助，欢迎点一个 Star；也欢迎到 [ss-scada](https://gitee.com/stuhu/ss-scada)
+> 体验完整的 SCADA 组态平台，两个项目互为配套。
+> If ss-rtdb helps you, a Star is welcome — and try the complete SCADA platform at
+> [ss-scada](https://gitee.com/stuhu/ss-scada); the two projects are built to work together.
 
 ---
 
@@ -386,3 +428,4 @@ Apache License 2.0 — every source file carries the standard Apache-2.0 header.
 | 2026-11-14 | Switched the bilingual order to Chinese first: the full `## 简体中文` text comes first, the full `## English` text after `---`; each part links to the other, so the first screen is Chinese | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Added a screenshots section with six live captures (sign-in, status, databases, metrics, metric query, access tokens); images are stored with English file names under `docs-o/assets/admin/` | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Translated the whole revision log into English and moved the table to `Date / Change / Model`; the heading keeps the `## 更新日志` prefix so the AGENTS.md §7 self-check still matches | DeepSeek-V4.1-Flash |
+| 2026-11-14 | Added a "Related projects & contact" section: cross-links to ss-scada (Gitee / GitHub / live demo) in both directions, plus the WeChat official account, Channels and developer WeChat QR codes under `docs-o/assets/contact/` and the contact phone number | DeepSeek-V4.1-Flash |
