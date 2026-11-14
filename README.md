@@ -371,17 +371,18 @@ Apache License 2.0 — every source file carries the standard Apache-2.0 header.
 
 ---
 
-## 更新日志
+## 更新日志 / Revision history
 
-| 日期 | 变更 | 处理模型 |
-| ---- | ---- | -------- |
-| 2026-10-30 | 文档索引新增 12 — 立项逻辑：为什么自研 ss-rtdb（中英对照，含在线体验入口 <https://smartsite.top:8081/admin/>） | Hy4-preview |
-| 2026-10-17 | 由两行占位改写为项目门面：简介与形态对照、能力概览、中英对照文档索引、快速上手、仓库结构、许可与联系 | DeepSeek-V4.1-Flash |
-| 2026-10-17 | 文档索引新增 10 — Smart Site 数据模拟客户端（中英对照） | DeepSeek-V4.1-Flash |
-| 2026-10-17 | 快速上手补充控制台登录：首启默认管理员 `admin` / `ss-rtdb` 与 `POST /api/v1/auth/login` 示例 | DeepSeek-V4.1-Flash |
-| 2026-10-17 | 仓库结构补充 `bin/` 与 `conf/`（服务端默认配置 `conf/rtdb-server.json`，运行时自动加载） | DeepSeek-V4.1-Flash |
-| 2026-10-17 | 文档索引新增 11 — 存储格式与写入路径（细化设计，中英对照） | GLM-5.3-Flash |
-| 2026-10-18 | 新增「在线演示」章节：公开实例 <https://smartsite.top:8081/> 的控制台入口、默认管理员、示例数据库 `smart_site_remote`、观测端点与接口文档，并说明端口为 TLS-only、模拟数据可由 `bin\start-demo-server.bat remote` 重新生成 | DeepSeek-V4.1-Flash |
-| 2026-11-14 | 改为单文件双语：顶部语言切换，先英文全量与英文文档索引，`---` 之后为中文全量；GitHub 与 Gitee 均渲染同一份 `README.md`，两端都能直接看到中英内容 | DeepSeek-V4.1-Flash |
-| 2026-11-14 | 双语顺序调整为中文优先：`## 简体中文` 全量在前，`---` 之后为 `## English` 全量；两段各带语言切换链接，`README.md` 首屏即为中文 | DeepSeek-V4.1-Flash |
-| 2026-11-14 | 新增「界面截图 / Screenshots」章节，收录管理端登录、运行状态、数据库管理、指标清单、指标查询、访问控制令牌 6 张实拍截图；图片以英文文件名存于 `docs-o/assets/admin/` | DeepSeek-V4.1-Flash |
+| Date | Change | Model |
+| ---- | ------ | ----- |
+| 2026-10-30 | Added document 12 — product rationale: why we built ss-rtdb (English/Chinese pair, including the live console entry <https://smartsite.top:8081/admin/>) | Hy4-preview |
+| 2026-10-17 | Rewrote the two-line placeholder into the project front page: positioning and form comparison, capability overview, bilingual documentation index, quick start, repository layout, license and contact | DeepSeek-V4.1-Flash |
+| 2026-10-17 | Added document 10 — Smart Site data simulation client (English/Chinese pair) | DeepSeek-V4.1-Flash |
+| 2026-10-17 | Quick start now covers console sign-in: bootstrap administrator `admin` / `ss-rtdb` and a `POST /api/v1/auth/login` example | DeepSeek-V4.1-Flash |
+| 2026-10-17 | Repository layout now lists `bin/` and `conf/` (default server config `conf/rtdb-server.json`, auto-loaded at runtime) | DeepSeek-V4.1-Flash |
+| 2026-10-17 | Added document 11 — storage format and write path (detailed design, English/Chinese pair) | GLM-5.3-Flash |
+| 2026-10-18 | Added the "Live demo" section: console entry, bootstrap administrator, sample database `smart_site_remote`, observability endpoints and API reference for the public instance <https://smartsite.top:8081/>, plus a note that the port is TLS-only and the sample data can be regenerated with `bin\start-demo-server.bat remote` | DeepSeek-V4.1-Flash |
+| 2026-11-14 | Turned this page into a single bilingual file: a language switcher at the top, the full English text and English docs index first, the full Chinese text after `---`; GitHub and Gitee render the same `README.md`, so both ends show Chinese and English | DeepSeek-V4.1-Flash |
+| 2026-11-14 | Switched the bilingual order to Chinese first: the full `## 简体中文` text comes first, the full `## English` text after `---`; each part links to the other, so the first screen is Chinese | DeepSeek-V4.1-Flash |
+| 2026-11-14 | Added a screenshots section with six live captures (sign-in, status, databases, metrics, metric query, access tokens); images are stored with English file names under `docs-o/assets/admin/` | DeepSeek-V4.1-Flash |
+| 2026-11-14 | Translated the whole revision log into English and moved the table to `Date / Change / Model`; the heading keeps the `## 更新日志` prefix so the AGENTS.md §7 self-check still matches | DeepSeek-V4.1-Flash |
