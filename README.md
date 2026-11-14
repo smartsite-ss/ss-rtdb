@@ -14,6 +14,33 @@
 | **A — 嵌入式库** | `@ss/rtdb-core` | 进程内直接调用引擎，无网络、无部署 | SQLite |
 | **B — 独立服务** | `rtdb-server`（配套 `rtdbctl`、SDK、Web 控制台） | 单进程暴露 HTTP API，多客户端、多语言 | InfluxDB |
 
+## 产品简介
+
+工业现场的时序数据通常不需要一个集群：一个站、一条产线、一台设备网关，每秒几百到几万点，
+保留几个月到几年。`ss-rtdb` 正是为这个量级设计的 —— 单进程、零第三方依赖、一套磁盘格式，
+既是可嵌入的库，也是能独立部署的服务。
+
+### 与传统时序方案的取舍
+
+| 常见痛点 | ss-rtdb 的做法 |
+| -------- | -------------- |
+| 商业时序库按节点或序列基数计费，指标一多成本陡增 | Apache-2.0，无指标数授权限制；单节点即可承载 ≥5 万点/秒的写入目标 |
+| 部署依赖 JVM、集群组件或第三方运行时，工控机与边缘网关难落地 | 服务端与 CLI 只依赖 Node 内置模块，源码免构建直接运行；另有单文件 exe（Node SEA，约 89 MB），Windows 工控机可直接启动 |
+| 写入失败重试会产生重复数据，需要业务侧自己兜底 | 以 `(metric, timestamp)` 为唯一键，重复点只计入 `duplicates`，客户端可安全重试 |
+| 掉电或异常退出后文件损坏，只能整体重导 | WAL + 每块 CRC 校验，已封存段不可变；1 000 次掉电注入测试零损坏，并提供离线 `repair` |
+| 历史库与业务库分离，查询要拼 SQL 或再引入一个引擎 | 只有 `range` / `last` / `count` / `aggregate` 四个原语，HTTP 直连，Node / Python SDK 与 `rtdbctl` 开箱可用 |
+| 备份需要停机导出，归档要额外写脚本 | 备份即拷目录；按整日目录做保留策略与冷归档（`tar.gz`），离线 `size` / `restore` 可用 |
+| 控制台与运维视图缺失，运行状态只能翻日志 | 内置 Web 控制台（14 种界面语言）、`GET /api/v1/status` 与 Prometheus `/metrics`，`rtdbctl` 覆盖常用运维命令 |
+
+### 适用与不适用
+
+- **适合**：设备 / 产线 / PCS 层实时数据采集、边缘网关本地缓存、SCADA 历史数据后端
+  （如 [ss-scada](#related)）、单机部署的中小规模时序分析 —— 每秒数万点、单库数百至数千指标。
+- **不适合**：需要跨节点水平扩展或强一致的分布式写入；需要 SQL / JOIN / 事务；需要多租户隔离
+  （当前仅以“一库一目录”实现隔离）。
+
+想直接看效果：[在线演示](https://smartsite.top:8081/admin/)，或在本地按下方「快速上手」启动。
+
 ## 界面截图 / Screenshots
 
 以下截图来自在线演示实例（<https://smartsite.top:8081/admin/>，中文界面）。
@@ -206,6 +233,36 @@ the server with **no migration at all**.
 | ---- | ---------------- | ---------- | ------------- |
 | **A — Embedded library** | `@ss/rtdb-core` | Calls the engine in-process; no network, no deployment | SQLite |
 | **B — Standalone service** | `rtdb-server` (with `rtdbctl`, SDKs and the web console) | One process exposes an HTTP API to many clients in many languages | InfluxDB |
+
+### Product introduction
+
+Time-series data on the plant floor rarely needs a cluster: one station, one production line, one edge
+gateway, a few hundred to a few tens of thousands of points per second, kept for months or years.
+`ss-rtdb` is built for exactly that scale — a single process, zero third-party dependencies and one
+on-disk format, usable as an embeddable library or as a standalone service.
+
+#### Trade-offs against conventional time-series stacks
+
+| Common pain point | What ss-rtdb does |
+| ----------------- | ----------------- |
+| Commercial time-series databases charge per node or per series cardinality, so cost grows with every metric | Apache-2.0 with no metric-count licensing; a single node is designed to sustain the ≥50k points/s write target |
+| Deployments drag in a JVM, cluster components or third-party runtimes, which is painful on industrial PCs and edge gateways | The server and CLI depend only on Node built-ins and run straight from source; a single-file exe (Node SEA, ~89 MB) also runs on a Windows industrial PC |
+| A retried write duplicates data unless the application implements idempotency itself | `(metric, timestamp)` is the unique key, so duplicates are only counted in `duplicates` and clients can retry safely |
+| A power cut or crash corrupts files and forces a full re-import | WAL plus per-block CRC, immutable sealed segments; 1,000 power-loss injection runs report zero corruption, and an offline `repair` command is included |
+| History lives in a separate store, so queries need SQL stitching or yet another engine | Only four primitives — `range` / `last` / `count` / `aggregate` — over plain HTTP, with Node / Python SDKs and `rtdbctl` out of the box |
+| Backups require downtime and exports; archiving needs custom scripts | A backup is a directory copy; retention and cold archive (`tar.gz`) work on whole-day directories, with offline `size` / `restore` |
+| No console or operational view, so health is read from log files | A built-in web console (14 UI languages), `GET /api/v1/status` and Prometheus `/metrics`, plus `rtdbctl` for routine operations |
+
+#### Where it fits, and where it does not
+
+- **Fits**: real-time acquisition at the device / line / PCS level, local caching on edge gateways, the
+  history backend of a SCADA stack (such as [ss-scada](#related)), and single-node time-series analytics
+  in the tens of thousands of points per second with hundreds to thousands of metrics per database.
+- **Does not fit**: horizontal scaling across nodes or strongly consistent distributed writes; SQL,
+  JOINs or transactions; multi-tenant isolation (today isolation is one database per directory).
+
+To see it running, open the [live demo](https://smartsite.top:8081/admin/) or start it locally with
+"Quick start" below.
 
 ### Highlights
 
@@ -429,3 +486,4 @@ For technical exchange, commercial cooperation or custom development, use any ch
 | 2026-11-14 | Added a screenshots section with six live captures (sign-in, status, databases, metrics, metric query, access tokens); images are stored with English file names under `docs-o/assets/admin/` | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Translated the whole revision log into English and moved the table to `Date / Change / Model`; the heading keeps the `## 更新日志` prefix so the AGENTS.md §7 self-check still matches | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Added a "Related projects & contact" section: cross-links to ss-scada (Gitee / GitHub / live demo) in both directions, plus the WeChat official account, Channels and developer WeChat QR codes under `docs-o/assets/contact/` and the contact phone number | DeepSeek-V4.1-Flash |
+| 2026-11-14 | Added a full product introduction to the first screen: a pain-point vs. solution table (licensing, deployment weight, idempotent retries, crash safety, query surface, backup/archive, console) and a "fits / does not fit" list, mirrored as `### Product introduction` in the English section | DeepSeek-V4.1-Flash |
