@@ -1,0 +1,31 @@
+{
+  "version": "0.1.0",
+  "formatVersion": 1,
+  "apiVersion": 1,
+  "configVersion": 1,
+  "cliVersion": 1,
+  "compatibility": {
+    "readerPolicy": "reject-newer-major",
+    "unknownFieldPolicy": "ignore",
+    "unknownEnumPolicy": "treat-as-unsupported",
+    "enumerationExtensionPolicy": "append-only"
+  },
+  "contracts": {
+    "segment": "format/segment-v1.md",
+    "wal": "format/walfile-v1.md",
+    "files": "format/files-v1.md",
+    "constants": "format/constants.json",
+    "openapi": "http/openapi.yaml",
+    "errors": "http/errors.json",
+    "status": "http/status.schema.json",
+    "config": "config/rtdb-server.schema.json",
+    "cli": "cli/commands.md"
+  },
+  "notes": [
+    "version is the product version reported by the reference implementation (SERVER_VERSION) and injected into the Go binary at build time; it is not a format version.",
+    "formatVersion covers segment, block, WAL, index mirror, lock file and the JSON auth stores.",
+    "apiVersion covers /api/v1/* plus the InfluxDB compatibility surface; a breaking change requires a new path prefix, not an in-place edit.",
+    "configVersion covers conf/rtdb-server.json keys and defaults; only additive keys with defaults are allowed without a major bump.",
+    "cliVersion covers rtdbctl subcommands, flags, exit codes and --json payload shapes."
+  ]
+}

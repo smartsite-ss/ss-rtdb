@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "name": "zlib-wrap",
+  "codecId": 4,
+  "valueType": 1,
+  "count": 7,
+  "payloadHex": "02789c73d064008307ac3bf477d86f7b000018be04c3",
+  "payloadBytes": 22,
+  "expectedValues": [
+    12.5,
+    12.75,
+    12.75,
+    13,
+    12.875,
+    13.25,
+    12.5
+  ],
+  "decodeOnly": true,
+  "notes": [
+    "Layout: inner codecId byte followed by a zlib stream (RFC 1950).",
+    "Decode-only: the compressed bytes depend on the zlib build, so only round-trip equality is required."
+  ]
+}

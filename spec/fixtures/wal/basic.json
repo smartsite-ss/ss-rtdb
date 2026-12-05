@@ -1,0 +1,42 @@
+{
+  "formatVersion": 1,
+  "fileName": "20261205.wal",
+  "date": 20261205,
+  "fileBytes": 306,
+  "fileHex": "7b226d223a2273746174696f6e30312e706f7765724d657465722e6b7768222c2274223a313739363432383830303030302c2276223a31322e357d0a7b226d223a2273746174696f6e30312e636f756e746572222c2274223a313739363432383830313030302c2276223a223132333435363738393031222c227674223a327d0a7b226d223a2273746174696f6e30312e7377697463682e6f6e222c2274223a313739363432383830323030302c2276223a747275657d0a7b226d223a2273746174696f6e30312e6d6f6465222c2274223a313739363432383830333030302c2276223a226d616e75616c227d0a7b226d223a2273746174696f6e30312e706f7765724d657465722e6b7768222c2274223a313739363432383830343030302c2276223a31322e37352c2271223a36347d0a",
+  "lineCount": 5,
+  "discardedTailBytes": 0,
+  "expectedEntries": [
+    {
+      "m": "station01.powerMeter.kwh",
+      "t": 1796428800000,
+      "v": 12.5
+    },
+    {
+      "m": "station01.counter",
+      "t": 1796428801000,
+      "v": "12345678901",
+      "vt": 2
+    },
+    {
+      "m": "station01.switch.on",
+      "t": 1796428802000,
+      "v": true
+    },
+    {
+      "m": "station01.mode",
+      "t": 1796428803000,
+      "v": "manual"
+    },
+    {
+      "m": "station01.powerMeter.kwh",
+      "t": 1796428804000,
+      "v": 12.75,
+      "q": 64
+    }
+  ],
+  "notes": [
+    "JSON Lines, one point per line, UTF-8, LF terminated; i64 is decimal text with vt=2.",
+    "Written by WriteAheadLog.append with fsyncPolicy=none; the batch ledger itself is memory-only."
+  ]
+}

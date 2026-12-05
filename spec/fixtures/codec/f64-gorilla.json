@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "name": "f64-gorilla",
+  "codecId": 2,
+  "valueType": 1,
+  "count": 7,
+  "payloadHex": "4029000000000000e005b82fb83fb6e0",
+  "payloadBytes": 16,
+  "expectedValues": [
+    12.5,
+    12.75,
+    12.75,
+    13,
+    12.875,
+    13.25,
+    12.5
+  ],
+  "decodeOnly": false,
+  "notes": [
+    "MSB-first bit stream; a repeated value costs one zero bit.",
+    "A new window writes 5 bits of leading-zero count (clamped to 31), 6 bits of (significand length - 1), then the significand."
+  ]
+}

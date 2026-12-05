@@ -1,0 +1,108 @@
+# 黄金样本（`spec/fixtures`）
+
+> 版本 v1.0 · 2026-12-05 · 生成器：`rtdb-node/scripts/gen-spec-fixtures.ts`（`npm run spec:fixtures`）
+>
+> 这里存放**文本形式**的跨运行时样本：载荷用十六进制，期望值用 JSON。任何实现（Go / Java / Python）
+> 不需要运行 Node 就能验证自己的编码器、解码器与文件读取器。所有样本由固定输入 + 固定时钟生成，
+> 重复生成必须**逐字节一致**（`sha256` 可对拍）。
+
+---
+
+## 1. 目录
+
+| 路径 | 内容 |
+| ---- | ---- |
+| `codec/*.json` | 单个编码器的输入、载荷 `payloadHex`、期望解码值 |
+| `segment/basic.json` | 一个完整封口段（5 个块）+ 同内容 `.idx` 镜像 + 期望查询结果 |
+| `wal/basic.json` | 一个 WAL 文件（5 行）+ 期望解析结果 |
+| `files/*.json` | `rtdb-users.json`、`rtdb-tokens.json`、`lock` 三个文档样本 |
+
+## 2. `codec/*.json`
+
+```json
+{
+  "formatVersion": 1,
+  "name": "f64-gorilla",
+  "codecId": 2,
+  "valueType": 1,
+  "count": 7,
+  "payloadHex": "40…",
+  "payloadBytes": 30,
+  "expectedValues": [12.5, 12.75, 12.75, 13, 12.875, 13.25, 12.5],
+  "decodeOnly": false,
+  "notes": ["…"]
+}
+```
+
+| 文件 | codecId | valueType | 说明 |
+| ---- | ------- | --------- | ---- |
+| `timestamps-dod.json` | 1 | — | 时间戳：首值 ZigZag varint + 一阶 delta + delta-of-delta |
+| `f64-gorilla.json` | 2 | 1 f64 | Gorilla XOR，MSB-first 位流 |
+| `f64-raw.json` | 0 | 1 f64 | 8 字节小端 IEEE754 |
+| `i64-delta.json` | 5 | 2 i64 | ZigZag varint + 差值 |
+| `bool-rle.json` | 6 | 3 bool | 首值字节 + 交替游程 varint |
+| `string-dictionary.json` | 7 | 4 string | 模式字节 0=字典 / 1=直存 |
+| `zlib-wrap.json` | 4 | 1 f64 | 内层 codecId 字节 + zlib 流 |
+
+约定：
+
+- i64 期望值写成**十进制字符串**（JSON number 会在 2^53 以上丢精度）；bool 写 `true`/`false`。
+- `decodeOnly: true` 只要求**能解码出期望值**，不要求能压出同样的字节（zlib 实现差异，见 `spec/README.md` §5）。
+- `payloadHex` 是**编码后的原始字节**，不含块头；块头布局见 `format/segment-v1.md`。
+
+## 3. `segment/basic.json`
+
+```json
+{
+  "formatVersion": 1,
+  "fileName": "20261205-001.seg",
+  "date": 20261205,
+  "header": { "magic": "SSRTDB01", "version": 1, "flags": 1, "createdAt": 1796428800000 },
+  "fileHex": "5353525444423031…",
+  "indexHex": "……",
+  "blocks": [ { "offset": 32, "length": 109, "metricName": "station01.powerMeter.kwh", "valueType": 1, "valueCodecId": 2, "pointCount": 6, "timestampMin": 1796428800000, "timestampMax": 1796429100000, "quality": null, "receivedWindow": {"min": 1796428801000, "max": 1796428806000} } ],
+  "expectedPoints": [ { "metricName": "station01.powerMeter.kwh", "valueType": 1, "points": [ {"t": 1796428800000, "v": 12.5} ] } ]
+}
+```
+
+消费方式（推荐）：
+
+1. 把 `fileHex` 写成 `{tmp}/{database}/20261205/20261205-001.seg`，`indexHex` 写成同名 `.idx`；
+2. 打开数据根，按指标读取 `1796428799999 .. 1796436000000`；
+3. 逐点与 `expectedPoints` 比较（时间戳升序；i64 用十进制字符串比较；`q` 缺省视为 `0`）。
+
+覆盖点：Header `flags` = 1（段内含一个 zlib 包装块）；5 个块分别是 f64 + 接收时间窗（块 flags bit3）、bool、
+f64 + 质量数组（块 flags bit2）、i64（±(2^53-1) 边界，值编码为 codecId 4 内层 5）、string；
+Footer + 段内索引区 + `.idx` 镜像三者一致。
+
+## 4. `wal/basic.json`
+
+一行一点的 JSONL；`fileHex` 可直接写盘后按行解析。期望 `expectedEntries`：i64 行带 `"vt":2`，非零质量行带 `"q"`。
+
+## 5. `files/*.json`
+
+| 文件 | 用途 |
+| ---- | ---- |
+| `files/users.json` | 用户库样本；`password` 是生成 `passwordHash` 的明文，实现必须能用 scrypt 校验通过 |
+| `files/tokens.json` | 令牌库样本；`plaintextToken` 的 SHA-256 应等于记录里的 `tokenHash` |
+| `files/lock.json` | 锁文件内容；`processId` 存活即视为数据根被占用 |
+
+`files/users.json` 的 salt 固定为 `00112233445566778899aabbccddeeff`，因此哈希串可以逐字符对拍；
+校验算法为 RFC 7914 scrypt（N=16384, r=8, p=1, keyLen=64）。
+
+## 6. 重新生成
+
+```bash
+cd rtdb-node
+npm run spec:fixtures
+```
+
+生成器在写出前会自检：每个载荷重新解码、段文件用 `SegmentReader.iterateMetricPoints` 真读、WAL 用
+`readWalFileEntries` 真解析。任一步不一致即失败且不落盘。**修改生成器后必须重跑并检查 diff**：
+只有期望的样本才允许变化。
+
+## 版本记录
+
+| 版本 | 日期 | 更新内容 | 模型 |
+| ---- | ---- | -------- | ---- |
+| v1.0 | 2026-12-05 | 首版：7 个编码器样本、1 个封口段（5 块，含质量数组与接收时间窗）、1 个 WAL、3 个认证/锁文件样本；给出各家族的字段说明、消费方式、zlib 仅解码约定与重生成自检要求 | DeepSeek-V4.1-Flash |

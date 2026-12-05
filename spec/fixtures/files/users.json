@@ -1,0 +1,28 @@
+{
+  "fileName": "rtdb-users.json",
+  "document": {
+    "users": [
+      {
+        "username": "admin",
+        "role": "admin",
+        "passwordHash": "scrypt$16384$8$1$00112233445566778899aabbccddeeff$17a9f0fefaf13d3c918f6609f7eaf74eb7a5347d1e2f656c420fe42a7eb7470d2aa9cce0d1934ec24a3dd9f4138320c20f842e66d1a7c3e4cd43469a029acd99",
+        "enabled": true,
+        "createdAt": 1796428800000,
+        "updatedAt": 1796428800000
+      },
+      {
+        "username": "collector",
+        "role": "write",
+        "passwordHash": "scrypt$16384$8$1$00112233445566778899aabbccddeeff$17a9f0fefaf13d3c918f6609f7eaf74eb7a5347d1e2f656c420fe42a7eb7470d2aa9cce0d1934ec24a3dd9f4138320c20f842e66d1a7c3e4cd43469a029acd99",
+        "enabled": true,
+        "createdAt": 1796428801000,
+        "updatedAt": 1796428801000
+      }
+    ]
+  },
+  "password": "ss-rtdb",
+  "notes": [
+    "passwordHash is scrypt$N$r$p$saltHex$hashHex with N=16384, r=8, p=1, 16-byte salt, 64-byte key.",
+    "The password field is the plaintext used to generate both hashes; a reader must verify it successfully."
+  ]
+}

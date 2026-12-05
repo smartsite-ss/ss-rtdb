@@ -1,0 +1,20 @@
+{
+  "formatVersion": 1,
+  "name": "bool-rle",
+  "codecId": 6,
+  "valueType": 3,
+  "count": 5,
+  "payloadHex": "01020201",
+  "payloadBytes": 4,
+  "expectedValues": [
+    true,
+    true,
+    false,
+    false,
+    true
+  ],
+  "decodeOnly": false,
+  "notes": [
+    "One first-value byte, then alternating run-length varints starting with that value."
+  ]
+}

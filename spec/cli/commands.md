@@ -1,0 +1,131 @@
+# `rtdbctl` 命令契约（`cliVersion` = 1）
+
+> 版本 v1.0 · 2026-12-05 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现）
+>
+> 本文件定义 `rtdbctl` 的**外部可观察行为**：语法、参数、传输方式、退出码、`--json` 载荷结构。
+> 两个实现必须逐项一致；文本排版的空格与列宽不属于契约，`--json` 的键名与类型属于契约。
+
+---
+
+## 1. 调用形式
+
+```
+rtdbctl <command> [arguments] [options]
+```
+
+| 全局选项 | 取值 | 说明 |
+| -------- | ---- | ---- |
+| `--config <path>` | 文件路径 | 配置文件；等价于环境变量 `RTDB_CONFIG`。**取代**工作目录下的 `conf/rtdb-server.json`，不叠加 |
+| `--data-dir <path>` | 目录 | 离线命令使用的数据根；等价于 `RTDB_DATA_DIR` |
+| `--url <baseUrl>` | URL | 远程命令的服务地址；等价于 `RTDB_URL`；默认 `http://127.0.0.1:<config.port>` |
+| `--token <token>` | 字符串 | 访问令牌；等价于 `RTDB_TOKEN`；默认取配置里的 `auth.token`（`basic` 模式下为空） |
+| `--timeout <ms>` | 正整数 | 单个远程请求的超时；缺省用客户端默认值 |
+| `--json` | 开关 | 输出机器可读 JSON（2 空格缩进）而不是文本报表 |
+| `-h`, `--help` | 开关 | 打印用法并退出 `0`；无子命令时同样打印用法 |
+| `-v`, `--version` | 开关 | 打印 `rtdbctl <version>` 并退出 `0` |
+
+参数解析规则：第一个非选项词是子命令，其后非选项词按位置顺序进入 `positionals`；`--key value` 与 `--key=value`
+等价；布尔开关只认 `--key` 形式（`--key=true` 视为字符串，按缺失处理）。
+
+## 2. 配置与凭据解析顺序（低 → 高）
+
+1. 内置默认值（见 [`../config/rtdb-server.schema.json`](../config/rtdb-server.schema.json)）。
+2. 配置文件：`--config` > `RTDB_CONFIG` > 工作目录 `conf/rtdb-server.json`（存在时）。
+3. 环境变量：`RTDB_DATA_DIR`、`RTDB_URL`、`RTDB_TOKEN`，以及配置 schema 中列出的其余环境变量。
+4. 显式命令行参数：`--data-dir`、`--url`、`--token`、`--timeout`。
+
+`serve` 与离线命令共用同一份配置加载逻辑，因此两者对 `dataDir` 的理解永远一致。
+
+## 3. 退出码
+
+| 退出码 | 含义 |
+| ------ | ---- |
+| `0` | 成功（含「没有数据」这类正常空结果） |
+| `1` | 运行期失败：配置错误、传输失败、引擎错误、锁冲突 |
+| `2` | 用法错误：未知子命令、缺少位置参数、参数格式非法 |
+
+`serve` 在前台运行，收到 `SIGINT` / `SIGTERM` 后优雅停止并退出 `0`。
+
+## 4. 命令表
+
+| 命令 | 语法 | 传输 | 所需 scope | 离线 |
+| ---- | ---- | ---- | ---------- | ---- |
+| `serve` | `serve [--config <path>]` | 进程内启动 `rtdb-server` | — | 否 |
+| `status` | `status [--json]` | `GET /api/v1/status` | 无（公开） | 否 |
+| `metrics` | `metrics <db> [--prefix <text>]` | `GET /api/v1/metrics/{db}`，前缀在客户端过滤 | query | 否 |
+| `backup` | `backup <db> <dir> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | `POST /api/v1/backup/{db}` | write | 否 |
+| `restore` | `restore <db> <dir>` | 直接读写数据根 | — | **是** |
+| `restore`（单日） | `restore <db> --archive <yyyyMMdd>` | 直接读写数据根 | — | **是** |
+| `archive` | `archive <db> [<yyyyMMdd>]` | 直接读写数据根；无日期时仅列出已有归档 | — | **是** |
+| `retention`（读） | `retention <db>` | 直接读 `retention.json` | — | **是** |
+| `retention`（写） | `retention <db> <days>` | `PUT /api/v1/retention/{db}` | write | 否 |
+| `size` | `size <db> [--by-day]` | 直接统计数据根 | — | **是** |
+| `repair` | `repair <db> [<yyyyMMdd>]` | 直接读写数据根 | — | **是** |
+| `user add` | `user add <name> --password <pw> [--role <role>] [--disabled]` | `POST /api/v1/admin/users` | admin | 否 |
+| `user list` | `user list [--json]` | `GET /api/v1/admin/users` | admin | 否 |
+| `user remove` | `user remove <name>` | `DELETE /api/v1/admin/users/{name}` | admin | 否 |
+| `user passwd` | `user passwd <name> --password <pw>` | `PATCH /api/v1/admin/users/{name}` | admin | 否 |
+| `token issue` | `token issue <user> [--role <role>] [--label <text>] [--ttl <ms>]` | `POST /api/v1/admin/tokens` | admin | 否 |
+| `token list` | `token list [--json]` | `GET /api/v1/admin/tokens` | admin | 否 |
+| `token revoke` | `token revoke <tokenId>` | `DELETE /api/v1/admin/tokens/{tokenId}` | admin | 否 |
+
+`--role` 取值 `admin` / `write` / `readonly`；`user add` 缺省 `write`，`token issue` 缺省沿用用户角色。
+
+### 4.1 离线命令的锁约束
+
+`size`、`repair`、`restore`、`archive`、`retention <db>`（不带天数）直接打开数据根，必须**在服务停止后**执行：
+数据根被运行中的实例持有时，返回 `E_DB_LOCKED`（退出码 `1`）。这类命令不得绕过锁写入。
+
+### 4.2 日期与路径
+
+- 日期一律 `yyyyMMdd`（本地时区），`backup --from/--to` 含两端；非法日期是用法错误（退出码 `2`）。
+- 备份落地目录固定为 `{dir}/{db}`；`restore` 从同一形状读取。
+- 归档目录固定为 `{dataDir}/archive/{db}/yyyyMMdd.tar.gz`。
+
+## 5. `--json` 载荷
+
+所有 JSON 都是单个对象（不是数组），`--json` 时不再打印文本标题或表格。
+
+| 命令 | 顶层结构 |
+| ---- | -------- |
+| `status` | 与 `GET /api/v1/status` 响应体逐字段相同（见 [`../http/status.schema.json`](../http/status.schema.json)） |
+| `metrics` | `{"database": string, "metrics": [{"metricName","firstTs","lastTs","valueType"}]}` |
+| `backup` | `{"database","targetDirectory","files","totalBytes","partial","range","days"}`，`range` 为 `null` 或 `{"startDay","endDay","dayCount","startTimestamp","endTimestamp"}`，`days` 为 `null` 或 `number[]` |
+| `restore` | `{"database","sourceDirectory","targetDirectory","fileCount","totalBytes","mode","days"?}`，`mode` 为 `replace` / `merge` |
+| `restore --archive` | `{"database","dayLabel","sourceArchiveFilePath","targetDayDirectory","fileCount","totalBytes"}` |
+| `archive`（列出） | `{"database","archiveDirectory","archives":[{"dateNumber","dayLabel","archiveFilePath","totalBytes"}]}` |
+| `archive <day>` | `{"database","dayLabel","archiveFilePath","entryCount","totalBytes"}` |
+| `retention`（读） | `{"database","retentionDays"}`，`null` 表示未设置（沿用全局默认） |
+| `retention`（写） | `{"database","retentionDays","ok":true}` |
+| `size` | 不带 `--by-day`：`{"database","directory","fileCount","totalBytes","retentionDays"}`；带 `--by-day` 时追加 `"breakdown":{"segmentBytes","indexBytes","walBytes","otherBytes"}` 与 `"days":[{"dateNumber","dayLabel","fileCount","totalBytes"}]` |
+| `repair` | `{"database","dateNumber","segmentCount","truncatedSegmentCount","truncatedBytes","rebuiltIndexCount","rebuiltSegmentIndexes","replayedEntryCount","discardedWalTailBytes"}`，`dateNumber` 为 `null` 表示整库 |
+| `user add` / `user passwd` | `{"username","role","enabled","createdAt","updatedAt"}`（不含口令或哈希） |
+| `user list` | `{"users":[ …同上… ]}` |
+| `user remove` | `{"user","ok":true}` |
+| `token issue` | `{"token","tokenRecord":{"tokenId","user","role","label","createdAt","expiresAt","revokedAt"}}`；**`token` 明文只出现这一次** |
+| `token list` | `{"tokens":[ …tokenRecord… ]}` |
+| `token revoke` | `{"tokenId","ok":true}` |
+
+数值约定：时间戳为毫秒 epoch；字节数为整数；比率与百分比为 number；大小/时间在文本模式下才做单位换算。
+
+## 6. 文本输出约定（不属契约的排版部分）
+
+- 每条记录一行 `key: value`，表格先表头后数据行，最后一行是计数汇总（`N metric(s)` 等）。
+- 时间戳渲染为本地时间 `yyyy-MM-dd HH:mm:ss`（毫秒非零时补 `.SSS`）；字节用 `B / KiB / MiB / GiB`；大数字加千分位。
+- 空结果打印 `no metrics under database …` / `no users` / `no archives` 等提示，退出码仍为 `0`。
+
+## 7. 错误输出
+
+失败信息写 `stderr`，`stdout` 不输出半截报表：
+
+| 来源 | 格式 |
+| ---- | ---- |
+| 客户端（HTTP） | `[<E_CODE>] HTTP <status> <message>`，有 `details` 时追加一行 `details: <json>` |
+| 引擎（本地） | `[<E_CODE>] <message>`，有 `details` 时追加一行 `details: <json>` |
+| 用法错误 | `<message>` + `Run "rtdbctl --help" for usage.` |
+
+## 版本记录
+
+| 版本 | 日期 | 更新内容 | 模型 |
+| ---- | ---- | -------- | ---- |
+| v1.0 | 2026-12-05 | 首版：11 个子命令的语法、全局选项、配置/凭据解析顺序、退出码（0/1/2）、传输方式与所需 scope、离线命令的锁约束、`--json` 顶层结构（含 `status` 与 HTTP 响应同构）、文本输出与错误渲染约定 | DeepSeek-V4.1-Flash |

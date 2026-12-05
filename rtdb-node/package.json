@@ -21,6 +21,7 @@
     "demo:smart-site": "node packages/demo/client-smart-site/src/main.ts",
     "bench": "node __tests__/benchmark/run-benchmarks.ts",
     "check:deps": "node scripts/check-runtime-dependencies.ts",
+    "spec:fixtures": "node scripts/gen-spec-fixtures.ts",
     "bench:regression": "node scripts/check-throughput-regression.ts"
   },
   "devDependencies": {

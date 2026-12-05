@@ -1,0 +1,1671 @@
+# ss-rtdb HTTP contract (OpenAPI 3.1) — generated from the v0.1.0 server route table
+#
+# This file is the frozen HTTP contract for both runtimes. It is a snapshot of
+# `rtdb-node/packages/server/src/api-docs.ts` (API_DOC_ENDPOINTS) taken with the default
+# configuration, so it contains every path the reference implementation serves.
+#
+# Do not edit by hand to add behavior: change the route table and the server first, then regenerate
+# and review the diff. Fields documented here are additive-only within apiVersion 1.
+#
+# Conventions:
+#   - every native endpoint lives under /api/v1, requires `Authorization: Bearer <token>` (or Basic),
+#     and answers errors as {"error": "<CODE>", "message": "...", "details"?: [...]};
+#   - `scope` in x-scope mirrors the RBAC scope (query / write / admin);
+#   - the InfluxDB compatibility family (x-family: influx) is only served while
+#     `compat.influx.enabled` is true;
+#   - redirects and static hosting are marked `x-openapi-excluded` and intentionally have no schema.
+
+openapi: 3.1.0
+info:
+  title: ss-rtdb HTTP API
+  version: 0.1.0
+  description: Real-time / time-series database. Native API under /api/v1 plus the InfluxDB compatibility adapter. Generated from the server route metadata; see /api/docs for the human-readable reference.
+  license:
+    name: Apache-2.0
+    url: "https://www.apache.org/licenses/LICENSE-2.0"
+servers:
+  - url: "/"
+tags:
+  - name: native
+    description: "The product contract: four query primitives, idempotent writes, RBAC through the user/token directory. Stable across InfluxDB compatibility changes."
+  - name: influx
+    description: "A side adapter for InfluxDB clients and Grafana InfluxQL panels: Line Protocol writes with tag/field folding, plus an InfluxQL read-only subset. Everything lands in the same engine and the same auth ledger."
+  - name: observability
+    description: Public endpoints for load balancers, Prometheus and connectivity checks.
+  - name: catalog
+    description: "Read the catalog: databases, on-disk footprint, retention override and metric summaries."
+  - name: write
+    description: "Ingest points. Writes are idempotent on `(metric, timestamp)` and never overwrite existing data."
+  - name: query
+    description: "The four query primitives (`range`, `last`, `count`, `aggregate`) plus `at` for value lookup."
+  - name: maintenance
+    description: Per-database retention overrides and whole-database backups on the server host.
+  - name: auth
+    description: Exchange a user name and password for an API token; inspect or revoke the current token.
+  - name: admin
+    description: Administrative endpoints; always protected while authentication is enabled.
+  - name: influx-write
+    description: The same bulk-ingest pipeline behind three generations of write endpoints. Compatible with Telegraf, Vector and the official InfluxDB client libraries.
+  - name: influx-query
+    description: A read-only subset over the four native primitives, enough for Grafana InfluxQL dashboards and legacy scripts.
+  - name: influx-probes
+    description: Endpoints InfluxDB clients and Grafana ping before they write or query.
+  - name: console
+    description: Static console hosting and this reference.
+paths:
+  /api/v1/status:
+    get:
+      operationId: get_api_v1_status
+      tags:
+        - native
+        - observability
+      x-family: native
+      summary: Runtime metrics and counters (uptime, write rate, WAL, process CPU / memory usage, cache, query latency, compat counters).
+      responses:
+        200:
+          description: JSON status snapshot; the field set is defined in `status.schema.json`.
+          content:
+            application/json:
+              schema:
+                $ref: "./status.schema.json"
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "Always public, even when `auth.enabled` is true."
+      security: []
+  /metrics:
+    get:
+      operationId: get_metrics
+      tags:
+        - native
+        - observability
+      x-family: native
+      summary: "Prometheus text exposition of the same counters as `/api/v1/status`."
+      responses:
+        200:
+          description: "`text/plain` exposition format."
+          content:
+            text/plain:
+              schema:
+                type: string
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: Always public.
+      security: []
+  /healthz:
+    get:
+      operationId: get_healthz
+      tags:
+        - native
+        - observability
+      x-family: native
+      summary: Liveness probe.
+      responses:
+        200:
+          description: "`{\"status\":\"ok\"}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: Always public.
+      security: []
+  /health:
+    get:
+      operationId: get_health
+      tags:
+        - native
+        - observability
+      x-family: native
+      summary: InfluxDB-shaped health probe used by Grafana and Telegraf connectivity checks.
+      responses:
+        200:
+          description: "`{\"name\":\"ss-rtdb\",\"status\":\"pass\",\"version\":…,\"checks\":[]}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "Always public; returns `503` while the engine is not ready."
+      security: []
+  /ping:
+    get:
+      operationId: get_ping
+      tags:
+        - influx
+        - influx-probes
+      x-family: influx
+      summary: InfluxDB-compatible ping.
+      responses:
+        204:
+          description: "Headers `X-Influxdb-Version`, `X-Rtdb-Version`, `X-Rtdb-Compat`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security: []
+  /api/v1/databases:
+    get:
+      operationId: get_api_v1_databases
+      tags:
+        - native
+        - catalog
+      x-family: native
+      summary: List databases.
+      responses:
+        200:
+          description: "`{\"databases\":[\"plant_a\",\"plant_b\"]}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+  "/api/v1/databases/{db}":
+    get:
+      operationId: get_api_v1_databases_db
+      tags:
+        - native
+        - catalog
+      x-family: native
+      summary: On-disk footprint, per-day breakdown and the retention override of one database.
+      responses:
+        200:
+          description: "`database`, `directory`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[]`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "A pure filesystem snapshot: no data-root lock is taken, so it is safe while the instance is writing."
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: path
+          required: true
+          description: "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+          schema:
+            type: string
+  "/api/v1/metrics/{db}":
+    get:
+      operationId: get_api_v1_metrics_db
+      tags:
+        - native
+        - catalog
+      x-family: native
+      summary: List the metrics of a database with their first/last timestamp and locked value type.
+      responses:
+        200:
+          description: "`{\"metrics\":[{\"metricName\":…,\"firstTs\":…,\"lastTs\":…,\"valueType\":1}]}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "`valueType` is `1`=f64, `2`=i64, `3`=bool, `4`=string; `null` until a block is committed."
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: path
+          required: true
+          description: "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+          schema:
+            type: string
+  /api/v1/write:
+    post:
+      operationId: post_api_v1_write
+      tags:
+        - native
+        - write
+      x-family: native
+      summary: Write points as a JSON array or as Line Protocol.
+      responses:
+        200:
+          description: "`{\"accepted\":N,\"duplicates\":N}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "Line Protocol tags are parsed and then ignored by the native parser; the compatibility `/write` folds them instead. Any invalid line rejects the whole batch (`400 E_INVALID_POINT`, `details` carries line numbers). `413 E_BATCH_TOO_LARGE` over `write.maxBatch` points or `http.maxBodyBytes`; `429 E_RATE_LIMITED` under backpressure."
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: query
+          required: true
+          description: Target database; created on first write.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                metricName:
+                  type: string
+                  description: "Metric identity, ≤512 UTF-8 bytes."
+                "timestamp | t":
+                  type: integer
+                  description: Millisecond epoch.
+                "value | v":
+                  type: string
+                  description: Point value.
+                vt:
+                  type: integer
+                  description: "Type marker: `1` f64, `2` i64, `3` bool, `4` string."
+                "quality | q":
+                  type: integer
+                  description: "Quality flag; only `0` is accepted in v0.1.0."
+              required:
+                - metricName
+                - timestamp | t
+                - value | v
+          text/plain:
+            schema:
+              type: string
+  /api/v1/query/range:
+    post:
+      operationId: post_api_v1_query_range
+      tags:
+        - native
+        - query
+      x-family: native
+      summary: Raw points inside an inclusive time range.
+      responses:
+        200:
+          description: "`{\"series\":{\"metricName\":…,\"points\":[…],\"received\":{\"min\":…,\"max\":…}}}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                metricName:
+                  type: string
+                  description: Metric name.
+                start:
+                  type: integer
+                  description: Inclusive start, ms epoch.
+                end:
+                  type: integer
+                  description: Inclusive end, ms epoch.
+                limit:
+                  type: integer
+                  description: "Defaults to `query.defaultLimit` (100000)."
+                order:
+                  type: string
+                  description: "`asc` (default) or `desc`."
+              required:
+                - db
+                - metricName
+                - start
+                - end
+  /api/v1/query/last:
+    post:
+      operationId: post_api_v1_query_last
+      tags:
+        - native
+        - query
+      x-family: native
+      summary: Latest point at or before a timestamp.
+      responses:
+        200:
+          description: "`{\"point\":{\"t\":…,\"v\":…,\"vt\":…}}` (`point` is `null` when empty)."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                metricName:
+                  type: string
+                  description: Metric name.
+                before:
+                  type: integer
+                  description: Upper bound, ms epoch; default = latest overall.
+              required:
+                - db
+                - metricName
+  /api/v1/query/last-batch:
+    post:
+      operationId: post_api_v1_query_last_batch
+      tags:
+        - native
+        - query
+      x-family: native
+      summary: Latest point at or before a timestamp for many metrics in one round trip.
+      responses:
+        200:
+          description: "`{\"points\":[{\"metricName\":…,\"point\":{\"t\":…,\"v\":…,\"vt\":…}|null},…]}` — unknown or empty metrics yield `null`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                metricNames:
+                  type: array
+                  description: "Metric names, 1…1000; the response echoes this order."
+                  items:
+                    type: string
+                before:
+                  type: integer
+                  description: Upper bound, ms epoch; default = latest overall.
+              required:
+                - db
+                - metricNames
+  /api/v1/query/count:
+    post:
+      operationId: post_api_v1_query_count
+      tags:
+        - native
+        - query
+      x-family: native
+      summary: Point count of a range (index estimate or exact decode).
+      responses:
+        200:
+          description: "`{\"count\":N}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                metricName:
+                  type: string
+                  description: Metric name.
+                start:
+                  type: integer
+                  description: Inclusive start, ms epoch.
+                end:
+                  type: integer
+                  description: Inclusive end, ms epoch.
+                exact:
+                  type: boolean
+                  description: "`false` (default) sums block counts; `true` decodes and counts precisely."
+              required:
+                - db
+                - metricName
+                - start
+                - end
+  /api/v1/query/aggregate:
+    post:
+      operationId: post_api_v1_query_aggregate
+      tags:
+        - native
+        - query
+      x-family: native
+      summary: Windowed aggregation over a time range.
+      responses:
+        200:
+          description: "`{\"windows\":[{\"start\":…,\"end\":…,\"v\":…,\"vt\":…,\"count\":…}]}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "`avg` is time-weighted (industrial convention); compute `sum / count` client-side for an equal-weight mean. A window with no coverage returns `v: null` and `count: 0`; more than 100000 windows → `400 E_INVALID_RANGE`."
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                metricName:
+                  type: string
+                  description: Metric name.
+                start:
+                  type: integer
+                  description: Inclusive start, ms epoch.
+                end:
+                  type: integer
+                  description: Inclusive end, ms epoch.
+                type:
+                  type: string
+                  description: "`avg` | `sum` | `min` | `max` | `count` | `last`."
+                windowMs:
+                  type: integer
+                  description: Window width in milliseconds.
+              required:
+                - db
+                - metricName
+                - start
+                - end
+                - type
+                - windowMs
+  /api/v1/query/at:
+    post:
+      operationId: post_api_v1_query_at
+      tags:
+        - native
+        - query
+      x-family: native
+      summary: Point-in-time lookup with step or linear interpolation.
+      responses:
+        200:
+          description: "`{\"points\":[{\"t\":…,\"v\":…,\"vt\":…,\"state\":\"exact|interpolated|extrapolated|no-data\"}]}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                metricName:
+                  type: string
+                  description: Metric name.
+                timestamps:
+                  type: array
+                  description: Millisecond epochs, any order; at most 10000 per call.
+                  items:
+                    type: integer
+                mode:
+                  type: string
+                  description: "`step` (default, previous-value hold) or `linear` (f64/i64 only)."
+              required:
+                - db
+                - metricName
+                - timestamps
+  "/api/v1/retention/{db}":
+    put:
+      operationId: put_api_v1_retention_db
+      tags:
+        - native
+        - maintenance
+      x-family: native
+      summary: Set the per-database retention override.
+      responses:
+        200:
+          description: "`{\"ok\":true}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: path
+          required: true
+          description: "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                days:
+                  type: integer
+                  description: "Retention in days; `0` keeps data forever."
+              required:
+                - days
+  "/api/v1/backup/{db}":
+    post:
+      operationId: post_api_v1_backup_db
+      tags:
+        - native
+        - maintenance
+      x-family: native
+      summary: Trigger a whole-database or day-range backup on the server host.
+      responses:
+        200:
+          description: "`{\"files\":N,\"totalBytes\":N,\"database\":…,\"targetDirectory\":…,\"partial\":false,\"range\":null,\"days\":null}`; a range backup returns `partial:true` plus `range{startDay,endDay,dayCount,startTimestamp,endTimestamp}` and `days[]`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "Omitting both `startDay` and `endDay` copies the whole database (restore replaces the database). A range backup copies whole day directories and writes `manifest.json`; restoring it **merges** those days into the database and never deletes days outside the range. No day directory inside the range → `400 E_INVALID_RANGE`; `startDay` after `endDay` → `400 E_INVALID_RANGE`."
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: path
+          required: true
+          description: "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targetDir:
+                  type: string
+                  description: Destination directory on the server filesystem.
+                startDay:
+                  type: string
+                  description: "First day to copy (`yyyy-MM-dd` or `yyyyMMdd`, inclusive, server local time). Omit for the earliest day."
+                endDay:
+                  type: string
+                  description: "Last day to copy (`yyyy-MM-dd` or `yyyyMMdd`, inclusive). Omit for the latest day."
+              required:
+                - targetDir
+  /api/v1/auth/login:
+    post:
+      operationId: post_api_v1_auth_login
+      tags:
+        - native
+        - auth
+      x-family: native
+      summary: Exchange a user name and password for an API token.
+      responses:
+        200:
+          description: "`{\"token\":\"<64 hex>\",\"expiresAt\":…,\"user\":{\"username\":…,\"role\":…}}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "Issuing a new token revokes the same user's previous `console login` tokens (single-session semantics). Unknown user and wrong password both return `401 E_AUTH` (no user enumeration)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  description: User name from the user directory.
+                password:
+                  type: string
+                  description: Password.
+                ttlMs:
+                  type: integer
+                  description: Token lifetime in ms; omitted = no expiry.
+              required:
+                - username
+                - password
+  /api/v1/auth/session:
+    get:
+      operationId: get_api_v1_auth_session
+      tags:
+        - native
+        - auth
+      x-family: native
+      summary: Identity, credential source and granted scopes of the presented credential.
+      responses:
+        200:
+          description: "`{\"user\":{…},\"source\":\"token|config|basic\",\"scopes\":[\"query\",\"write\",\"admin\"]}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+  /api/v1/auth/logout:
+    post:
+      operationId: post_api_v1_auth_logout
+      tags:
+        - native
+        - auth
+      x-family: native
+      summary: Revoke the API token used by the request.
+      responses:
+        200:
+          description: "`{\"ok\":true,\"revoked\":true}`; static/config credentials report `revoked:false`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+  /api/v1/admin/users:
+    get:
+      operationId: get_api_v1_admin_users
+      tags:
+        - native
+        - admin
+      x-family: native
+      summary: List users (passwords are never returned).
+      responses:
+        200:
+          description: "`{\"users\":[{\"username\":…,\"role\":…,\"enabled\":…,\"createdAt\":…}]}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+    post:
+      operationId: post_api_v1_admin_users
+      tags:
+        - native
+        - admin
+      x-family: native
+      summary: Create a user.
+      responses:
+        201:
+          description: "`{\"user\":{…}}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  description: "`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`."
+                password:
+                  type: string
+                  description: Stored as a scrypt hash.
+                role:
+                  type: string
+                  description: "`admin` | `write` | `readonly`."
+                enabled:
+                  type: boolean
+                  description: "Defaults to `true`."
+              required:
+                - username
+                - password
+  "/api/v1/admin/users/{username}":
+    put:
+      operationId: put_api_v1_admin_users_username
+      tags:
+        - native
+        - admin
+      x-family: native
+      summary: Update the role, password or enabled state of a user.
+      responses:
+        200:
+          description: "`{\"user\":{…}}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: username
+          in: path
+          required: true
+          description: User name.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+                  description: New password.
+                role:
+                  type: string
+                  description: "`admin` | `write` | `readonly`."
+                enabled:
+                  type: boolean
+                  description: Enable or disable the account.
+    delete:
+      operationId: delete_api_v1_admin_users_username
+      tags:
+        - native
+        - admin
+      x-family: native
+      summary: Delete a user.
+      responses:
+        200:
+          description: "`{\"ok\":true}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: username
+          in: path
+          required: true
+          description: User name.
+          schema:
+            type: string
+  /api/v1/admin/tokens:
+    get:
+      operationId: get_api_v1_admin_tokens
+      tags:
+        - native
+        - admin
+      x-family: native
+      summary: List API tokens with runtime usage statistics.
+      responses:
+        200:
+          description: "`{\"tokens\":[…],\"configToken\":{…}}`; each entry carries `lastUsedAt`, `lastDatabase`, `pointsPerSec`, `bytesPerSec`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+    post:
+      operationId: post_api_v1_admin_tokens
+      tags:
+        - native
+        - admin
+      x-family: native
+      summary: Issue an API token (the plaintext is returned once).
+      responses:
+        201:
+          description: "`{\"token\":\"<64 hex>\",\"tokenRecord\":{…}}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user:
+                  type: string
+                  description: Owner user name; defaults to the caller.
+                role:
+                  type: string
+                  description: "`admin` | `write` | `readonly`; defaults to the owner role."
+                label:
+                  type: string
+                  description: Free-form label shown by the console.
+                ttlMs:
+                  type: integer
+                  description: Lifetime in ms; omitted = no expiry.
+  "/api/v1/admin/tokens/{tokenId}":
+    delete:
+      operationId: delete_api_v1_admin_tokens_tokenId
+      tags:
+        - native
+        - admin
+      x-family: native
+      summary: Revoke an API token.
+      responses:
+        200:
+          description: "`{\"ok\":true}`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: tokenId
+          in: path
+          required: true
+          description: Token id (not the plaintext).
+          schema:
+            type: string
+  /write:
+    post:
+      operationId: post_write
+      tags:
+        - influx
+        - influx-write
+      x-family: influx
+      summary: InfluxDB 1.x Line Protocol write.
+      responses:
+        204:
+          description: "Counters in `X-Rtdb-Accepted` / `X-Rtdb-Duplicates` / `X-Rtdb-Truncated-Points`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: query
+          required: true
+          description: Target database.
+          schema:
+            type: string
+        - name: precision
+          in: query
+          required: false
+          description: "`ns` (default) | `us` | `ms` | `s` | `m` | `h`."
+          schema:
+            type: string
+        - name: u
+          in: query
+          required: false
+          description: "Basic-auth user; only with `allowQueryCredentials`."
+          schema:
+            type: string
+        - name: p
+          in: query
+          required: false
+          description: "Basic-auth password; only with `allowQueryCredentials`."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+  /api/v2/write:
+    post:
+      operationId: post_api_v2_write
+      tags:
+        - influx
+        - influx-write
+      x-family: influx
+      summary: InfluxDB 2.x Line Protocol write (tags and fields folded into the metric name).
+      responses:
+        204:
+          description: "Same counters; `X-Rtdb-Database` carries the resolved database."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "Tag keys are sorted and folded as `measurement|field|key=value`; `fieldFolding=metric` emits one metric per field. Bucket names are normalized deterministically (invalid characters → `_`, ≤63 chars); no bucket registry exists."
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: org
+          in: query
+          required: true
+          description: "Recorded only; `compat.influx.defaultOrg` may supply it."
+          schema:
+            type: string
+        - name: bucket
+          in: query
+          required: true
+          description: "Mapped to a database; the resolved name is echoed in `X-Rtdb-Database`."
+          schema:
+            type: string
+        - name: precision
+          in: query
+          required: false
+          description: "`ns` (default) | `us` | `ms` | `s`."
+          schema:
+            type: string
+        - name: Authorization
+          in: header
+          required: false
+          description: "`Token <t>`, `Bearer <t>` or `Basic <b64>`."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+  /api/v3/write_lp:
+    post:
+      operationId: post_api_v3_write_lp
+      tags:
+        - influx
+        - influx-write
+      x-family: influx
+      summary: InfluxDB 3 Core Line Protocol write.
+      responses:
+        204:
+          description: "`204` atomic; `200 {\"accepted\":N,\"rejected\":[…]}` with `accept_partial=true`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: query
+          required: true
+          description: Target database.
+          schema:
+            type: string
+        - name: precision
+          in: query
+          required: false
+          description: "Short (`ns`…`h`) or full (`nanosecond`…) names."
+          schema:
+            type: string
+        - name: no_sync
+          in: query
+          required: false
+          description: "Accepted but ignored (`X-Rtdb-NoSync: ignored`) unless `rejectNoSync`."
+          schema:
+            type: string
+        - name: accept_partial
+          in: query
+          required: false
+          description: "`true` → skip bad lines and answer `200` with `rejected[]`."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+  /query:
+    get:
+      operationId: get_query
+      tags:
+        - influx
+        - influx-query
+      x-family: influx
+      summary: InfluxQL read-only subset (v1 shape).
+      responses:
+        200:
+          description: "`{\"results\":[{\"statement_id\":0,\"series\":[…]}]}`; statement errors keep HTTP 200."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      description: "Registered only while `compat.influx.influxql=read-only`; otherwise `501` with a hint."
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: query
+          required: true
+          description: Database name.
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: true
+          description: "InfluxQL statement (`SELECT …` / `SHOW …`)."
+          schema:
+            type: string
+        - name: epoch
+          in: query
+          required: false
+          description: "`ns|u|ms|s|m|h`; default RFC3339 timestamps."
+          schema:
+            type: string
+    post:
+      operationId: post_query
+      tags:
+        - influx
+        - influx-query
+      x-family: influx
+      summary: InfluxQL read-only subset via a form or JSON body.
+      responses:
+        200:
+          description: "Same shape as `GET /query`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: string
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                q:
+                  type: string
+                  description: InfluxQL statement.
+                epoch:
+                  type: string
+                  description: Timestamp format.
+              required:
+                - db
+                - q
+  /api/v3/query_influxql:
+    get:
+      operationId: get_api_v3_query_influxql
+      tags:
+        - influx
+        - influx-query
+      x-family: influx
+      summary: InfluxQL read-only subset (InfluxDB 3 path).
+      responses:
+        200:
+          description: "Same `{\"results\":[…]}` shape as v1."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      parameters:
+        - name: db
+          in: query
+          required: true
+          description: Database name.
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: true
+          description: InfluxQL statement.
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: false
+          description: "`json` only; `csv`/`parquet` → `501`."
+          schema:
+            type: string
+    post:
+      operationId: post_api_v3_query_influxql
+      tags:
+        - influx
+        - influx-query
+      x-family: influx
+      summary: InfluxQL read-only subset (InfluxDB 3 path, JSON or form body).
+      responses:
+        200:
+          description: "Same `{\"results\":[…]}` shape as v1."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: string
+          application/json:
+            schema:
+              type: object
+              properties:
+                db:
+                  type: string
+                  description: Database name.
+                q:
+                  type: string
+                  description: InfluxQL statement.
+                format:
+                  type: string
+                  description: "`json` only."
+              required:
+                - db
+                - q
+  /api/docs:
+    get:
+      operationId: get_api_docs
+      tags:
+        - native
+        - console
+      x-family: native
+      summary: This API reference page (self-contained HTML, public).
+      responses:
+        200:
+          description: "`text/html`."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security: []
+  /api/docs/openapi.json:
+    get:
+      operationId: get_api_docs_openapi_json
+      tags:
+        - native
+        - console
+      x-family: native
+      summary: OpenAPI 3.1 document generated from the same endpoint table.
+      responses:
+        200:
+          description: "`application/json` OpenAPI 3.1 object."
+          content:
+            application/json:
+              schema:
+                type: object
+        4XX:
+          description: Request error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        5XX:
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      security: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    basicAuth:
+      type: http
+      scheme: basic
+  schemas:
+    Error:
+      type: object
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+          description: Stable machine-readable error code.
+        message:
+          type: string
+          description: Human-readable detail.
+        details:
+          type: array
+          items: {}
+          description: Optional per-line or per-window details.

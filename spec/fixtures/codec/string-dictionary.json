@@ -1,0 +1,20 @@
+{
+  "formatVersion": 1,
+  "name": "string-dictionary",
+  "codecId": 7,
+  "valueType": 4,
+  "count": 5,
+  "payloadHex": "0003046175746f066d616e75616c056661756c740001000200",
+  "payloadBytes": 25,
+  "expectedValues": [
+    "auto",
+    "manual",
+    "auto",
+    "fault",
+    "auto"
+  ],
+  "decodeOnly": false,
+  "notes": [
+    "Mode byte 0 = dictionary (varint size, entries, varint indexes), mode byte 1 = direct length-prefixed strings."
+  ]
+}

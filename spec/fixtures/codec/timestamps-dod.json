@@ -1,0 +1,20 @@
+{
+  "formatVersion": 1,
+  "name": "timestamps-dod",
+  "codecId": 1,
+  "count": 5,
+  "payloadHex": "808081b8c868c0a90700e807e707",
+  "payloadBytes": 14,
+  "expectedTimestamps": [
+    1796428800000,
+    1796428860000,
+    1796428920000,
+    1796428980500,
+    1796429040500
+  ],
+  "decodeOnly": false,
+  "notes": [
+    "First timestamp ZigZag varint, second value the first-order delta, then ZigZag varint delta-of-delta.",
+    "Timestamps inside a block are non-decreasing; the write path deduplicates equal (metric, timestamp) pairs."
+  ]
+}

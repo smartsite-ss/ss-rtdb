@@ -1,0 +1,202 @@
+{
+  "formatVersion": 1,
+  "fileName": "20261205-001.seg",
+  "database": "fixture_db",
+  "date": 20261205,
+  "header": {
+    "magic": "SSRTDB01",
+    "version": 1,
+    "flags": 1,
+    "createdAt": 1796428800000
+  },
+  "fileBytes": 776,
+  "fileHex": "5353525444423031010001005529350100208043a20100000000000000000000180073746174696f6e30312e706f7765724d657465722e6b7768060000000101020d0000000f00000000208043a2010000e0b38443a20100000800000049102ee1808081b8c868c0a907000000004029000000000000e005b82fb83fb4e8238043a201000070378043a2010000130073746174696f6e30312e7377697463682e6f6e040000000301060b0000000300000000208043a201000020df8243a20100000000000039ea3108808081b8c868c0a9070000010202180073746174696f6e30312e706f7765724d657465722e6b7768030000000101020a0000000b000000409e8543a201000000738743a201000004000000f660a64480f9acb8c868c0a90700402b000000000000de0f60004051110073746174696f6e30312e636f756e74657203000000020104090000001400000000208043a2010000d0278043a201000000000000d7a9ab01808081b8c868d00f0005789cfbf71f0ce47f4368fb7f503e00141b15630e0073746174696f6e30312e6d6f646503000000040107090000001100000000208043a2010000d0278043a2010000000000003ed757bc808081b8c868d00f000002046175746f066d616e75616c000100e8010000000000001a96331600000000180073746174696f6e30312e706f7765724d657465722e6b776820000000000000006d000000000000000600000000208043a2010000e0b38443a2010000130073746174696f6e30312e7377697463682e6f6e8d000000000000004a000000000000000400000000208043a201000020df8243a2010000180073746174696f6e30312e706f7765724d657465722e6b7768d700000000000000590000000000000003000000409e8543a201000000738743a2010000110073746174696f6e30312e636f756e746572300100000000000057000000000000000300000000208043a2010000d0278043a20100000e0073746174696f6e30312e6d6f6465870100000000000051000000000000000300000000208043a2010000d0278043a2010000",
+  "indexBytes": 288,
+  "indexHex": "180073746174696f6e30312e706f7765724d657465722e6b776820000000000000006d000000000000000600000000208043a2010000e0b38443a2010000130073746174696f6e30312e7377697463682e6f6e8d000000000000004a000000000000000400000000208043a201000020df8243a2010000180073746174696f6e30312e706f7765724d657465722e6b7768d700000000000000590000000000000003000000409e8543a201000000738743a2010000110073746174696f6e30312e636f756e746572300100000000000057000000000000000300000000208043a2010000d0278043a20100000e0073746174696f6e30312e6d6f6465870100000000000051000000000000000300000000208043a2010000d0278043a2010000",
+  "blocks": [
+    {
+      "offset": 32,
+      "length": 109,
+      "metricName": "station01.powerMeter.kwh",
+      "valueType": 1,
+      "valueCodecId": 2,
+      "pointCount": 6,
+      "timestampMin": 1796428800000,
+      "timestampMax": 1796429100000,
+      "quality": null,
+      "receivedWindow": {
+        "min": 1796428801000,
+        "max": 1796428806000
+      }
+    },
+    {
+      "offset": 141,
+      "length": 74,
+      "metricName": "station01.switch.on",
+      "valueType": 3,
+      "valueCodecId": 6,
+      "pointCount": 4,
+      "timestampMin": 1796428800000,
+      "timestampMax": 1796428980000,
+      "quality": null,
+      "receivedWindow": null
+    },
+    {
+      "offset": 215,
+      "length": 89,
+      "metricName": "station01.powerMeter.kwh",
+      "valueType": 1,
+      "valueCodecId": 2,
+      "pointCount": 3,
+      "timestampMin": 1796429160000,
+      "timestampMax": 1796429280000,
+      "quality": [
+        0,
+        64,
+        81
+      ],
+      "receivedWindow": null
+    },
+    {
+      "offset": 304,
+      "length": 87,
+      "metricName": "station01.counter",
+      "valueType": 2,
+      "valueCodecId": 4,
+      "pointCount": 3,
+      "timestampMin": 1796428800000,
+      "timestampMax": 1796428802000,
+      "quality": null,
+      "receivedWindow": null
+    },
+    {
+      "offset": 391,
+      "length": 81,
+      "metricName": "station01.mode",
+      "valueType": 4,
+      "valueCodecId": 7,
+      "pointCount": 3,
+      "timestampMin": 1796428800000,
+      "timestampMax": 1796428802000,
+      "quality": null,
+      "receivedWindow": null
+    }
+  ],
+  "expectedPoints": [
+    {
+      "metricName": "station01.powerMeter.kwh",
+      "valueType": 1,
+      "points": [
+        {
+          "t": 1796428800000,
+          "v": 12.5
+        },
+        {
+          "t": 1796428860000,
+          "v": 12.75
+        },
+        {
+          "t": 1796428920000,
+          "v": 12.75
+        },
+        {
+          "t": 1796428980000,
+          "v": 13
+        },
+        {
+          "t": 1796429040000,
+          "v": 12.875
+        },
+        {
+          "t": 1796429100000,
+          "v": 13.25
+        }
+      ]
+    },
+    {
+      "metricName": "station01.switch.on",
+      "valueType": 3,
+      "points": [
+        {
+          "t": 1796428800000,
+          "v": true
+        },
+        {
+          "t": 1796428860000,
+          "v": true
+        },
+        {
+          "t": 1796428920000,
+          "v": false
+        },
+        {
+          "t": 1796428980000,
+          "v": false
+        }
+      ]
+    },
+    {
+      "metricName": "station01.powerMeter.kwh",
+      "valueType": 1,
+      "points": [
+        {
+          "t": 1796429160000,
+          "v": 13.5,
+          "q": 0
+        },
+        {
+          "t": 1796429220000,
+          "v": 13.25,
+          "q": 64
+        },
+        {
+          "t": 1796429280000,
+          "v": 13.5,
+          "q": 81
+        }
+      ]
+    },
+    {
+      "metricName": "station01.counter",
+      "valueType": 2,
+      "points": [
+        {
+          "t": 1796428800000,
+          "v": "9007199254740991"
+        },
+        {
+          "t": 1796428801000,
+          "v": "-9007199254740991"
+        },
+        {
+          "t": 1796428802000,
+          "v": "0"
+        }
+      ]
+    },
+    {
+      "metricName": "station01.mode",
+      "valueType": 4,
+      "points": [
+        {
+          "t": 1796428800000,
+          "v": "auto"
+        },
+        {
+          "t": 1796428801000,
+          "v": "manual"
+        },
+        {
+          "t": 1796428802000,
+          "v": "auto"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "A sealed segment: 32-byte header, five blocks, 16-byte footer, then the intra-segment index region.",
+    "indexHex is byte-identical to the .idx mirror.",
+    "Block 3 carries a quality array (flags bit2); block 1 carries a received-time window (flags bit3).",
+    "All timestamps belong to the same local day (2026-12-05)."
+  ]
+}

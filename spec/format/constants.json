@@ -1,0 +1,149 @@
+{
+  "specVersion": "1.0.0",
+  "formatVersion": 1,
+  "segment": {
+    "magicAscii": "SSRTDB01",
+    "magicBytes": 8,
+    "headerSizeBytes": 32,
+    "footerSizeBytes": 16,
+    "blockHeaderFixedBytes": 41,
+    "indexEntryFixedBytes": 38,
+    "receivedWindowBytes": 16,
+    "sequenceDigits": 3,
+    "maxSegmentSequence": 999,
+    "extension": ".seg",
+    "indexExtension": ".idx",
+    "walExtension": ".wal",
+    "backfillMarker": "bfill",
+    "fileNamePattern": "^\\d{8}-\\d{3}\\.seg$",
+    "dayDirectoryPattern": "^\\d{8}$",
+    "headerFlags": {
+      "zlibBlock": 1,
+      "hasBackfillBlock": 2
+    },
+    "blockFlags": {
+      "backfill": 1,
+      "qualityPresent": 4,
+      "receivedTime": 8
+    },
+    "blockFlagMask": 13,
+    "emptySegmentMaxBytes": 32,
+    "crc": {
+      "algorithm": "CRC-32/ISO-HDLC (zlib crc32, polynomial 0xEDB88320, init 0xFFFFFFFF, final xor 0xFFFFFFFF)",
+      "storedAs": "u32 LE",
+      "blockScope": "BlockData only: tsEncoded ++ valEncoded ++ quality[pointCount] (when bit2) ++ receivedWindow (when bit3)",
+      "footerScope": "Header 32B ++ Footer.indexOffset 8B"
+    }
+  },
+  "codec": {
+    "timestampCodecId": 1,
+    "valueCodecIds": {
+      "raw": 0,
+      "gorilla": 2,
+      "zlib": 4,
+      "i64delta": 5,
+      "boolRle": 6,
+      "stringDict": 7,
+      "reserved": 3
+    },
+    "valueCodecKnownSet": [0, 2, 4, 5, 6, 7],
+    "valueTypes": {
+      "f64": 1,
+      "i64": 2,
+      "bool": 3,
+      "string": 4
+    },
+    "deterministicCodecs": [0, 1, 2, 5, 6, 7],
+    "interoperableOnlyCodecs": [4]
+  },
+  "quality": {
+    "widthBits": 8,
+    "severityMask": 192,
+    "sourceMask": 48,
+    "reasonMask": 15,
+    "severity": {
+      "good": 0,
+      "uncertain": 1,
+      "bad": 2,
+      "reserved": 3
+    },
+    "source": {
+      "process": 0,
+      "substituted": 1,
+      "interpolated": 2,
+      "reserved": 3
+    },
+    "reasonCount": 16,
+    "good": 0,
+    "substituted": 16,
+    "interpolated": 32,
+    "uncertain": 64
+  },
+  "limits": {
+    "metricNameMaxBytes": 512,
+    "stringValueMaxBytes": 256,
+    "int64MaxSafeInteger": 9007199254740992,
+    "metricNameMaxBytesInBlockHeader": 65535,
+    "databaseNamePattern": "^[a-zA-Z][a-zA-Z0-9_]{0,62}$",
+    "userNamePattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$",
+    "passwordMinLength": 8,
+    "defaultRangeLimit": 100000,
+    "maxAggregateWindows": 100000,
+    "maxQueryAtTimestamps": 10000,
+    "maxQueryLastMetrics": 1000
+  },
+  "engineClamps": {
+    "segmentMaxBytes": { "min": 16777216, "max": 4294967296 },
+    "blockTargetPoints": { "min": 4096, "max": 65536 },
+    "blockMinPoints": { "min": 64, "max": 65536 },
+    "flushIntervalMs": { "min": 200, "max": 60000 },
+    "maxBufferBytes": { "min": 16777216, "max": 2147483648 },
+    "maxPendingPoints": { "min": 100000, "max": 10000000 },
+    "cacheBlocks": { "min": 16, "max": 4096 },
+    "cacheFdGroups": { "min": 4, "max": 256 },
+    "retentionDays": { "min": 0, "max": 3650 },
+    "segmentMaxPerDay": { "min": 1, "max": 1000 }
+  },
+  "wal": {
+    "lineSeparator": "\n",
+    "encoding": "UTF-8 JSON Lines, one point per line",
+    "adoptedBatchId": 0,
+    "pointFields": {
+      "m": "metric name",
+      "t": "timestamp, ms epoch, integer",
+      "v": "value: JSON number for f64, JSON boolean for bool, JSON string for string, decimal text for i64",
+      "vt": "value type, present and equal to 2 only for i64",
+      "q": "optional non-zero u8 quality"
+    },
+    "exampleLines": [
+      "{\"m\":\"station01.powerMeter.kwh\",\"t\":1699999999999,\"v\":1.5}",
+      "{\"m\":\"station01.counter\",\"t\":1699999999999,\"v\":\"12345678901\",\"vt\":2}"
+    ]
+  },
+  "files": {
+    "lockFileName": "lock",
+    "retentionFileName": "retention.json",
+    "qualityFileName": "quality.json",
+    "usersFileName": "rtdb-users.json",
+    "tokensFileName": "rtdb-tokens.json",
+    "archiveDirectoryName": "archive",
+    "archiveEntryPattern": "{yyyyMMdd}.tar.gz",
+    "compatFileName": "compat.json"
+  },
+  "auth": {
+    "tokenHexLength": 64,
+    "tokenBytes": 32,
+    "tokenFileDefault": "./rtdb.token",
+    "tokenFileMode": "0600",
+    "scrypt": {
+      "algorithm": "scrypt (RFC 7914)",
+      "costN": 16384,
+      "blockSizeR": 8,
+      "parallelizationP": 1,
+      "keyBytes": 64,
+      "saltBytes": 16,
+      "maxMemoryBytes": 67108864,
+      "encodedForm": "scrypt$N$r$p$saltHex$hashHex"
+    }
+  }
+}

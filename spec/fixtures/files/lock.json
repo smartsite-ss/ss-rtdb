@@ -1,0 +1,11 @@
+{
+  "fileName": "lock",
+  "document": {
+    "processId": 4242,
+    "acquiredAt": 1796428800000
+  },
+  "notes": [
+    "Created with O_CREAT|O_EXCL; a lock whose processId no longer exists is stale and may be reclaimed.",
+    "A live owner means the data root is in use (E_DB_LOCKED)."
+  ]
+}

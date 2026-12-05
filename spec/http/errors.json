@@ -1,0 +1,185 @@
+{
+  "specVersion": "1.0.0",
+  "retryAfterSeconds": 1,
+  "envelope": {
+    "native": {
+      "contentType": "application/json; charset=utf-8",
+      "fields": {
+        "error": "string, one of codes[].code",
+        "message": "string, English human-readable text",
+        "details": "optional array, engine-supplied context"
+      },
+      "messageIsContract": false
+    },
+    "influxV2": {
+      "fields": {
+        "code": "string, see influxCodeByStatus",
+        "message": "string",
+        "hint": "optional string",
+        "data": "optional array of {line_number, error_message}"
+      }
+    },
+    "influxV1V3": {
+      "fields": {
+        "error": "string, human-readable text (not a native code)",
+        "hint": "optional string",
+        "data": "optional array of {line_number, error_message}"
+      }
+    },
+    "headers": {
+      "Retry-After": "present on 429 only, value = retryAfterSeconds",
+      "X-Rtdb-Error-Code": "present on the Influx compatibility surface only, carries the native code",
+      "Allow": "present on 405 from the Influx compatibility surface, value = \"GET, POST\""
+    }
+  },
+  "codes": [
+    {
+      "code": "E_INVALID_POINT",
+      "httpStatus": 400,
+      "layer": "core",
+      "meaning": "A point violates the write contract: missing timestamp, unknown value type, non-finite f64, i64 outside +/-2^53, string over 256 UTF-8 bytes, or a metric name over 512 UTF-8 bytes."
+    },
+    {
+      "code": "E_INVALID_RANGE",
+      "httpStatus": 400,
+      "layer": "core",
+      "meaning": "Query range is malformed: non-integer timestamps, start > end, negative limit, or a window/step that cannot form a valid series."
+    },
+    {
+      "code": "E_BAD_METRIC_NAME",
+      "httpStatus": 400,
+      "layer": "core",
+      "meaning": "Metric name is empty, exceeds 512 UTF-8 bytes, or contains a forbidden character (newline, NUL)."
+    },
+    {
+      "code": "E_TYPE_MISMATCH",
+      "httpStatus": 400,
+      "layer": "core",
+      "meaning": "Written value type differs from the type locked by the metric's first write."
+    },
+    {
+      "code": "E_QUALITY_REJECTED",
+      "httpStatus": 400,
+      "layer": "core",
+      "meaning": "Quality is below the database/global quality.store threshold while quality.onReject=reject."
+    },
+    {
+      "code": "E_AUTH",
+      "httpStatus": 401,
+      "layer": "core",
+      "meaning": "Missing or invalid credential (token or basic password). Also raised at startup when a non-loopback host is combined with auth.enabled=false."
+    },
+    {
+      "code": "E_DB_NOT_FOUND",
+      "httpStatus": 404,
+      "layer": "core",
+      "meaning": "Database does not exist under the data root."
+    },
+    {
+      "code": "E_METRIC_NOT_FOUND",
+      "httpStatus": 404,
+      "layer": "core",
+      "meaning": "Metric does not exist in the addressed database."
+    },
+    {
+      "code": "E_DB_LOCKED",
+      "httpStatus": 409,
+      "layer": "core",
+      "meaning": "The data root is held by another process, or an offline command was requested while a server holds it."
+    },
+    {
+      "code": "E_BATCH_TOO_LARGE",
+      "httpStatus": 413,
+      "layer": "core",
+      "meaning": "Request body exceeds http.maxBodyBytes, or a single batch exceeds write.maxBatch points."
+    },
+    {
+      "code": "E_RATE_LIMITED",
+      "httpStatus": 429,
+      "layer": "core",
+      "meaning": "Write backpressure: pending points exceed write.maxPendingPoints. Response carries Retry-After."
+    },
+    {
+      "code": "E_IO",
+      "httpStatus": 500,
+      "layer": "core",
+      "meaning": "Filesystem failure (open/read/write/fsync/rename) that is not corruption."
+    },
+    {
+      "code": "E_CORRUPT_BLOCK",
+      "httpStatus": 500,
+      "layer": "core",
+      "meaning": "A block failed its CRC32 or has an out-of-range header field."
+    },
+    {
+      "code": "E_CORRUPT_SEGMENT",
+      "httpStatus": 500,
+      "layer": "core",
+      "meaning": "Segment-level damage: magic/version mismatch, footer or index region invalid, or a segment format version newer than this implementation supports."
+    },
+    {
+      "code": "E_INTERNAL",
+      "httpStatus": 500,
+      "layer": "core",
+      "meaning": "Internal invariant violation or a configuration value that is not a finite number."
+    },
+    {
+      "code": "E_NOT_FOUND",
+      "httpStatus": 404,
+      "layer": "server",
+      "meaning": "No route matches the request path (native surface only)."
+    },
+    {
+      "code": "E_METHOD_NOT_ALLOWED",
+      "httpStatus": 405,
+      "layer": "server",
+      "meaning": "The path exists but does not accept this HTTP method (native surface only)."
+    },
+    {
+      "code": "E_FORBIDDEN",
+      "httpStatus": 403,
+      "layer": "server",
+      "meaning": "Authenticated, but the principal's role does not grant the required scope."
+    },
+    {
+      "code": "E_USER_EXISTS",
+      "httpStatus": 409,
+      "layer": "server",
+      "meaning": "User name is already taken."
+    },
+    {
+      "code": "E_USER_NOT_FOUND",
+      "httpStatus": 404,
+      "layer": "server",
+      "meaning": "Target user does not exist."
+    },
+    {
+      "code": "E_TOKEN_NOT_FOUND",
+      "httpStatus": 404,
+      "layer": "server",
+      "meaning": "Target API token does not exist."
+    }
+  ],
+  "influxCodeByStatus": {
+    "400": "invalid",
+    "401": "unauthorized",
+    "403": "forbidden",
+    "404": "not found",
+    "405": "method not allowed",
+    "409": "unprocessable entity",
+    "413": "request too large",
+    "415": "unsupported media type",
+    "429": "too many requests",
+    "501": "not implemented",
+    "503": "unavailable",
+    "other": "internal error"
+  },
+  "planned": [
+    {
+      "code": "E_FORMAT_UNSUPPORTED",
+      "httpStatus": 500,
+      "status": "not-emitted-by-v0.1.0",
+      "meaning": "Reserved for a format major version newer than the implementation supports. Both runtimes currently report E_CORRUPT_SEGMENT in that case; introducing this code is an additive change that requires a spec revision and both implementations updated in the same cycle."
+    }
+  ]
+}

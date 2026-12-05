@@ -32,6 +32,7 @@
 | 全量测试 | `npm test` |
 | 单个套件 | `npm run test:primitives` / `npm run test:encoder` / `node --test __tests__/engine.test.ts` |
 | 依赖策略校验（运行时闭包无第三方） | `npm run check:deps` |
+| 生成跨运行时黄金样本（`spec/fixtures/`） | `npm run spec:fixtures`（固定输入 + 固定时钟，重复生成逐字节一致） |
 | 构建可发布产物（仅 core、client-node） | `npm run build` |
 | 基准 | `npm run bench` |
 | 吞吐回归门禁（退化 >15% 失败） | `npm run bench:regression`（`-- --update-baseline` 重录基线） |
@@ -342,3 +343,4 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-11-14 | 新增 `bin\push-remote.bat` 双远端推送脚本（先 origin 后 gitee，main → master；含分支 / 分离 HEAD / 出站包 >50MB 守卫与 GitHub 不可达时的手动重试提示）；§3 布局同步 | DeepSeek-V4.1-Flash |
 | 2026-11-14 | §4 第 11 条改为「代码注释一律英文」，覆盖前端 `rtdb-web/**`，自检改为只检查本次改动文件并排除语言包与 `i18n.ts` 的本地语言名；§9 明确提交信息（含 AI 生成的提交标题 / 正文 / PR 描述）一律英文，不得中英混写；同步清理 `commands.ts`、`App.vue`、`LoginView.vue` 中的既有中文注释 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | §2 新增「生成跨运行时黄金样本」命令 `npm run spec:fixtures`（`rtdb-node/scripts/gen-spec-fixtures.ts`，产物为 `spec/fixtures/` 文本样本）；同轮交付 `spec/` 契约层（格式/HTTP/配置/CLI）与 `rtdb-go` 解码原型 | DeepSeek-V4.1-Flash |

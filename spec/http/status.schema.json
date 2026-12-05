@@ -1,0 +1,395 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartsite.top/ss-rtdb/spec/http/status.schema.json",
+  "title": "GET /api/v1/status",
+  "description": "Runtime report of one rtdb-server instance. The endpoint is exempt from authentication. Counters are session-scoped (reset on restart) unless stated otherwise; percentages are rounded to 2 decimals. Implementations may add fields, so readers must ignore unknown keys.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "uptimeMs",
+    "databases",
+    "metrics",
+    "write",
+    "wal",
+    "segments",
+    "cpu",
+    "memory",
+    "cache",
+    "gc",
+    "query",
+    "compat"
+  ],
+  "properties": {
+    "uptimeMs": {
+      "type": "integer",
+      "minimum": 0,
+      "x-unit": "ms",
+      "description": "Milliseconds elapsed since the engine opened the data root."
+    },
+    "databases": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of databases under the data root, including ones created in this session."
+    },
+    "metrics": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of metrics across all databases (in-segment index plus the unblocked write buffer)."
+    },
+    "write": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["pointsPerSec", "buffered", "duplicates", "qualityDropped", "tagsIgnored"],
+      "properties": {
+        "pointsPerSec": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "points/s",
+          "description": "Session average accepted points per second; 0 before the first write."
+        },
+        "buffered": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "points",
+          "description": "Points accepted but not yet encoded into a block."
+        },
+        "duplicates": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "points",
+          "description": "Points discarded as duplicates of an existing (metric, timestamp) this session."
+        },
+        "qualityDropped": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "points",
+          "description": "Points dropped by the quality store policy (only when quality.onReject=drop)."
+        },
+        "tagsIgnored": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "fields",
+          "description": "Tag-like fields dropped by the Influx compatibility layer (tagFolding=ignore)."
+        }
+      }
+    },
+    "wal": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["pendingBytes", "outstandingBatches", "pendingPoints", "lastFsyncMs"],
+      "properties": {
+        "pendingBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "bytes",
+          "description": "WAL bytes not yet released by a safe-point truncation."
+        },
+        "outstandingBatches": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Batches appended to the WAL whose points are not all in segments yet."
+        },
+        "pendingPoints": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "points",
+          "description": "Points inside outstanding batches."
+        },
+        "lastFsyncMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "ms epoch",
+          "description": "Timestamp of the last WAL fsync; 0 when no fsync happened or fsyncPolicy is not \"wal\"."
+        }
+      }
+    },
+    "segments": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["openFiles", "bytesToday"],
+      "properties": {
+        "openFiles": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Live segment file handles, including the active write-side handle."
+        },
+        "bytesToday": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "bytes",
+          "description": "Bytes of today's day directories across all databases (.seg + .idx + .wal)."
+        }
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["percent", "systemPercent", "userMs", "systemMs"],
+      "properties": {
+        "percent": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "% of one core",
+          "description": "Process CPU usage between two consecutive samples; may exceed 100 on a multi-core host."
+        },
+        "systemPercent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "x-unit": "% of the host",
+          "description": "The same usage normalized by the host's logical CPU count."
+        },
+        "userMs": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "Cumulative process user CPU time since open()."
+        },
+        "systemMs": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "Cumulative process kernel CPU time since open()."
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["rssMb", "heapTotalMb", "heapUsedMb", "externalMb", "systemTotalMb", "systemPercent", "heapPercent"],
+      "properties": {
+        "rssMb": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "MiB",
+          "description": "Resident set size."
+        },
+        "heapTotalMb": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "MiB",
+          "description": "Committed runtime heap (runtime-specific; for Go this is the Go heap Sys figure)."
+        },
+        "heapUsedMb": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "MiB",
+          "description": "Heap in use."
+        },
+        "externalMb": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "MiB",
+          "description": "Memory outside the heap, including block buffers."
+        },
+        "systemTotalMb": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "MiB",
+          "description": "Host total memory."
+        },
+        "systemPercent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "x-unit": "%",
+          "description": "rssMb / systemTotalMb."
+        },
+        "heapPercent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "x-unit": "%",
+          "description": "heapUsedMb / heapTotalMb."
+        }
+      }
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["blocks", "blockHitRate", "heapUsedMb", "externalMb"],
+      "properties": {
+        "blocks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Decoded block cache entries."
+        },
+        "blockHitRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Decoded block cache hit rate this session; 0 before the first lookup."
+        },
+        "heapUsedMb": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "MiB",
+          "description": "Runtime heap in use (same value as memory.heapUsedMb; kept for console compatibility)."
+        },
+        "externalMb": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "MiB",
+          "description": "Memory outside the heap (same value as memory.externalMb)."
+        }
+      }
+    },
+    "gc": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["count", "totalMs", "maxMs"],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Garbage-collection cycles observed since open(); 0 when observation is unavailable."
+        },
+        "totalMs": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "Cumulative GC pause since open()."
+        },
+        "maxMs": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "Longest single GC pause since open()."
+        }
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["count", "p50Ms", "p95Ms", "p99Ms", "maxMs"],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Successful queries since open()."
+        },
+        "p50Ms": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "Median latency over the most recent sample window."
+        },
+        "p95Ms": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "95th percentile latency over the most recent sample window."
+        },
+        "p99Ms": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "99th percentile latency over the most recent sample window."
+        },
+        "maxMs": {
+          "type": "number",
+          "minimum": 0,
+          "x-unit": "ms",
+          "description": "Worst latency over the most recent sample window."
+        }
+      }
+    },
+    "compat": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["influx"],
+      "properties": {
+        "influx": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "enabled",
+            "tagFolding",
+            "fieldFolding",
+            "influxql",
+            "requests",
+            "writePoints",
+            "duplicates",
+            "truncatedPoints",
+            "rejectedLines",
+            "tagsFolded",
+            "tagsDropped",
+            "influxqlQueries",
+            "unmappedMetrics",
+            "cardinalityWarn"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Value of compat.influx.enabled for this instance."
+            },
+            "tagFolding": {
+              "type": "string",
+              "enum": ["metric", "ignore"],
+              "description": "Effective tag folding policy."
+            },
+            "fieldFolding": {
+              "type": "string",
+              "enum": ["metric", "reject"],
+              "description": "Effective field folding policy."
+            },
+            "influxql": {
+              "type": "string",
+              "enum": ["off", "read-only"],
+              "description": "Effective InfluxQL availability."
+            },
+            "requests": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Requests received by the compatibility surface."
+            },
+            "writePoints": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Points accepted through compatibility writes."
+            },
+            "duplicates": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Compatibility-write points resolved as duplicates."
+            },
+            "truncatedPoints": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Points merged because two lines landed in the same millisecond (ns to ms truncation)."
+            },
+            "rejectedLines": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Lines rejected without aborting the batch (accept_partial=true)."
+            },
+            "tagsFolded": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Tag pairs folded into metric names."
+            },
+            "tagsDropped": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Tag pairs dropped by tagFolding=ignore."
+            },
+            "influxqlQueries": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "InfluxQL queries served."
+            },
+            "unmappedMetrics": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Metric names that could not be unfolded into measurement/field/tags."
+            },
+            "cardinalityWarn": {
+              "type": "boolean",
+              "description": "True once the folded metric count exceeded compat.influx.cardinalityWarnThreshold."
+            }
+          }
+        }
+      }
+    }
+  }
+}

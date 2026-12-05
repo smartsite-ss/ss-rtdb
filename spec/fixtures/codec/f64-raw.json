@@ -1,0 +1,22 @@
+{
+  "formatVersion": 1,
+  "name": "f64-raw",
+  "codecId": 0,
+  "valueType": 1,
+  "count": 7,
+  "payloadHex": "0000000000002940000000000080294000000000008029400000000000002a400000000000c029400000000000802a400000000000002940",
+  "payloadBytes": 56,
+  "expectedValues": [
+    12.5,
+    12.75,
+    12.75,
+    13,
+    12.875,
+    13.25,
+    12.5
+  ],
+  "decodeOnly": false,
+  "notes": [
+    "Raw fallback: 8-byte little-endian IEEE754 per value."
+  ]
+}

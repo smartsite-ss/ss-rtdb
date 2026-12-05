@@ -1,0 +1,20 @@
+{
+  "formatVersion": 1,
+  "name": "i64-delta",
+  "codecId": 5,
+  "valueType": 2,
+  "count": 5,
+  "payloadHex": "0001808080808080802001f9ffffffffffff3f",
+  "payloadBytes": 19,
+  "expectedValues": [
+    "0",
+    "-1",
+    "9007199254740991",
+    "9007199254740990",
+    "-9007199254740991"
+  ],
+  "decodeOnly": false,
+  "notes": [
+    "First value ZigZag varint, then ZigZag varint deltas; all arithmetic is int64."
+  ]
+}

@@ -1,0 +1,484 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartsite.top/ss-rtdb/spec/config/rtdb-server.schema.json",
+  "title": "rtdb-server runtime configuration",
+  "description": "Configuration of one rtdb-server instance. The same document drives conf/rtdb-server.json, the Go config loader and GET /api/v1/status reporting, so both runtimes must reproduce these defaults exactly.",
+  "x-precedence": [
+    "built-in defaults (this file)",
+    "config file: --config <path> or RTDB_CONFIG, which REPLACES the working-directory conf/rtdb-server.json instead of merging with it",
+    "environment variables (x-env); empty values are ignored, unparsable numbers are ignored",
+    "explicit API options (library callers and rtdbctl --data-dir style overrides)"
+  ],
+  "x-normalization": {
+    "unknownKeys": "ignored (forward compatibility)",
+    "wrongType": "the key falls back to its default value; startup is not aborted",
+    "invalidEnum": "falls back to the default value",
+    "integerCoercion": "truncate toward zero; non-finite values fall back to the default",
+    "booleanCoercion": "accepts true/false, 1/0 and \"true\"/\"false\"; anything else falls back to the default",
+    "clamping": "keys marked x-clamp are clamped to the boundary at engine construction and log one WARN; they never block startup"
+  },
+  "x-validation": {
+    "port": "must be an integer in 0..65535; 0 means an OS-assigned port",
+    "nonLoopbackRequiresAuth": "a host other than 127.x / ::1 / localhost requires auth.enabled=true, otherwise startup fails with E_AUTH",
+    "blockPoints": "write.blockMinPoints must be <= write.blockTargetPoints, otherwise startup fails with E_INTERNAL",
+    "maxBatch": "write.maxBatch must be >= 1, otherwise startup fails with E_INTERNAL",
+    "passwordRequired": "auth.mode basic or both requires auth.password or auth.passwordHash when auth.enabled=true, otherwise startup fails with E_AUTH"
+  },
+  "x-notes": {
+    "dataDir": "relative paths resolve against the process working directory; the directory is created on first open",
+    "archiveDir": "empty disables day archiving; when set, expired day directories are packed to {archiveDir}/{database}/yyyyMMdd.tar.gz before deletion if archiveBeforeDelete=true",
+    "auth.token": "empty means generate a 32-byte token on first start and write it to tokenFile. The value itself is never returned by the API",
+    "auth.usersFile": "empty means {dataDir}/rtdb-users.json",
+    "auth.tokensFile": "empty means {dataDir}/rtdb-tokens.json",
+    "auth.bootstrapUsername": "the bootstrap administrator is created only when the user store is empty; an empty value disables bootstrap",
+    "admin.staticDir": "empty means auto-discovery: rtdb-web/dist, then admin/dist next to the executable",
+    "admin.exposePaths": "false reports GET /api/v1/databases/{db}.directory relative to the working directory; true reports the resolved absolute path",
+    "cors.allowedOrigins": "empty disables CORS; [\"*\"] allows any origin",
+    "log.level": "debug/info go to stdout, warn/error to stderr"
+  },
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "port": {
+      "type": "integer",
+      "default": 6180,
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "HTTP listen port; 0 asks the OS for a free port."
+    },
+    "host": {
+      "type": "string",
+      "default": "127.0.0.1",
+      "description": "HTTP listen address. A non-loopback address requires auth.enabled=true."
+    },
+    "dataDir": {
+      "type": "string",
+      "default": "./rtdb-data",
+      "description": "Data root; one process per data root, enforced by {dataDir}/lock."
+    },
+    "retentionDays": {
+      "type": "integer",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 3650,
+      "x-clamp": true,
+      "x-unit": "days",
+      "description": "Global retention; 0 = keep forever. A per-database retention.json overrides it."
+    },
+    "archiveDir": {
+      "type": "string",
+      "default": "",
+      "description": "Archive root for expired days; empty disables archiving."
+    },
+    "archiveBeforeDelete": {
+      "type": "boolean",
+      "default": false,
+      "description": "Pack an expired day directory into archiveDir before deleting it."
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "store": {
+          "type": "string",
+          "enum": ["all", "good-uncertain", "good"],
+          "default": "all",
+          "description": "Lowest quality level persisted. Per-database quality.json may override the store policy."
+        },
+        "onReject": {
+          "type": "string",
+          "enum": ["reject", "drop"],
+          "default": "reject",
+          "description": "reject returns 400 E_QUALITY_REJECTED; drop silently discards the point and counts it in write.qualityDropped."
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Master authentication switch. GET /healthz, GET /api/v1/status, GET /metrics and the console assets stay public."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["token", "basic", "both"],
+          "default": "token",
+          "description": "Accepted credential kinds: bearer token, HTTP Basic, or both."
+        },
+        "token": {
+          "type": "string",
+          "default": "",
+          "x-secret": true,
+          "description": "Static bearer token acting as admin. Empty means generate on first start."
+        },
+        "tokenFile": {
+          "type": "string",
+          "default": "./rtdb.token",
+          "description": "Where the generated static token is written (mode 0600)."
+        },
+        "username": {
+          "type": "string",
+          "default": "admin",
+          "description": "Basic-auth user name."
+        },
+        "password": {
+          "type": "string",
+          "default": "",
+          "x-secret": true,
+          "description": "Basic-auth password in plaintext; prefer passwordHash."
+        },
+        "passwordHash": {
+          "type": "string",
+          "default": "",
+          "x-secret": true,
+          "description": "Basic-auth password as scrypt$N$r$p$saltHex$hashHex (see format/files-v1.md)."
+        },
+        "bootstrapUsername": {
+          "type": "string",
+          "default": "admin",
+          "description": "Administrator created on first start when the user store is empty; empty disables bootstrap."
+        },
+        "bootstrapPassword": {
+          "type": "string",
+          "default": "ss-rtdb",
+          "x-secret": true,
+          "description": "Password of the bootstrap administrator; hashed on creation, never stored in plaintext."
+        },
+        "write": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, write endpoints are disabled for every caller."
+        },
+        "query": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, query endpoints are disabled for every caller."
+        },
+        "usersFile": {
+          "type": "string",
+          "default": "",
+          "description": "User store path; empty means {dataDir}/rtdb-users.json."
+        },
+        "tokensFile": {
+          "type": "string",
+          "default": "",
+          "description": "API token store path; empty means {dataDir}/rtdb-tokens.json."
+        }
+      }
+    },
+    "admin": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Serve the Web console at /admin/ and redirect / to it."
+        },
+        "staticDir": {
+          "type": "string",
+          "default": "",
+          "description": "Console bundle directory; empty triggers auto-discovery."
+        },
+        "exposePaths": {
+          "type": "boolean",
+          "default": false,
+          "description": "Report absolute database directories in management responses."
+        }
+      }
+    },
+    "cors": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "allowedOrigins": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Origins allowed to call the REST API cross-origin; empty disables CORS, [\"*\"] allows any."
+        }
+      }
+    },
+    "compat": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "influx": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "Enable /write, /api/v2/write, /api/v3/write_lp, /ping and the InfluxQL query endpoints."
+            },
+            "metricPrefix": {
+              "type": "string",
+              "default": "",
+              "description": "Prefix prepended to folded metric names."
+            },
+            "tagFolding": {
+              "type": "string",
+              "enum": ["metric", "ignore"],
+              "default": "metric",
+              "description": "metric folds tags into the metric name; ignore drops them (lossy)."
+            },
+            "fieldFolding": {
+              "type": "string",
+              "enum": ["metric", "reject"],
+              "default": "metric",
+              "description": "metric emits one metric per field; reject refuses multi-field lines."
+            },
+            "duplicatePolicy": {
+              "type": "string",
+              "enum": ["last", "first"],
+              "default": "last",
+              "description": "In-request duplicate (metric, ms) resolution."
+            },
+            "maxBodyBytes": {
+              "type": "integer",
+              "default": 26214400,
+              "minimum": 1024,
+              "x-clamp": true,
+              "x-unit": "bytes",
+              "description": "Compatibility write body cap (wire and decoded)."
+            },
+            "defaultOrg": {
+              "type": "string",
+              "default": "",
+              "description": "Fallback org for /api/v2/write; empty makes org required."
+            },
+            "allowQueryCredentials": {
+              "type": "boolean",
+              "default": false,
+              "description": "Accept ?u=&p= / ?access_token= credentials (leaks into logs)."
+            },
+            "rejectNoSync": {
+              "type": "boolean",
+              "default": false,
+              "description": "Treat no_sync as an error instead of accepting it with X-Rtdb-NoSync: ignored."
+            },
+            "influxql": {
+              "type": "string",
+              "enum": ["off", "read-only"],
+              "default": "read-only",
+              "description": "InfluxQL availability for /query and /api/v3/query_influxql."
+            },
+            "versionHeader": {
+              "type": "string",
+              "default": "2.7.8",
+              "description": "Value of the X-Influxdb-Version header returned by /ping."
+            },
+            "cardinalityWarnThreshold": {
+              "type": "integer",
+              "default": 100000,
+              "minimum": 0,
+              "x-clamp": true,
+              "description": "Warn once when the folded metric count exceeds this threshold; 0 disables the warning."
+            }
+          }
+        }
+      }
+    },
+    "write": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "walEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Append to the WAL before acknowledging a batch. Disabling it trades crash safety for throughput."
+        },
+        "fsyncPolicy": {
+          "type": "string",
+          "enum": ["wal", "none"],
+          "default": "wal",
+          "description": "wal fsyncs each WAL group before replying; none skips fsync (reloadable scenarios only)."
+        },
+        "blockTargetPoints": {
+          "type": "integer",
+          "default": 16384,
+          "minimum": 4096,
+          "maximum": 65536,
+          "x-clamp": true,
+          "x-unit": "points",
+          "description": "Target points per block; a block is sealed once it reaches this size."
+        },
+        "blockMinPoints": {
+          "type": "integer",
+          "default": 1024,
+          "minimum": 64,
+          "maximum": 65536,
+          "x-clamp": true,
+          "x-unit": "points",
+          "description": "Minimum points before a block may be sealed early (backfill or day roll)."
+        },
+        "flushIntervalMs": {
+          "type": "integer",
+          "default": 5000,
+          "minimum": 200,
+          "maximum": 60000,
+          "x-clamp": true,
+          "x-unit": "ms",
+          "description": "Fallback flush interval for points that did not reach a block trigger."
+        },
+        "maxBufferBytes": {
+          "type": "integer",
+          "default": 268435456,
+          "minimum": 16777216,
+          "maximum": 2147483648,
+          "x-clamp": true,
+          "x-unit": "bytes",
+          "description": "Upper bound of the unblocked write buffer."
+        },
+        "maxPendingPoints": {
+          "type": "integer",
+          "default": 2000000,
+          "minimum": 100000,
+          "maximum": 10000000,
+          "x-clamp": true,
+          "x-unit": "points",
+          "description": "Backpressure watermark; exceeding it returns 429 E_RATE_LIMITED."
+        },
+        "maxBatch": {
+          "type": "integer",
+          "default": 1000000,
+          "minimum": 1,
+          "x-unit": "points",
+          "description": "Single-batch point cap; exceeding it returns 413 E_BATCH_TOO_LARGE."
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "segment": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "maxBytes": {
+              "type": "integer",
+              "default": 209715200,
+              "minimum": 16777216,
+              "maximum": 4294967296,
+              "x-clamp": true,
+              "x-unit": "bytes",
+              "description": "Segment roll threshold."
+            },
+            "maxPerDay": {
+              "type": "integer",
+              "default": 1000,
+              "minimum": 1,
+              "maximum": 1000,
+              "x-clamp": true,
+              "x-unit": "segments",
+              "description": "Maximum sealed segments per day directory (format v1 file-name cap)."
+            }
+          }
+        }
+      }
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "blocks": {
+          "type": "integer",
+          "default": 256,
+          "minimum": 16,
+          "maximum": 4096,
+          "x-clamp": true,
+          "x-unit": "blocks",
+          "description": "Decoded block cache entries."
+        },
+        "fdGroups": {
+          "type": "integer",
+          "default": 32,
+          "minimum": 4,
+          "maximum": 256,
+          "x-clamp": true,
+          "x-unit": "handles",
+          "description": "Read-side file-handle cache groups."
+        }
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "defaultLimit": {
+          "type": "integer",
+          "default": 100000,
+          "minimum": 1,
+          "x-unit": "points",
+          "description": "Point cap applied when a range query omits limit."
+        }
+      }
+    },
+    "http": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "maxBodyBytes": {
+          "type": "integer",
+          "default": 67108864,
+          "minimum": 1024,
+          "x-unit": "bytes",
+          "description": "Native request body cap; exceeding it returns 413 E_BATCH_TOO_LARGE."
+        }
+      }
+    },
+    "log": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["debug", "info", "warn", "error"],
+          "default": "info",
+          "description": "Minimum log level."
+        }
+      }
+    }
+  },
+  "x-env": {
+    "RTDB_PORT": "port",
+    "RTDB_HOST": "host",
+    "RTDB_DATA_DIR": "dataDir",
+    "RTDB_RETENTION_DAYS": "retentionDays",
+    "RTDB_QUALITY_STORE": "quality.store",
+    "RTDB_QUALITY_ON_REJECT": "quality.onReject",
+    "RTDB_AUTH_ENABLED": "auth.enabled",
+    "RTDB_TOKEN": "auth.token",
+    "RTDB_AUTH_USERNAME": "auth.username",
+    "RTDB_AUTH_PASSWORD": "auth.password",
+    "RTDB_AUTH_BOOTSTRAP_USERNAME": "auth.bootstrapUsername",
+    "RTDB_AUTH_BOOTSTRAP_PASSWORD": "auth.bootstrapPassword",
+    "RTDB_AUTH_USERS_FILE": "auth.usersFile",
+    "RTDB_AUTH_TOKENS_FILE": "auth.tokensFile",
+    "RTDB_ADMIN_ENABLED": "admin.enabled",
+    "RTDB_ADMIN_EXPOSE_PATHS": "admin.exposePaths",
+    "RTDB_CORS_ALLOWED_ORIGINS": "cors.allowedOrigins (comma separated)",
+    "RTDB_COMPAT_INFLUX_ENABLED": "compat.influx.enabled",
+    "RTDB_COMPAT_INFLUX_METRIC_PREFIX": "compat.influx.metricPrefix",
+    "RTDB_COMPAT_INFLUX_TAG_FOLDING": "compat.influx.tagFolding",
+    "RTDB_COMPAT_INFLUX_FIELD_FOLDING": "compat.influx.fieldFolding",
+    "RTDB_COMPAT_INFLUX_DUPLICATE_POLICY": "compat.influx.duplicatePolicy",
+    "RTDB_COMPAT_INFLUX_MAX_BODY_BYTES": "compat.influx.maxBodyBytes",
+    "RTDB_COMPAT_INFLUX_DEFAULT_ORG": "compat.influx.defaultOrg",
+    "RTDB_COMPAT_INFLUX_ALLOW_QUERY_CREDENTIALS": "compat.influx.allowQueryCredentials",
+    "RTDB_COMPAT_INFLUX_REJECT_NO_SYNC": "compat.influx.rejectNoSync",
+    "RTDB_COMPAT_INFLUX_INFLUXQL": "compat.influx.influxql",
+    "RTDB_COMPAT_INFLUX_VERSION_HEADER": "compat.influx.versionHeader",
+    "RTDB_COMPAT_INFLUX_CARDINALITY_WARN_THRESHOLD": "compat.influx.cardinalityWarnThreshold",
+    "RTDB_LOG_LEVEL": "log.level",
+    "RTDB_CONFIG": "config file path (replaces conf/rtdb-server.json)"
+  },
+  "x-env-notes": {
+    "unmappedKeys": "write.*, storage.*, cache.*, query.*, http.*, auth.mode, auth.tokenFile, auth.passwordHash, auth.write, auth.query, admin.staticDir, archiveDir and archiveBeforeDelete have no environment variable and can only be set through the config file or explicit API options."
+  }
+}
