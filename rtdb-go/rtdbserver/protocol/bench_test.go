@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// benchWriteBody renders a 20k-point WritePoint[] body in the shape the Node SDK sends
-// (`{"metricName":…,"t":…,"v":…}` with no vt marker).
+// benchWriteBody renders a 20k-point WritePoint[] body in the exact shape the Node SDK sends
+// (`{"metricName":…,"t":…,"v":…,"vt":1}` — the client always includes the vt marker).
 func benchWriteBody(count int) []byte {
 	const baseTimestamp = int64(1768435200000) // 2026-01-15T00:00:00Z
 	var buffer bytes.Buffer
@@ -21,7 +21,7 @@ func benchWriteBody(count int) []byte {
 		if index > 0 {
 			buffer.WriteByte(',')
 		}
-		fmt.Fprintf(&buffer, `{"metricName":"bench.m%03d","t":%d,"v":%g}`,
+		fmt.Fprintf(&buffer, `{"metricName":"dual.m%03d","t":%d,"v":%g,"vt":1}`,
 			index/167, baseTimestamp+int64(index%167)*1000, float64(index%97)*1.5)
 	}
 	buffer.WriteByte(']')

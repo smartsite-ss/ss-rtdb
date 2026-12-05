@@ -332,30 +332,32 @@ func decodeWritePoint(raw json.RawMessage) (types.WritePoint, bool) {
 	return point, true
 }
 
-// decodeValue applies the vt marker (or infers from the JSON value when absent).
+// decodeValue applies the vt marker (or infers from the JSON value when absent). The value bytes
+// already come from a parsed JSON token, so the typed branches use strconv directly instead of
+// starting a decoder per point.
 func decodeValue(raw json.RawMessage, marker json.RawMessage) (types.Value, error) {
 	if len(marker) == 0 || string(bytes.TrimSpace(marker)) == "null" {
 		return inferValue(raw)
 	}
 
-	var markerValue int64
-	markerDecoder := json.NewDecoder(bytes.NewReader(marker))
-	if err := markerDecoder.Decode(&markerValue); err != nil {
+	markerValue, err := strconv.ParseInt(string(bytes.TrimSpace(marker)), 10, 64)
+	if err != nil {
 		return types.Value{}, NewError(rtdberrors.CodeInvalidPoint, "Unknown vt type marker: %s", string(marker))
 	}
 	switch markerValue {
 	case int64(VtFloat64):
-		var f64 float64
-		if err := strictNumber(raw, &f64); err != nil {
+		trimmed := bytes.TrimSpace(raw)
+		f64, err := strconv.ParseFloat(string(trimmed), 64)
+		if err != nil {
 			return types.Value{}, NewError(rtdberrors.CodeInvalidPoint,
 				"vt=1(f64) expected number, got %s", jsonKindOf(raw))
 		}
 		return types.Float64(f64), nil
 	case int64(VtInt64):
-		trimmed := strings.TrimSpace(string(raw))
-		if strings.HasPrefix(trimmed, "\"") {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && trimmed[0] == '"' {
 			var text string
-			if err := json.Unmarshal(raw, &text); err != nil {
+			if err := json.Unmarshal(trimmed, &text); err != nil {
 				return types.Value{}, err
 			}
 			if !isDecimalString(text) {
@@ -369,14 +371,7 @@ func decodeValue(raw json.RawMessage, marker json.RawMessage) (types.Value, erro
 			}
 			return types.Int64(i64), nil
 		}
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		var number json.Number
-		if err := decoder.Decode(&number); err != nil {
-			return types.Value{}, NewError(rtdberrors.CodeInvalidPoint,
-				"vt=2(i64) expected a decimal string or integer, got %s", jsonKindOf(raw))
-		}
-		i64, err := number.Int64()
+		i64, err := strconv.ParseInt(string(trimmed), 10, 64)
 		if err != nil {
 			return types.Value{}, NewError(rtdberrors.CodeInvalidPoint,
 				"vt=2(i64) expected a decimal string or integer, got %s", jsonKindOf(raw))
@@ -419,10 +414,9 @@ func inferValue(raw json.RawMessage) (types.Value, error) {
 				return types.Bool(flag), nil
 			}
 		default:
-			// null, objects and arrays are not inferable; only a JSON number reaches Float64.
+			// null, objects and arrays are not inferable; only a JSON number reaches ParseFloat.
 			if !bytes.Equal(trimmed, []byte("null")) {
-				var number float64
-				if err := json.Unmarshal(trimmed, &number); err == nil {
+				if number, err := strconv.ParseFloat(string(trimmed), 64); err == nil {
 					return types.Float64(number), nil
 				}
 			}
@@ -430,22 +424,6 @@ func inferValue(raw json.RawMessage) (types.Value, error) {
 	}
 	return types.Value{}, NewError(rtdberrors.CodeInvalidPoint,
 		"Value type cannot be inferred from the JSON value; provide a vt marker")
-}
-
-// strictNumber decodes raw as exactly one JSON number.
-func strictNumber(raw []byte, target *float64) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var number json.Number
-	if err := decoder.Decode(&number); err != nil {
-		return err
-	}
-	value, err := number.Float64()
-	if err != nil {
-		return err
-	}
-	*target = value
-	return nil
 }
 
 // jsonKindOf renders the JSON kind of raw for error messages (close to the JS typeof wording).
