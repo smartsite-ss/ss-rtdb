@@ -1,0 +1,475 @@
+// Copyright (c) 2025 Smart Site Team
+// SPDX-License-Identifier: Apache-2.0
+// https://smartsite.top/
+// Contact: zkxxa@qq.com, zcwebms@gmail.com
+
+package rtdbcore
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/wal"
+)
+
+func dayTimestamp(hour int) int64 {
+	return time.Date(2026, 12, 5, hour, 0, 0, 0, time.Local).UnixMilli()
+}
+
+func openEngine(t *testing.T, options Options) *Engine {
+	t.Helper()
+	engine, err := Open(context.Background(), options)
+	if err != nil {
+		t.Fatalf("open engine: %v", err)
+	}
+	return engine
+}
+
+// readDatabasePoints decodes every sealed segment of a database in write order.
+func readDatabasePoints(t *testing.T, dataDir string, database string) []types.Point {
+	t.Helper()
+	databaseDirectory := filepath.Join(dataDir, database)
+	dayEntries, err := os.ReadDir(databaseDirectory)
+	if err != nil {
+		t.Fatalf("read database directory: %v", err)
+	}
+	points := make([]types.Point, 0, 16)
+	for _, dayEntry := range dayEntries {
+		if !dayEntry.IsDir() {
+			continue
+		}
+		dayDirectory := filepath.Join(databaseDirectory, dayEntry.Name())
+		segmentEntries, err := os.ReadDir(dayDirectory)
+		if err != nil {
+			t.Fatalf("read day directory: %v", err)
+		}
+		for _, segmentEntry := range segmentEntries {
+			if filepath.Ext(segmentEntry.Name()) != ".seg" {
+				continue
+			}
+			segmentPath := filepath.Join(dayDirectory, segmentEntry.Name())
+			indexPath := segmentPath[:len(segmentPath)-len(".seg")] + ".idx"
+			segmentBytes, err := os.ReadFile(segmentPath)
+			if err != nil {
+				t.Fatalf("read segment: %v", err)
+			}
+			indexBytes, err := os.ReadFile(indexPath)
+			if err != nil {
+				t.Fatalf("read index: %v", err)
+			}
+			segment, err := format.ParseSegment(segmentBytes, indexBytes)
+			if err != nil {
+				t.Fatalf("parse segment %s: %v", segmentPath, err)
+			}
+			for _, header := range segment.Blocks {
+				timestamps, values, qualities, err := format.DecodeBlock(segmentBytes, &header)
+				if err != nil {
+					t.Fatalf("decode block: %v", err)
+				}
+				for index := range timestamps {
+					point := types.Point{Timestamp: timestamps[index]}
+					switch values.Type {
+					case 1:
+						point.Value = types.Float64(values.F64[index])
+					case 2:
+						point.Value = types.Int64(values.I64[index])
+					case 3:
+						point.Value = types.Bool(values.Bool[index])
+					default:
+						point.Value = types.Text(values.Str[index])
+					}
+					if qualities != nil {
+						point.Quality = qualities[index]
+					}
+					points = append(points, point)
+				}
+			}
+		}
+	}
+	return points
+}
+
+func TestEngineWriteListAndClose(t *testing.T) {
+	dataDir := t.TempDir()
+	options := DefaultOptions(dataDir)
+	engine := openEngine(t, options)
+	defer func() { _ = engine.Close(context.Background()) }()
+
+	base := dayTimestamp(10)
+	result, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "station01.kwh", Point: types.Point{Timestamp: base, Value: types.Float64(1.5)}},
+		{Metric: "station01.kwh", Point: types.Point{Timestamp: base + 1000, Value: types.Float64(2.5)}},
+		{Metric: "station01.status", Point: types.Point{Timestamp: base, Value: types.Text("on")}},
+	})
+	if err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+	if result.Accepted != 3 {
+		t.Fatalf("accepted = %d, want 3", result.Accepted)
+	}
+
+	databases, err := engine.ListDatabases(context.Background())
+	if err != nil || len(databases) != 1 || databases[0] != "plant" {
+		t.Fatalf("list databases = %v, %v", databases, err)
+	}
+	metrics, err := engine.ListMetrics(context.Background(), "plant")
+	if err != nil {
+		t.Fatalf("list metrics: %v", err)
+	}
+	if len(metrics) != 2 {
+		t.Fatalf("metrics = %+v, want 2", metrics)
+	}
+	if metrics[0].Metric != "station01.kwh" || metrics[0].ValueType != types.TypeFloat64 ||
+		metrics[0].FirstTs != base || metrics[0].LastTs != base+1000 {
+		t.Fatalf("metric summary = %+v", metrics[0])
+	}
+	if ok, err := engine.HasMetric(context.Background(), "plant", "station01.kwh"); err != nil || !ok {
+		t.Fatalf("has metric = %v, %v", ok, err)
+	}
+	if ok, _ := engine.HasMetric(context.Background(), "plant", "missing"); ok {
+		t.Fatal("has metric reported a metric that was never written")
+	}
+
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close engine: %v", err)
+	}
+	points := readDatabasePoints(t, dataDir, "plant")
+	if len(points) != 3 {
+		t.Fatalf("persisted %d points, want 3", len(points))
+	}
+	walPath := filepath.Join(dataDir, "plant", fmt.Sprintf("%08d", format.DateNumberFromTimestamp(base)), fmt.Sprintf("%08d.wal", format.DateNumberFromTimestamp(base)))
+	if info, err := os.Stat(walPath); err == nil && info.Size() != 0 {
+		t.Fatalf("WAL not truncated after close: %d bytes", info.Size())
+	}
+}
+
+func TestEngineSecondOpenIsRejected(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+
+	_, err := Open(context.Background(), DefaultOptions(dataDir))
+	if !rtdberrors.IsCode(err, rtdberrors.CodeDatabaseLocked) {
+		t.Fatalf("second open error = %v, want E_DB_LOCKED", err)
+	}
+}
+
+func TestEngineRejectsInvalidBatches(t *testing.T) {
+	engine := openEngine(t, DefaultOptions(t.TempDir()))
+	defer func() { _ = engine.Close(context.Background()) }()
+	base := dayTimestamp(9)
+
+	cases := []struct {
+		name   string
+		points []types.WritePoint
+		code   rtdberrors.Code
+	}{
+		{
+			name:   "empty metric name",
+			points: []types.WritePoint{{Metric: "", Point: types.Point{Timestamp: base, Value: types.Float64(1)}}},
+			code:   rtdberrors.CodeBadMetricName,
+		},
+		{
+			name:   "newline in metric name",
+			points: []types.WritePoint{{Metric: "a\nb", Point: types.Point{Timestamp: base, Value: types.Float64(1)}}},
+			code:   rtdberrors.CodeBadMetricName,
+		},
+		{
+			name:   "metric name too long",
+			points: []types.WritePoint{{Metric: strings.Repeat("a", types.MetricNameMaxBytes+1), Point: types.Point{Timestamp: base, Value: types.Float64(1)}}},
+			code:   rtdberrors.CodeBadMetricName,
+		},
+		{
+			name:   "i64 out of the safe range",
+			points: []types.WritePoint{{Metric: "m", Point: types.Point{Timestamp: base, Value: types.Int64(types.Int64MaxSafeInteger + 1)}}},
+			code:   rtdberrors.CodeInvalidPoint,
+		},
+		{
+			name:   "string value too long",
+			points: []types.WritePoint{{Metric: "m", Point: types.Point{Timestamp: base, Value: types.Text(strings.Repeat("a", types.StringValueMaxBytes+1))}}},
+			code:   rtdberrors.CodeInvalidPoint,
+		},
+		{
+			name:   "invalid value",
+			points: []types.WritePoint{{Metric: "m", Point: types.Point{Timestamp: base}}},
+			code:   rtdberrors.CodeInvalidPoint,
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, err := engine.WriteBatch(context.Background(), "plant", testCase.points)
+			if !rtdberrors.IsCode(err, testCase.code) {
+				t.Fatalf("error = %v, want %s", err, testCase.code)
+			}
+		})
+	}
+}
+
+func TestEngineTypeLockAndInBatchConsistency(t *testing.T) {
+	engine := openEngine(t, DefaultOptions(t.TempDir()))
+	defer func() { _ = engine.Close(context.Background()) }()
+	base := dayTimestamp(8)
+
+	if _, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "m", Point: types.Point{Timestamp: base, Value: types.Float64(1)}},
+	}); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	if _, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "m", Point: types.Point{Timestamp: base + 1, Value: types.Text("x")}},
+	}); !rtdberrors.IsCode(err, rtdberrors.CodeTypeMismatch) {
+		t.Fatalf("mismatched type error = %v, want E_TYPE_MISMATCH", err)
+	}
+	if _, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "mixed", Point: types.Point{Timestamp: base, Value: types.Float64(1)}},
+		{Metric: "mixed", Point: types.Point{Timestamp: base + 1, Value: types.Bool(true)}},
+	}); !rtdberrors.IsCode(err, rtdberrors.CodeTypeMismatch) {
+		t.Fatalf("in-batch mismatch error = %v, want E_TYPE_MISMATCH", err)
+	}
+}
+
+func TestEngineDeduplicatesIdenticalPoints(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	base := dayTimestamp(7)
+	result, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "m", Point: types.Point{Timestamp: base, Value: types.Float64(1)}},
+		{Metric: "m", Point: types.Point{Timestamp: base, Value: types.Float64(2)}},
+		{Metric: "m", Point: types.Point{Timestamp: base + 1, Value: types.Float64(3)}},
+	})
+	if err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+	if result.Accepted != 2 {
+		t.Fatalf("accepted = %d, want 2", result.Accepted)
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	points := readDatabasePoints(t, dataDir, "plant")
+	if len(points) != 2 {
+		t.Fatalf("persisted %d points, want 2 (duplicates dropped)", len(points))
+	}
+	if value, _ := points[0].Value.AsFloat64(); value != 1 {
+		t.Fatalf("first occurrence not kept: %+v", points[0])
+	}
+}
+
+func TestEngineQualityPolicyRejectsAndDrops(t *testing.T) {
+	base := dayTimestamp(6)
+	const badQuality = 0x82 // Bad · CommFailure
+
+	rejectOptions := DefaultOptions(t.TempDir())
+	rejectOptions.QualityStore = QualityStoreGood
+	rejectEngine := openEngine(t, rejectOptions)
+	if _, err := rejectEngine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "m", Point: types.Point{Timestamp: base, Value: types.Float64(1), Quality: badQuality}},
+	}); !rtdberrors.IsCode(err, rtdberrors.CodeQualityRejected) {
+		t.Fatalf("quality reject error = %v, want E_QUALITY_REJECTED", err)
+	}
+	if err := rejectEngine.Close(context.Background()); err != nil {
+		t.Fatalf("close reject engine: %v", err)
+	}
+
+	dataDir := t.TempDir()
+	dropOptions := DefaultOptions(dataDir)
+	dropOptions.QualityStore = QualityStoreGood
+	dropOptions.QualityOnReject = QualityDrop
+	dropEngine := openEngine(t, dropOptions)
+	result, err := dropEngine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "m", Point: types.Point{Timestamp: base, Value: types.Float64(1), Quality: badQuality}},
+		{Metric: "m", Point: types.Point{Timestamp: base + 1, Value: types.Float64(2)}},
+	})
+	if err != nil {
+		t.Fatalf("drop write: %v", err)
+	}
+	if result.Accepted != 1 {
+		t.Fatalf("accepted = %d, want 1 (bad quality dropped)", result.Accepted)
+	}
+	if err := dropEngine.Close(context.Background()); err != nil {
+		t.Fatalf("close drop engine: %v", err)
+	}
+	if points := readDatabasePoints(t, dataDir, "plant"); len(points) != 1 {
+		t.Fatalf("persisted %d points, want 1", len(points))
+	}
+}
+
+func TestEngineBackpressure(t *testing.T) {
+	options := DefaultOptions(t.TempDir())
+	options.MaxPendingPoints = 100_000 // the clamp floor
+	engine := openEngine(t, options)
+	defer func() { _ = engine.Close(context.Background()) }()
+	base := dayTimestamp(5)
+	points := make([]types.WritePoint, 100_001)
+	for index := range points {
+		points[index] = types.WritePoint{Metric: "m", Point: types.Point{Timestamp: base + int64(index), Value: types.Float64(1)}}
+	}
+	if _, err := engine.WriteBatch(context.Background(), "plant", points); !rtdberrors.IsCode(err, rtdberrors.CodeRateLimited) {
+		t.Fatalf("backpressure error = %v, want E_RATE_LIMITED", err)
+	}
+}
+
+func TestEngineSplitsBlocksAtTargetPoints(t *testing.T) {
+	dataDir := t.TempDir()
+	options := DefaultOptions(dataDir)
+	options.BlockTargetPoints = 4096
+	engine := openEngine(t, options)
+	base := dayTimestamp(4)
+	points := make([]types.WritePoint, 5000)
+	for index := range points {
+		points[index] = types.WritePoint{Metric: "m", Point: types.Point{Timestamp: base + int64(index), Value: types.Float64(float64(index))}}
+	}
+	if _, err := engine.WriteBatch(context.Background(), "plant", points); err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if persisted := readDatabasePoints(t, dataDir, "plant"); len(persisted) != 5000 {
+		t.Fatalf("persisted %d points, want 5000", len(persisted))
+	}
+}
+
+func TestEngineSplitsBlocksByDataDay(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	first := time.Date(2026, 12, 5, 23, 0, 0, 0, time.Local).UnixMilli()
+	second := time.Date(2026, 12, 6, 1, 0, 0, 0, time.Local).UnixMilli()
+	if _, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "m", Point: types.Point{Timestamp: first, Value: types.Float64(1)}},
+		{Metric: "m", Point: types.Point{Timestamp: second, Value: types.Float64(2)}},
+	}); err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	for _, timestamp := range []int64{first, second} {
+		day := format.DateNumberFromTimestamp(timestamp)
+		indexPath := filepath.Join(dataDir, "plant", fmt.Sprintf("%08d", day), fmt.Sprintf("%08d-001.idx", day))
+		if _, err := os.Stat(indexPath); err != nil {
+			t.Fatalf("day %08d has no sealed segment: %v", day, err)
+		}
+	}
+	if points := readDatabasePoints(t, dataDir, "plant"); len(points) != 2 {
+		t.Fatalf("persisted %d points, want 2", len(points))
+	}
+}
+
+// TestEngineReplaysWalAfterRestart writes a WAL without touching segments, then opens an engine and
+// expects the entries to be buffered, visible in the metric summaries and persisted on close.
+func TestEngineReplaysWalAfterRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	base := dayTimestamp(3)
+	log, err := wal.Open(wal.Options{DataDir: dataDir, Database: "plant"})
+	if err != nil {
+		t.Fatalf("open wal: %v", err)
+	}
+	if _, err := log.Append([]wal.Point{
+		{MetricName: "replayed", Timestamp: base, Value: float64(1.5)},
+		{MetricName: "replayed", Timestamp: base + 1, Value: float64(2.5)},
+		{MetricName: "replayed_count", Timestamp: base + 2, Value: int64(7)},
+	}); err != nil {
+		t.Fatalf("append wal: %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatalf("close wal: %v", err)
+	}
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	metrics, err := engine.ListMetrics(context.Background(), "plant")
+	if err != nil {
+		t.Fatalf("list metrics: %v", err)
+	}
+	if len(metrics) != 2 || metrics[0].Metric != "replayed" || metrics[0].FirstTs != base {
+		t.Fatalf("replayed summaries = %+v", metrics)
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close engine: %v", err)
+	}
+	points := readDatabasePoints(t, dataDir, "plant")
+	if len(points) != 3 {
+		t.Fatalf("persisted %d replayed points, want 3", len(points))
+	}
+	foundInt64 := false
+	for _, point := range points {
+		if value, ok := point.Value.AsInt64(); ok && value == 7 {
+			foundInt64 = true
+		}
+	}
+	if !foundInt64 {
+		t.Fatalf("replayed i64 value missing from %+v", points)
+	}
+}
+
+func TestEngineSetRetentionPersists(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	if err := engine.SetRetention(context.Background(), "plant", 30); err != nil {
+		t.Fatalf("set retention: %v", err)
+	}
+	if err := engine.SetRetention(context.Background(), "plant", 99_999); err != nil {
+		t.Fatalf("set retention clamp: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dataDir, "plant", "retention.json"))
+	if err != nil {
+		t.Fatalf("read retention file: %v", err)
+	}
+	if string(content) != "{\"retentionDays\":3650}\n" {
+		t.Fatalf("retention file = %q", string(content))
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	reopened := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = reopened.Close(context.Background()) }()
+	if _, err := reopened.ListMetrics(context.Background(), "plant"); err != nil {
+		t.Fatalf("list metrics after reopen: %v", err)
+	}
+}
+
+func TestEngineListDatabasesSkipsInvalidNames(t *testing.T) {
+	dataDir := t.TempDir()
+	for _, name := range []string{"plant_a", "1bad", "with space"} {
+		if err := os.MkdirAll(filepath.Join(dataDir, name), 0o755); err != nil {
+			t.Fatalf("create directory: %v", err)
+		}
+	}
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	databases, err := engine.ListDatabases(context.Background())
+	if err != nil {
+		t.Fatalf("list databases: %v", err)
+	}
+	if len(databases) != 1 || databases[0] != "plant_a" {
+		t.Fatalf("databases = %v, want [plant_a]", databases)
+	}
+}
+
+func TestEngineRejectsRequestsAfterClose(t *testing.T) {
+	engine := openEngine(t, DefaultOptions(t.TempDir()))
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("second close must be idempotent: %v", err)
+	}
+	_, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "m", Point: types.Point{Timestamp: dayTimestamp(1), Value: types.Float64(1)}},
+	})
+	if !rtdberrors.IsCode(err, rtdberrors.CodeInternal) {
+		t.Fatalf("write after close error = %v, want E_INTERNAL", err)
+	}
+	if _, err := engine.ListDatabases(context.Background()); !rtdberrors.IsCode(err, rtdberrors.CodeInternal) {
+		t.Fatalf("list after close error = %v, want E_INTERNAL", err)
+	}
+}

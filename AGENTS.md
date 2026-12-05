@@ -33,6 +33,7 @@
 | 单个套件 | `npm run test:primitives` / `npm run test:encoder` / `node --test __tests__/engine.test.ts` |
 | 依赖策略校验（运行时闭包无第三方） | `npm run check:deps` |
 | 生成跨运行时黄金样本（`spec/fixtures/`） | `npm run spec:fixtures`（固定输入 + 固定时钟，重复生成逐字节一致） |
+| 跨运行时门禁（Go 写 → Node 读） | `npm run check:go-fixtures`（读 `rtdb-go` 的 `testdata/go-written.json` 段、`rtdbcore/wal/testdata/go-written.json` 与 `go-hash.json` 口令哈希）；Go 侧 `cd rtdb-go && go test ./...`，黄金文件用 `RTDB_GO_UPDATE_GOLDEN=1 go test ./...` 重生成 |
 | 构建可发布产物（仅 core、client-node） | `npm run build` |
 | 基准 | `npm run bench` |
 | 吞吐回归门禁（退化 >15% 失败） | `npm run bench:regression`（`-- --update-baseline` 重录基线） |
@@ -237,6 +238,9 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
   B6 满负载、B7 跨时间跨度查询性能、POWER-LOSS 掉电注入）。用 `RTDB_BENCH_SCALE=small npm run bench` 可缩短运行。
 - 验收阈值：写入 ≥50 000 点/s 且 P99 <500 ms；16 384 点整块压缩 ≥10×；
   单指标 7 天区间查询 ≤300 ms（冷）/ ≤50 ms（热）；1 000 次掉电注入零损坏。
+- Go 运行时（`rtdb-go/`）用标准 `go test`：`codec` / `format` / `store` / `wal` / `lock` / `recovery` /
+  `options` / `errors` / `auth`，基准目录直接 `go test ./...`。该仓库策略是 `CGO_ENABLED=0`，
+  因此 `go test -race` 不可用（需要 cgo），并发正确性靠「包内无共享可变状态 + 锁包自带互斥」保证。
 - 跨平台环境噪声会把回归失败降级为警告，不要因此“调松”阈值。
 
 ## 7. 文档同步（强制）
@@ -344,3 +348,8 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-11-14 | §4 第 11 条改为「代码注释一律英文」，覆盖前端 `rtdb-web/**`，自检改为只检查本次改动文件并排除语言包与 `i18n.ts` 的本地语言名；§9 明确提交信息（含 AI 生成的提交标题 / 正文 / PR 描述）一律英文，不得中英混写；同步清理 `commands.ts`、`App.vue`、`LoginView.vue` 中的既有中文注释 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | §2 新增「生成跨运行时黄金样本」命令 `npm run spec:fixtures`（`rtdb-node/scripts/gen-spec-fixtures.ts`，产物为 `spec/fixtures/` 文本样本）；同轮交付 `spec/` 契约层（格式/HTTP/配置/CLI）与 `rtdb-go` 解码原型 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | §2 新增「跨运行时门禁（Go 写 → Node 读）」命令 `npm run check:go-fixtures`（`rtdb-node/scripts/check-go-fixtures.ts`，解码 `rtdb-go/rtdbcore/store/testdata/go-written.json` 并用 Node 校验 `rtdb-go/rtdbserver/auth/testdata/go-hash.json`）；Go 侧补段写入器与 RFC 7914 scrypt，`spec/format/segment-v1.md` v1.1 明确 codec 选择为写入方本地策略 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | §2 跨运行时门禁补充 WAL 样本；§6 增加 Go 运行时测试说明（`CGO_ENABLED=0` 下 `-race` 不可用）；同轮完成 G1a 剩余：`rtdbcore/wal`（安全点/接管批次/半行）、`rtdbcore/lock`、`rtdbcore/recovery`、`rtdbcore/options.go`、`rtdbcore/errors`、`internal/atomicfile`，新增 WAL 黄金样本与 Node 解析门禁 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | G1b 首步「引擎装配」：`rtdb-go/rtdbcore` 新增 `types/`、`engine.go`、`writer.go`、`aliases.go`，`store` 增加追加式段写入器（`Appender`）与块索引扫描（`ScanBlockRefs`），`format` 增加 `ParseBlockHeaderPrefix`，`errors` 增加 `HTTPStatus/StatusOf`；矩阵 `LIB-01..04/11..14/24/25` 转 ✅（Go ✅16 / 待开发 98）；`Options.WALEnabled` 改为 `WALDisabled`（零值=启用） | DeepSeek-V4.1-Flash |
+| 2026-12-05 | G1b 查询与运维层收尾（Go 运行时）：`rtdb-go` 新增 `rtdbcore/{index/memory.go,query.go,stats.go,backup.go,retention/*}`，落地查询四原语 + `queryAt`（块索引快照 + 解码 LRU + 合并游标 + 流式聚合）、`DatabaseStats`/`Stats`/`RunRetention`/`Backup`/`Restore` 与 `retention.json`/`quality.json`/USTAR+gzip 归档；新增 Node 写段 → Go 查询逐点对账门禁（消费 `spec/fixtures/segment/basic.json`）；接口矩阵升至 v2.0（Go ✅ 33 / ⬜ 81），`go test ./...` 与 `npm run check:go-fixtures` 全绿 | GLM-5.3-Flash |
+| 2026-12-05 | G2 全量落地（Go 运行时）：`rtdb-go` 新增 `rtdbserver/{config,protocol,server,observability,static}`、`rtdbserver/compat`、`client`（Go SDK）与 `internal/cli` + `cmd/rtdbctl`（`rtdbctl` 13 项子命令，退出码 0/1/2、`--json`、离线命令走数据根锁）；仓库根新增 `conformance/`（5 个格式用例 + 双端运行器 `node conformance/run.mjs`，Node 半边 `rtdb-node/__tests__/conformance.format.test.ts`）；接口矩阵升至 v2.1（Go ✅ 109 / 🟡 3 / ⬜ 2 / ➖ 7） | GLM-5.3-Flash |

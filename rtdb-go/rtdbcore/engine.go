@@ -1,0 +1,786 @@
+// Copyright (c) 2025 Smart Site Team
+// SPDX-License-Identifier: Apache-2.0
+// https://smartsite.top/
+// Contact: zkxxa@qq.com, zcwebms@gmail.com
+
+package rtdbcore
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/internal/atomicfile"
+	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/index"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/lock"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/recovery"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/retention"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/store"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/wal"
+)
+
+const (
+	// retentionFileName is the per-database retention override (files-v1 §4.1).
+	retentionFileName = "retention.json"
+	// durabilityFlushIntervalMs bounds the ticker period used by the periodic fallback flush.
+	durabilityFlushIntervalMs = 5_000
+)
+
+// WriteResult reports how many points entered the persistence chain.
+type WriteResult struct {
+	Accepted int
+}
+
+// Engine is the embedded Go engine. Query primitives (LIB-05..10) and the operational commands
+// (LIB-15..23) are not part of this milestone yet; the write path, metadata and retention override
+// are.
+type Engine struct {
+	options  Options
+	warnings []ClampWarning
+	dataDir  string
+	lock     *lock.Lock
+
+	mu        sync.RWMutex
+	databases map[string]*database
+	closed    bool
+
+	writeMu sync.Mutex
+
+	blockCache *index.Cache
+	snapshots  map[string]*snapshotEntry
+
+	statsMu      sync.Mutex
+	queryCount   int64
+	querySamples []float64
+
+	stopCh chan struct{}
+	doneCh chan struct{}
+
+	openedAt             int64
+	firstWriteEpochMs    int64
+	acceptedPoints       int64
+	duplicatePoints      int64
+	qualityDroppedPoints int64
+}
+
+// database is one database's write context plus the metric summaries visible to ListMetrics.
+type database struct {
+	name      string
+	writer    *writer
+	wal       *wal.Log
+	summaries map[string]*types.MetricSummary
+
+	// retentionDays is the per-database override; hasRetentionOverride distinguishes "not configured"
+	// (inherit the global default) from an explicit 0 (keep forever).
+	retentionDays        int
+	hasRetentionOverride bool
+
+	// qualityStore is the per-database `quality.json` override; empty means inherit the global policy.
+	qualityStore       QualityStorePolicy
+	hasQualityOverride bool
+
+	outstanding   []outstandingBatch
+	acceptedTotal map[string]int64
+}
+
+type outstandingBatch struct {
+	batchID    int
+	cumulative map[string]int64
+}
+
+// Open creates the data root, acquires the data-root lock, runs startup recovery, replays WAL
+// entries back into the buffer and starts the periodic fallback flush (Detailed Design §5.5).
+func Open(ctx context.Context, options Options) (*Engine, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	normalized, warnings, err := options.Normalize()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(normalized.DataDir, 0o755); err != nil {
+		return nil, rtdberrors.Wrap(rtdberrors.CodeIO, err, "engine: create the data root %s", normalized.DataDir)
+	}
+	dataLock, err := lock.New(normalized.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dataLock.Acquire(); err != nil {
+		return nil, err
+	}
+	engine := &Engine{
+		options:    normalized,
+		warnings:   warnings,
+		dataDir:    normalized.DataDir,
+		lock:       dataLock,
+		databases:  make(map[string]*database),
+		blockCache: index.NewCache(int64(normalized.CacheBlocks) * 64 * 1024),
+		snapshots:  make(map[string]*snapshotEntry),
+		stopCh:     make(chan struct{}),
+		doneCh:     make(chan struct{}),
+		openedAt:   time.Now().UnixMilli(),
+	}
+	if err := engine.restore(); err != nil {
+		_ = dataLock.Release()
+		return nil, err
+	}
+	go engine.flushLoop(time.Duration(normalized.FlushIntervalMs) * time.Millisecond)
+	return engine, nil
+}
+
+// restore runs recovery and rebuilds every database's write context and metric summaries.
+func (e *Engine) restore() error {
+	report, err := recovery.Recover(recovery.Options{DataDir: e.dataDir})
+	if err != nil {
+		return err
+	}
+	for _, databaseReport := range report.Databases {
+		databaseContext, err := e.openDatabase(databaseReport.Database)
+		if err != nil {
+			e.closeDatabases()
+			return err
+		}
+		e.databases[databaseReport.Database] = databaseContext
+		if err := databaseContext.replay(databaseReport.ReplayedEntries); err != nil {
+			e.closeDatabases()
+			return err
+		}
+	}
+	return nil
+}
+
+// closeDatabases releases every context opened so far (startup failure path).
+func (e *Engine) closeDatabases() {
+	for _, databaseContext := range e.databases {
+		_ = databaseContext.writer.close()
+		_ = databaseContext.wal.Close()
+	}
+	e.databases = make(map[string]*database)
+}
+
+// closeDatabaseContext flushes, seals and closes one database's write context and forgets it; the
+// next write recreates it. Restore uses this before the database directory is replaced.
+func (e *Engine) closeDatabaseContext(name string) error {
+	e.mu.Lock()
+	context, ok := e.databases[name]
+	delete(e.databases, name)
+	e.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	var firstErr error
+	capture := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	capture(context.writer.close())
+	capture(context.tryCompleteBatches())
+	capture(context.wal.Close())
+	return firstErr
+}
+
+// invalidateReadState drops the cached block map and decoded blocks of one database (after retention
+// deleted days or restore replaced the directory). The caller must hold writeMu.
+func (e *Engine) invalidateReadState(database string) {
+	delete(e.snapshots, database)
+	e.blockCache.InvalidateDatabase(database)
+}
+
+// openDatabase builds the writer, WAL and metric summaries of one database.
+func (e *Engine) openDatabase(name string) (*database, error) {
+	log, err := wal.Open(wal.Options{
+		DataDir:   e.dataDir,
+		Database:  name,
+		Disabled:  e.options.WALDisabled,
+		FsyncNone: e.options.FsyncPolicy == FsyncPolicyNone,
+	})
+	if err != nil {
+		return nil, err
+	}
+	appender, err := store.OpenAppender(store.AppenderOptions{
+		DataDir:           e.dataDir,
+		Database:          name,
+		MaxBytes:          e.options.SegmentMaxBytes,
+		MaxSegmentsPerDay: e.options.SegmentMaxPerDay,
+	})
+	if err != nil {
+		_ = log.Close()
+		return nil, err
+	}
+	context := &database{
+		name:          name,
+		wal:           log,
+		writer:        newWriter(name, e.options, appender),
+		summaries:     make(map[string]*types.MetricSummary),
+		acceptedTotal: make(map[string]int64),
+	}
+	if err := context.loadMetricSummaries(e.dataDir); err != nil {
+		_ = log.Close()
+		_ = appender.Close()
+		return nil, err
+	}
+	if days, ok := readRetentionDays(filepath.Join(e.dataDir, name, retentionFileName)); ok {
+		context.retentionDays = days
+		context.hasRetentionOverride = true
+	}
+	if store, ok, err := retention.ReadQualityStore(e.dataDir, name); err != nil {
+		_ = log.Close()
+		_ = appender.Close()
+		return nil, err
+	} else if ok {
+		context.qualityStore = QualityStorePolicy(store)
+		context.hasQualityOverride = true
+	}
+	return context, nil
+}
+
+// loadMetricSummaries aggregates the on-disk block index into per-metric summaries.
+func (d *database) loadMetricSummaries(dataDir string) error {
+	refs, err := store.ScanBlockRefs(dataDir, d.name)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		d.recordMetricSummary(ref.MetricName, ref.TimestampMin, ref.TimestampMax, types.ValueType(ref.ValueType))
+	}
+	return nil
+}
+
+// recordMetricSummary extends a metric's first/last timestamp and fills its value type once known.
+func (d *database) recordMetricSummary(metric string, timestampMin int64, timestampMax int64, valueType types.ValueType) {
+	summary, ok := d.summaries[metric]
+	if !ok {
+		summary = &types.MetricSummary{Metric: metric, FirstTs: timestampMin, LastTs: timestampMax, ValueType: valueType}
+		d.summaries[metric] = summary
+		return
+	}
+	if timestampMin < summary.FirstTs {
+		summary.FirstTs = timestampMin
+	}
+	if timestampMax > summary.LastTs {
+		summary.LastTs = timestampMax
+	}
+	if summary.ValueType == types.TypeInvalid && valueType.Valid() {
+		summary.ValueType = valueType
+	}
+}
+
+// replay feeds recovered WAL entries back through the write path, then completes the adopted batch
+// so the safe point can truncate the WAL.
+func (d *database) replay(entries []wal.Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	points := make([]types.WritePoint, 0, len(entries))
+	for _, entry := range entries {
+		value, err := valueFromWAL(entry)
+		if err != nil {
+			return err
+		}
+		points = append(points, types.WritePoint{
+			Metric: entry.MetricName,
+			Point:  types.Point{Timestamp: entry.Timestamp, Value: value, Quality: entry.Quality},
+		})
+	}
+	if _, _, err := d.writer.checkBatch(points); err != nil {
+		return err
+	}
+	if _, err := d.writer.append(points); err != nil {
+		return err
+	}
+	if _, err := d.writer.flushAll(); err != nil {
+		return err
+	}
+	d.recordMetrics(points)
+	d.wal.CompleteBatch(wal.AdoptedBatchID)
+	if _, err := d.wal.CommitSafePoint(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func valueFromWAL(entry wal.Entry) (types.Value, error) {
+	switch value := entry.Value.(type) {
+	case float64:
+		return types.Float64(value), nil
+	case int64:
+		return types.Int64(value), nil
+	case bool:
+		return types.Bool(value), nil
+	case string:
+		return types.Text(value), nil
+	default:
+		return types.Value{}, rtdberrors.New(rtdberrors.CodeCorruptSegment,
+			"engine: WAL entry for metric %q has an unsupported value type %T", entry.MetricName, entry.Value)
+	}
+}
+
+// Close stops the fallback timer, flushes every buffer, seals active segments, completes the
+// remaining WAL batches, closes the WAL and releases the data-root lock. It is idempotent and
+// returns the first cleanup error after all steps ran.
+func (e *Engine) Close(ctx context.Context) error {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	e.closed = true
+	close(e.stopCh)
+	databases := make([]*database, 0, len(e.databases))
+	for _, databaseContext := range e.databases {
+		databases = append(databases, databaseContext)
+	}
+	e.mu.Unlock()
+
+	<-e.doneCh
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+
+	var firstErr error
+	capture := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	sort.Slice(databases, func(left, right int) bool { return databases[left].name < databases[right].name })
+	for _, databaseContext := range databases {
+		capture(databaseContext.writer.close())
+		capture(databaseContext.tryCompleteBatches())
+		capture(databaseContext.wal.Close())
+	}
+	capture(e.lock.Release())
+	return firstErr
+}
+
+// flushLoop runs the periodic fallback flush (blockMinPoints threshold) for every database.
+func (e *Engine) flushLoop(interval time.Duration) {
+	defer close(e.doneCh)
+	if interval <= 0 {
+		interval = durabilityFlushIntervalMs * time.Millisecond
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.stopCh:
+			return
+		case <-ticker.C:
+			e.writeMu.Lock()
+			if !e.isClosed() {
+				for _, databaseContext := range e.databaseSnapshot() {
+					if _, err := databaseContext.writer.flushReady(); err == nil {
+						_ = databaseContext.tryCompleteBatches()
+					}
+				}
+			}
+			e.writeMu.Unlock()
+		}
+	}
+}
+
+// WriteBatch validates the whole batch, applies the quality policy, deduplicates `(metric, timestamp)`
+// pairs, appends the WAL (consistency point), buffers the points, forms blocks, then advances the WAL
+// safe point when the affected batches are durable.
+func (e *Engine) WriteBatch(ctx context.Context, database string, points []types.WritePoint) (WriteResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return WriteResult{}, rtdberrors.Wrap(rtdberrors.CodeInternal, err, "engine: write canceled")
+	}
+	if len(points) == 0 {
+		return WriteResult{}, nil
+	}
+	if !store.ValidateDatabaseName(database) {
+		return WriteResult{}, rtdberrors.New(rtdberrors.CodeInternal, "engine: invalid database name %q", database)
+	}
+
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	if e.isClosed() {
+		return WriteResult{}, rtdberrors.New(rtdberrors.CodeInternal, "engine: write after close")
+	}
+	context, err := e.database(database)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if _, _, err := context.writer.checkBatch(points); err != nil {
+		return WriteResult{}, err
+	}
+	stored, dropped, err := e.applyQualityPolicy(database, points)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	e.qualityDroppedPoints += int64(dropped)
+	if len(stored) == 0 {
+		return WriteResult{}, nil
+	}
+	deduped, duplicates := dedupeBatch(stored)
+	e.duplicatePoints += int64(duplicates)
+
+	receipt, err := context.wal.Append(toWALPoints(deduped))
+	if err != nil {
+		return WriteResult{}, err
+	}
+	accepted, err := context.writer.append(deduped)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	context.recordBatch(receipt.BatchID, deduped)
+	context.recordMetrics(deduped)
+	e.acceptedPoints += int64(accepted)
+	if e.firstWriteEpochMs == 0 {
+		e.firstWriteEpochMs = time.Now().UnixMilli()
+	}
+	if err := context.tryCompleteBatches(); err != nil {
+		return WriteResult{Accepted: accepted}, err
+	}
+	return WriteResult{Accepted: accepted}, nil
+}
+
+// ListDatabases returns the database directories under the data root, ascending.
+func (e *Engine) ListDatabases(ctx context.Context) ([]string, error) {
+	if err := e.ready(ctx); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(e.dataDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, rtdberrors.Wrap(rtdberrors.CodeIO, err, "engine: read the data root %s", e.dataDir)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() && store.ValidateDatabaseName(entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// ListMetrics returns the metric summaries of a database (segment index plus accepted-but-buffered
+// points). An unknown database yields an empty list, matching the reference implementation.
+func (e *Engine) ListMetrics(ctx context.Context, database string) ([]types.MetricSummary, error) {
+	if err := e.ready(ctx); err != nil {
+		return nil, err
+	}
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	context, ok := e.existingDatabase(database)
+	if !ok {
+		return []types.MetricSummary{}, nil
+	}
+	metrics := make([]types.MetricSummary, 0, len(context.summaries))
+	for _, summary := range context.summaries {
+		metrics = append(metrics, *summary)
+	}
+	sort.Slice(metrics, func(left, right int) bool { return metrics[left].Metric < metrics[right].Metric })
+	return metrics, nil
+}
+
+// HasMetric reports whether a metric exists (index or buffer) without decoding blocks.
+func (e *Engine) HasMetric(ctx context.Context, database string, metric string) (bool, error) {
+	if err := e.ready(ctx); err != nil {
+		return false, err
+	}
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	context, ok := e.existingDatabase(database)
+	if !ok {
+		return false, nil
+	}
+	if _, found := context.summaries[metric]; found {
+		return true, nil
+	}
+	return context.writer.hasBuffered(metric), nil
+}
+
+// SetRetention writes the per-database retention override (clamped to 0..3650; 0 = keep forever).
+func (e *Engine) SetRetention(ctx context.Context, database string, days int) error {
+	if err := e.ready(ctx); err != nil {
+		return err
+	}
+	if !store.ValidateDatabaseName(database) {
+		return rtdberrors.New(rtdberrors.CodeInternal, "engine: invalid database name %q", database)
+	}
+	clamped := days
+	if clamped < 0 {
+		clamped = 0
+	}
+	if clamped > 3650 {
+		clamped = 3650
+	}
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	databaseDirectory := filepath.Join(e.dataDir, database)
+	if err := os.MkdirAll(databaseDirectory, 0o755); err != nil {
+		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "engine: create the database directory %s", databaseDirectory)
+	}
+	payload := []byte(`{"retentionDays":` + strconv.Itoa(clamped) + "}\n")
+	if err := atomicfile.Write(filepath.Join(databaseDirectory, retentionFileName), payload, 0o644); err != nil {
+		return err
+	}
+	if context, ok := e.existingDatabase(database); ok {
+		context.retentionDays = clamped
+	}
+	return nil
+}
+
+// Warnings returns the clamp warnings produced while normalizing the options.
+func (e *Engine) Warnings() []ClampWarning {
+	return append([]ClampWarning(nil), e.warnings...)
+}
+
+// Options returns the effective options.
+func (e *Engine) Options() Options {
+	return e.options
+}
+
+// OpenedAt returns the open timestamp (ms epoch).
+func (e *Engine) OpenedAt() int64 {
+	return e.openedAt
+}
+
+// database returns the context for a database, creating it lazily (writes auto-create databases).
+func (e *Engine) database(name string) (*database, error) {
+	e.mu.RLock()
+	context, ok := e.databases[name]
+	e.mu.RUnlock()
+	if ok {
+		return context, nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return nil, rtdberrors.New(rtdberrors.CodeInternal, "engine: write after close")
+	}
+	if context, ok := e.databases[name]; ok {
+		return context, nil
+	}
+	context, err := e.openDatabase(name)
+	if err != nil {
+		return nil, err
+	}
+	e.databases[name] = context
+	return context, nil
+}
+
+// existingDatabase returns the context only when the database has been opened in this session.
+func (e *Engine) existingDatabase(name string) (*database, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	context, ok := e.databases[name]
+	return context, ok
+}
+
+func (e *Engine) databaseSnapshot() []*database {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	databases := make([]*database, 0, len(e.databases))
+	for _, context := range e.databases {
+		databases = append(databases, context)
+	}
+	return databases
+}
+
+func (e *Engine) isClosed() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.closed
+}
+
+func (e *Engine) ready(ctx context.Context) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return rtdberrors.Wrap(rtdberrors.CodeInternal, err, "engine: request canceled")
+		}
+	}
+	if e.isClosed() {
+		return rtdberrors.New(rtdberrors.CodeInternal, "engine: request after close")
+	}
+	return nil
+}
+
+// applyQualityPolicy filters a validated batch by the effective store threshold of one database
+// (the per-database `quality.json` override wins over the global option).
+func (e *Engine) applyQualityPolicy(database string, points []types.WritePoint) ([]types.WritePoint, int, error) {
+	policy := e.qualityStoreOf(database)
+	if policy == QualityStoreAll {
+		return points, 0, nil
+	}
+	kept := make([]types.WritePoint, 0, len(points))
+	dropped := 0
+	for index := range points {
+		point := &points[index]
+		if qualityStored(point.Quality, policy) {
+			kept = append(kept, *point)
+			continue
+		}
+		if e.options.QualityOnReject == QualityReject {
+			return nil, 0, rtdberrors.New(rtdberrors.CodeQualityRejected,
+				"quality 0x%02x (severity=%d) is below the store policy %q: index=%d, metric=%q",
+				point.Quality, point.Quality>>6, policy, index, point.Metric)
+		}
+		dropped++
+	}
+	return kept, dropped, nil
+}
+
+// qualityStoreOf returns the effective store policy of a database.
+func (e *Engine) qualityStoreOf(database string) QualityStorePolicy {
+	if context, ok := e.existingDatabase(database); ok && context.hasQualityOverride {
+		return context.qualityStore
+	}
+	return e.options.QualityStore
+}
+
+// effectiveRetentionDays returns the retention days that apply to a database.
+func (e *Engine) effectiveRetentionDays(context *database) int {
+	if context != nil && context.hasRetentionOverride {
+		return context.retentionDays
+	}
+	return e.options.RetentionDays
+}
+
+// qualityStored reports whether a quality flag passes the store threshold.
+func qualityStored(quality uint8, policy QualityStorePolicy) bool {
+	if policy == QualityStoreAll {
+		return true
+	}
+	severity := quality >> 6
+	if policy == QualityStoreGoodUncertain {
+		return severity <= 1
+	}
+	return severity == 0
+}
+
+// dedupeBatch keeps the first occurrence of every `(metric, timestamp)` pair.
+func dedupeBatch(points []types.WritePoint) ([]types.WritePoint, int) {
+	type key struct {
+		metric    string
+		timestamp int64
+	}
+	seen := make(map[key]struct{}, len(points))
+	deduped := make([]types.WritePoint, 0, len(points))
+	duplicates := 0
+	for _, point := range points {
+		identity := key{metric: point.Metric, timestamp: point.Timestamp}
+		if _, ok := seen[identity]; ok {
+			duplicates++
+			continue
+		}
+		seen[identity] = struct{}{}
+		deduped = append(deduped, point)
+	}
+	return deduped, duplicates
+}
+
+func toWALPoints(points []types.WritePoint) []wal.Point {
+	entries := make([]wal.Point, len(points))
+	for index, point := range points {
+		entries[index] = wal.Point{
+			MetricName: point.Metric,
+			Timestamp:  point.Timestamp,
+			Value:      walValue(point.Value),
+			Quality:    point.Quality,
+		}
+	}
+	return entries
+}
+
+func walValue(value types.Value) any {
+	switch value.Type() {
+	case types.TypeFloat64:
+		converted, _ := value.AsFloat64()
+		return converted
+	case types.TypeInt64:
+		converted, _ := value.AsInt64()
+		return converted
+	case types.TypeBool:
+		converted, _ := value.AsBool()
+		return converted
+	default:
+		converted, _ := value.AsString()
+		return converted
+	}
+}
+
+// recordBatch registers a batch's cumulative accepted counts in the completion ledger.
+func (d *database) recordBatch(batchID int, points []types.WritePoint) {
+	counts := make(map[string]int64, 8)
+	for _, point := range points {
+		counts[point.Metric]++
+	}
+	cumulative := make(map[string]int64, len(counts))
+	for metric, count := range counts {
+		d.acceptedTotal[metric] += count
+		cumulative[metric] = d.acceptedTotal[metric]
+	}
+	d.outstanding = append(d.outstanding, outstandingBatch{batchID: batchID, cumulative: cumulative})
+}
+
+// recordMetrics updates the metric summaries visible to ListMetrics.
+func (d *database) recordMetrics(points []types.WritePoint) {
+	for _, point := range points {
+		d.recordMetricSummary(point.Metric, point.Timestamp, point.Timestamp, point.Value.Type())
+	}
+}
+
+// tryCompleteBatches advances the WAL safe point while the FIFO head batch is fully on disk.
+func (d *database) tryCompleteBatches() error {
+	completed := false
+	for len(d.outstanding) > 0 {
+		head := d.outstanding[0]
+		done := true
+		for metric, cumulative := range head.cumulative {
+			drained := d.writer.appendedByMetricOf(metric)
+			if drained < cumulative {
+				done = false
+				break
+			}
+		}
+		if !done {
+			break
+		}
+		d.wal.CompleteBatch(head.batchID)
+		d.outstanding = d.outstanding[1:]
+		completed = true
+	}
+	if completed {
+		if _, err := d.wal.CommitSafePoint(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readRetentionDays(path string) (int, bool) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var payload struct {
+		RetentionDays *int `json:"retentionDays"`
+	}
+	if err := json.Unmarshal(content, &payload); err != nil || payload.RetentionDays == nil {
+		return 0, false
+	}
+	days := *payload.RetentionDays
+	if days < 0 {
+		days = 0
+	}
+	if days > 3650 {
+		days = 3650
+	}
+	return days, true
+}

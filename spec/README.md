@@ -1,6 +1,6 @@
 # ss-rtdb 契约层（`spec/`）
 
-> 版本 v1.0 · 2026-12-05 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现，G1 起）
+> 版本 v1.4 · 2026-12-05 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现，G1 起）
 >
 > 本目录是 ss-rtdb 的**语言中立契约**：磁盘字节、HTTP 字段、错误码、配置默认值、CLI 行为在此定义一次，
 > 两个运行时各自实现，任何一方都**不得**另立第二套定义。
@@ -38,7 +38,7 @@
 | [`config/rtdb-server.schema.json`](./config/rtdb-server.schema.json) | `rtdb-server.json` 全键、默认值、钳位、环境变量、语义校验 | ✅ |
 | [`cli/commands.md`](./cli/commands.md) | `rtdbctl` 子命令、参数、传输方式、退出码、`--json` 结构 | ✅ |
 | [`fixtures/`](./fixtures/README.md) | Node 生成的黄金样本（编码器载荷、封口段、WAL、认证/锁文件，全部为文本 + 十六进制） | ✅ |
-| `conformance/`（仓库根，不在本目录） | 跨运行时用例，按接口矩阵编号组织 | ⬜ G2 |
+| [`conformance/`](../conformance/README.md)（仓库根，不在本目录） | 跨运行时用例，按接口矩阵编号组织（骨架 + 5 个格式用例 + 双端运行器 `run.mjs`） | ✅ G2 |
 
 `openapi.yaml` 由参考实现的路由表与请求/响应类型生成，允许人工补充描述；**路径集合与状态码集合**
 必须与参考实现一致，CI 做结构 diff。
@@ -94,6 +94,20 @@
 
 `zlib` 压缩流允许字节差异（编码器实现不同），只要求**可互解**；其余 codec 必须逐字节一致。
 
+双向门禁的两半各自可独立运行：
+
+| 方向 | 命令 | 输入 |
+| ---- | ---- | ---- |
+| Node 写 → Go 读 | `cd rtdb-go && go test ./...` | `spec/fixtures/`（本目录） |
+| Go 写 → Node 读 | `cd rtdb-node && npm run check:go-fixtures` | `rtdb-go/rtdbcore/store/testdata/go-written.json`、`rtdb-go/rtdbcore/wal/testdata/go-written.json` 与 `rtdb-go/rtdbserver/auth/testdata/go-hash.json` |
+
+Go 侧还直接用本目录做常量与结构对账：`format/constants.json#engineClamps`（引擎钳位）、
+`http/errors.json`（错误码全表）、`fixtures/files/lock.json`（锁文档）、`fixtures/wal/basic.json`
+（WAL 行解析）。
+
+Go 侧的黄金文件由 `RTDB_GO_UPDATE_GOLDEN=1 go test ./...`（在 `rtdb-go/` 下）重新生成，内容为确定性输入，
+生成结果逐字节稳定。
+
 ---
 
 ## 6. 不在本目录的内容
@@ -111,3 +125,6 @@
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-05 | 首版：确立 `spec/` 为唯一事实源、三级权威顺序、四类版本号与兼容规则（可加不可改 / 高主版本必须失败 / 未知字段忽略 / 未知枚举按不可用）、契约先行变更流程、六项门禁与边界；登记 format、http、config、cli 交付状态（`fixtures/` 与 `conformance/` 待补） | DeepSeek-V4.1-Flash |
 | v1.1 | 2026-12-05 | `fixtures/` 交付（7 个编码器样本、1 个封口段 + `.idx` 镜像、1 个 WAL、3 个认证/锁文件文档），状态改为 ✅ 并链到 `fixtures/README.md`；生成器 `rtdb-node/scripts/gen-spec-fixtures.ts`（`npm run spec:fixtures`）在落盘前做解码自检，重复生成逐字节一致 | DeepSeek-V4.1-Flash |
+| v1.2 | 2026-12-05 | §5 补齐双向门禁的两半与命令：`go test ./...`（Node 写 → Go 读）与 `npm run check:go-fixtures`（Go 写 → Node 读，覆盖段解码与 `scrypt$…` 哈希验证）；`segment-v1.md` 升至 v1.1 明确「`valCodec` 选择是写入方本地策略，zlib 块只要求可互解」 | DeepSeek-V4.1-Flash |
+| v1.3 | 2026-12-05 | §5 双向门禁补充 Go 写 WAL → Node 解析（`rtdb-go/rtdbcore/wal/testdata/go-written.json`）；登记 Go 侧直接对账的契约文件：`constants.json#engineClamps`、`errors.json`、`files/lock.json`、`wal/basic.json` | DeepSeek-V4.1-Flash |
+| v1.4 | 2026-12-05 | `conformance/` 交付（G2）：仓库根目录、`format/cases.json` 用例目录（段解码 / WAL 解码 / 用户哈希 / 令牌哈希 / 锁文档 5 例）与双端运行器 `run.mjs`（Node 半边 `rtdb-node/__tests__/conformance.format.test.ts` + Go 半边 `rtdb-go/conformance/`）；§2 状态表登记 ✅ | GLM-5.3-Flash |

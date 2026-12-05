@@ -1,6 +1,6 @@
 # 段文件格式 v1（`.seg` / `.idx`）
 
-> 版本 v1.0 · 2026-12-05 · `formatVersion` = 1 · 常量表见 [`constants.json`](./constants.json)
+> 版本 v1.1 · 2026-12-05 · `formatVersion` = 1 · 常量表见 [`constants.json`](./constants.json)
 >
 > 本文件是段文件的**字节级契约**。参考实现：`rtdb-node/packages/core/src/{format.ts,segment-writer.ts,segment-reader.ts}`；
 > 对等实现必须能逐字节写出确定性 codec、能读取任意合法 v1 段文件。所有整数均为**小端**（LE），
@@ -93,6 +93,16 @@ EOF
 接收时间窗（bit3）由服务端在建立新块时写入：`receivedMin/receivedMax` 是该块各点服务端接收时间的极值，
 要求 `0 < receivedMin ≤ receivedMax`。旧块没有该标志时读取方按「未知」处理，不得报错。
 
+**`valCodec` 的选择是写入方本地策略**：参考实现取「编码后字节数最小者」，平局按「专用 codec → zlib(4) →
+raw(0)」排序（见 `rtdb-node/packages/core/src/encoder/registry.ts`）。整块 zlib 的压缩流取决于 deflate 实现
+（版本、级别、窗口），因此**同一组值在不同实现下可能选中不同合法 codec，产生的字节也不要求相同**
+（`spec/README.md` §5 已声明 zlib 只要求可互解）。由此产生两条硬约束：
+
+1. 读取方必须接受 §4.1 列出的任意合法 `valCodec` 组合，不得只认「参考实现会选的那一个」；
+2. 段 Header 的 bit0 必须与**实际写入的块**一致——只有真正含 `valCodec = 4` 的块才置 1，且置 1 时至少有一个块是 4。
+
+确定性 codec（0/2/5/6/7）的字节仍必须完全一致，这是跨运行时逐字节对拍的范围。
+
 ### 4.3 校验范围
 
 `crc32` **只覆盖 BlockData**（时间戳 + 值 + 质量数组 + 接收时间窗），不覆盖头部。校验顺序：
@@ -162,3 +172,4 @@ EOF
 | 版本 | 日期 | 更新内容 | 模型 |
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-05 | 首版：段文件目录与命名、Header/BlockHeader/BlockData/Footer/索引区的逐字节定义与偏移、CRC 覆盖范围（块只覆盖 BlockData，Footer 覆盖 Header+indexOffset）、质量数组与接收时间窗的可选尾段、封口/滚动/容忍规则、等价的读取算法 | DeepSeek-V4.1-Flash |
+| v1.1 | 2026-12-05 | §4.2 增加「`valCodec` 选择是写入方本地策略」：同序选择算法下，deflate 实现的字节差异可导致同一组值选出不同合法 codec，故只对确定性 codec（0/2/5/6/7）要求逐字节一致，zlib 块要求可互解；并明确 Header bit0 必须与实际写入块一致、读取方必须接受任意合法 codec。依据：Go 写入器对 `fixtures/segment/basic.json` 的 5 个块中 4 个非 zlib 块逐字节复现，i64 块因 deflate 输出较大改选 codec 5 | DeepSeek-V4.1-Flash |

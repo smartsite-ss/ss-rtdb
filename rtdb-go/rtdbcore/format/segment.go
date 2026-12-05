@@ -101,9 +101,11 @@ func ParseHeader(buf []byte) (Header, error) {
 	}, nil
 }
 
-// TryParseBlockHeader decodes the block header at offset, returning ok=false when the bytes at that
-// position do not form a valid header (the end of the block region of an unsealed segment).
-func TryParseBlockHeader(buf []byte, offset int, limit int) (*BlockHeader, bool) {
+// ParseBlockHeaderPrefix decodes the fixed block header fields at offset without reading the block
+// data tail. It validates the layout fields and derives TotalLength from the encoded lengths and
+// flags, so index scans can read a bounded prefix (metrics, value type, time range) instead of the
+// whole block. The quality array and receive window are not validated here; see TryParseBlockHeader.
+func ParseBlockHeaderPrefix(buf []byte, offset int, limit int) (*BlockHeader, bool) {
 	if offset < 0 || limit > len(buf) || offset+BlockHeaderFixedSize > limit {
 		return nil, false
 	}
@@ -131,11 +133,6 @@ func TryParseBlockHeader(buf []byte, offset int, limit int) (*BlockHeader, bool)
 	}
 	timestampRawLength := binary.LittleEndian.Uint32(buf[fields+7:])
 	valueRawLength := binary.LittleEndian.Uint32(buf[fields+11:])
-	dataOffset := fields + BlockHeaderFixedSize - 2
-	dataLength := int(timestampRawLength) + int(valueRawLength)
-	if dataOffset+dataLength > limit {
-		return nil, false
-	}
 	timestampMin := int64(binary.LittleEndian.Uint64(buf[fields+15:]))
 	timestampMax := int64(binary.LittleEndian.Uint64(buf[fields+23:]))
 	if timestampMax < timestampMin {
@@ -146,28 +143,12 @@ func TryParseBlockHeader(buf []byte, offset int, limit int) (*BlockHeader, bool)
 		return nil, false
 	}
 
+	dataLength := int(timestampRawLength) + int(valueRawLength)
 	totalLength := int64(BlockHeaderFixedSize + metricLength + dataLength)
-	tail := dataOffset + dataLength
-	var receivedMin *int64
-	var receivedMax *int64
 	if flags&BlockFlagQualityPresent != 0 {
-		if tail+int(pointCount) > limit {
-			return nil, false
-		}
 		totalLength += int64(pointCount)
-		tail += int(pointCount)
 	}
 	if flags&BlockFlagReceivedTime != 0 {
-		if tail+BlockReceivedWindowSize > limit {
-			return nil, false
-		}
-		min := int64(binary.LittleEndian.Uint64(buf[tail:]))
-		max := int64(binary.LittleEndian.Uint64(buf[tail+8:]))
-		if min <= 0 || min > max {
-			return nil, false
-		}
-		receivedMin = &min
-		receivedMax = &max
 		totalLength += BlockReceivedWindowSize
 	}
 
@@ -186,9 +167,43 @@ func TryParseBlockHeader(buf []byte, offset int, limit int) (*BlockHeader, bool)
 		Flags:              flags,
 		CRC32:              binary.LittleEndian.Uint32(buf[fields+35:]),
 		TotalLength:        totalLength,
-		ReceivedMin:        receivedMin,
-		ReceivedMax:        receivedMax,
 	}, true
+}
+
+// TryParseBlockHeader decodes the block header at offset, returning ok=false when the bytes at that
+// position do not form a valid header (the end of the block region of an unsealed segment). Unlike
+// ParseBlockHeaderPrefix it also validates the block data, quality array and receive window, so the
+// caller must pass the whole block, not just its header.
+func TryParseBlockHeader(buf []byte, offset int, limit int) (*BlockHeader, bool) {
+	header, ok := ParseBlockHeaderPrefix(buf, offset, limit)
+	if !ok {
+		return nil, false
+	}
+	dataOffset := header.DataOffset()
+	dataLength := int(header.TimestampRawLength) + int(header.ValueRawLength)
+	if dataOffset+dataLength > limit {
+		return nil, false
+	}
+	tail := dataOffset + dataLength
+	if header.Flags&BlockFlagQualityPresent != 0 {
+		if tail+int(header.PointCount) > limit {
+			return nil, false
+		}
+		tail += int(header.PointCount)
+	}
+	if header.Flags&BlockFlagReceivedTime != 0 {
+		if tail+BlockReceivedWindowSize > limit {
+			return nil, false
+		}
+		min := int64(binary.LittleEndian.Uint64(buf[tail:]))
+		max := int64(binary.LittleEndian.Uint64(buf[tail+8:]))
+		if min <= 0 || min > max {
+			return nil, false
+		}
+		header.ReceivedMin = &min
+		header.ReceivedMax = &max
+	}
+	return header, true
 }
 
 // BlockCRC computes the CRC-32 of the block data region (the header's crc32 covers exactly that).

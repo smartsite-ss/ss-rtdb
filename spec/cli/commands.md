@@ -64,7 +64,7 @@ rtdbctl <command> [arguments] [options]
 | `user add` | `user add <name> --password <pw> [--role <role>] [--disabled]` | `POST /api/v1/admin/users` | admin | 否 |
 | `user list` | `user list [--json]` | `GET /api/v1/admin/users` | admin | 否 |
 | `user remove` | `user remove <name>` | `DELETE /api/v1/admin/users/{name}` | admin | 否 |
-| `user passwd` | `user passwd <name> --password <pw>` | `PATCH /api/v1/admin/users/{name}` | admin | 否 |
+| `user passwd` | `user passwd <name> --password <pw>` | `PUT /api/v1/admin/users/{name}` | admin | 否 |
 | `token issue` | `token issue <user> [--role <role>] [--label <text>] [--ttl <ms>]` | `POST /api/v1/admin/tokens` | admin | 否 |
 | `token list` | `token list [--json]` | `GET /api/v1/admin/tokens` | admin | 否 |
 | `token revoke` | `token revoke <tokenId>` | `DELETE /api/v1/admin/tokens/{tokenId}` | admin | 否 |
@@ -129,3 +129,4 @@ rtdbctl <command> [arguments] [options]
 | 版本 | 日期 | 更新内容 | 模型 |
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-05 | 首版：11 个子命令的语法、全局选项、配置/凭据解析顺序、退出码（0/1/2）、传输方式与所需 scope、离线命令的锁约束、`--json` 顶层结构（含 `status` 与 HTTP 响应同构）、文本输出与错误渲染约定 | DeepSeek-V4.1-Flash |
+| v1.1 | 2026-12-05 | 修正 `user passwd` 的传输方法笔误：`PATCH` → `PUT`（与 `spec/http/openapi.yaml` 及 Node/Go 两端服务端、SDK 实现一致） | GLM-5.3-Flash |

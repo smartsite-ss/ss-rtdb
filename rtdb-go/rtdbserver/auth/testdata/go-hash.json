@@ -1,0 +1,6 @@
+{
+  "generatedBy": "rtdb-go/rtdbserver/auth",
+  "note": "scrypt$N$r$p$saltHex$hashHex with N=16384, r=8, p=1, 16-byte salt, 64-byte key",
+  "password": "go-gate-password",
+  "encoded": "scrypt$16384$8$1$0f1e2d3c4b5a69788796a5b4c3d2e1f0$571d280b5d555d438f202de6f09a82de481d281843bb1edba86c88a0656e5b0719d69fb57617f26fdedfd4af7b7ae020a7a878bd0edce072806ff4cc9f70beac"
+}

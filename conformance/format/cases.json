@@ -1,0 +1,56 @@
+{
+  "version": "1.0",
+  "description": "Cross-runtime conformance cases (repo-root conformance/, organized by contract area). Each case names its fixture and the verification kind both runtimes must implement.",
+  "runners": {
+    "node": "cd rtdb-node && node --test __tests__/conformance.format.test.ts",
+    "go": "cd rtdb-go && go test ./conformance/",
+    "all": "node conformance/run.mjs"
+  },
+  "cases": [
+    {
+      "id": "FMT-SEG-01",
+      "area": "format",
+      "title": "Segment v1 decode: a sealed segment written by the reference implementation yields exactly the documented points",
+      "contract": "spec/format/segment-v1.md",
+      "kind": "segment-decode",
+      "fixture": "spec/fixtures/segment/basic.json",
+      "runtimes": ["node", "go"]
+    },
+    {
+      "id": "FMT-WAL-01",
+      "area": "format",
+      "title": "WAL v1 decode: JSON Lines parse to the documented entries with the documented tail discard",
+      "contract": "spec/format/walfile-v1.md",
+      "kind": "wal-decode",
+      "fixture": "spec/fixtures/wal/basic.json",
+      "runtimes": ["node", "go"]
+    },
+    {
+      "id": "FMT-USERS-01",
+      "area": "format",
+      "title": "User store document: scrypt$N$r$p$salt$hash hashes verify the fixture password",
+      "contract": "spec/format/files-v1.md",
+      "kind": "users-json",
+      "fixture": "spec/fixtures/files/users.json",
+      "runtimes": ["node", "go"]
+    },
+    {
+      "id": "FMT-TOKENS-01",
+      "area": "format",
+      "title": "Token store document: tokenHash is the lowercase SHA-256 hex of the plaintext token",
+      "contract": "spec/format/files-v1.md",
+      "kind": "tokens-json",
+      "fixture": "spec/fixtures/files/tokens.json",
+      "runtimes": ["node", "go"]
+    },
+    {
+      "id": "FMT-LOCK-01",
+      "area": "format",
+      "title": "Lock document: processId + acquiredAt shape and stale-owner reclaim semantics",
+      "contract": "spec/format/files-v1.md",
+      "kind": "lock-json",
+      "fixture": "spec/fixtures/files/lock.json",
+      "runtimes": ["node", "go"]
+    }
+  ]
+}
