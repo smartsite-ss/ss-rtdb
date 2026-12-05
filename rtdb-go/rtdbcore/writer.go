@@ -588,6 +588,18 @@ func sortIndicesByTimestamp(timestamps []int64) []int {
 	for index := range order {
 		order[index] = index
 	}
+	// Client batches are normally written in ascending timestamp order; the identity order is already
+	// the stable result, so skip the merge sort in that common case.
+	sorted := true
+	for index := 1; index < len(timestamps); index++ {
+		if timestamps[index] < timestamps[index-1] {
+			sorted = false
+			break
+		}
+	}
+	if sorted {
+		return order
+	}
 	sort.SliceStable(order, func(left, right int) bool {
 		return timestamps[order[left]] < timestamps[order[right]]
 	})

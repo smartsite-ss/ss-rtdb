@@ -286,7 +286,10 @@ func TestDatabaseStatsAndEngineStats(t *testing.T) {
 	engine := openEngine(t, options)
 	defer func() { _ = engine.Close(context.Background()) }()
 
-	base := dayTimestamp(9)
+	// SegmentsBytesToday measures the local current day, so the block must be written to today's date
+	// instead of a hardcoded one (which only passed on the day the fixture was written).
+	now := time.Now()
+	base := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.Local).UnixMilli()
 	writeSegmentedDay(t, engine, "plant", "m", base, 4)
 	writeFloatSeries(t, engine, "plant", "buffered", base, 4)
 

@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"unicode/utf8"
 
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
@@ -101,46 +102,126 @@ func RepairTail(path string, validBytes int64) (int64, error) {
 // encodeLine renders one point as a WAL line, byte-compatible with the reference writer: i64 values use
 // decimal text plus `"vt":2`, and a non-zero quality adds `"q"`.
 func encodeLine(point Point) ([]byte, error) {
+	return appendLine(nil, point)
+}
+
+// appendLine renders one point as a WAL line and appends it to dst. Callers writing a whole batch use
+// this to build one buffer per day file, so the batch becomes a single write instead of one write per
+// point.
+func appendLine(dst []byte, point Point) ([]byte, error) {
 	if point.MetricName == "" {
 		return nil, fmt.Errorf("metric name must not be empty")
 	}
-	metric, err := marshalJSONString(point.MetricName)
-	if err != nil {
-		return nil, err
-	}
-	var builder bytes.Buffer
-	builder.WriteString(`{"m":`)
-	builder.Write(metric)
-	fmt.Fprintf(&builder, `,"t":%d,"v":`, point.Timestamp)
+	dst = append(dst, `{"m":`...)
+	dst = appendJSONString(dst, point.MetricName)
+	dst = append(dst, `,"t":`...)
+	dst = strconv.AppendInt(dst, point.Timestamp, 10)
+	dst = append(dst, `,"v":`...)
 	switch value := point.Value.(type) {
 	case int64:
-		fmt.Fprintf(&builder, `"%d","vt":2`, value)
+		dst = append(dst, '"')
+		dst = strconv.AppendInt(dst, value, 10)
+		dst = append(dst, `","vt":2`...)
 	case float64:
-		encoded, marshalErr := json.Marshal(value)
+		encoded, marshalErr := appendJSONFloat(dst, value)
 		if marshalErr != nil {
 			return nil, fmt.Errorf("f64 value %v: %w", value, marshalErr)
 		}
-		builder.Write(encoded)
+		dst = encoded
 	case bool:
 		if value {
-			builder.WriteString("true")
+			dst = append(dst, "true"...)
 		} else {
-			builder.WriteString("false")
+			dst = append(dst, "false"...)
 		}
 	case string:
-		encoded, marshalErr := marshalJSONString(value)
-		if marshalErr != nil {
-			return nil, marshalErr
-		}
-		builder.Write(encoded)
+		dst = appendJSONString(dst, value)
 	default:
 		return nil, fmt.Errorf("unsupported value type %T (want float64, int64, bool or string)", point.Value)
 	}
 	if point.Quality != 0 {
-		fmt.Fprintf(&builder, `,"q":%d`, point.Quality)
+		dst = append(dst, `,"q":`...)
+		dst = strconv.AppendInt(dst, int64(point.Quality), 10)
 	}
-	builder.WriteString("}\n")
-	return builder.Bytes(), nil
+	dst = append(dst, '}', '\n')
+	return dst, nil
+}
+
+// appendJSONFloat renders a float64 exactly like encoding/json (shortest round-trip form, exponent
+// form below 1e-6 or at/above 1e21, and the `e-09` → `e-9` cleanup), without allocating.
+func appendJSONFloat(dst []byte, value float64) ([]byte, error) {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil, fmt.Errorf("json: unsupported value: %v", value)
+	}
+	abs := math.Abs(value)
+	format := byte('f')
+	if abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+		format = 'e'
+	}
+	dst = strconv.AppendFloat(dst, value, format, -1, 64)
+	if format == 'e' {
+		if n := len(dst); n >= 4 && dst[n-4] == 'e' && dst[n-3] == '-' && dst[n-2] == '0' {
+			dst[n-2] = dst[n-1]
+			dst = dst[:n-1]
+		}
+	}
+	return dst, nil
+}
+
+const hexDigits = "0123456789abcdef"
+
+// appendJSONString appends value as a JSON string literal with the same escaping as encoding/json with
+// SetEscapeHTML(false): quote, backslash and control characters are escaped, invalid UTF-8 becomes
+// U+FFFD, and U+2028/U+2029 stay escaped.
+func appendJSONString(dst []byte, value string) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for index := 0; index < len(value); {
+		if b := value[index]; b < utf8.RuneSelf {
+			if b >= 0x20 && b != '"' && b != '\\' {
+				index++
+				continue
+			}
+			dst = append(dst, value[start:index]...)
+			switch b {
+			case '"':
+				dst = append(dst, '\\', '"')
+			case '\\':
+				dst = append(dst, '\\', '\\')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			default:
+				dst = append(dst, '\\', 'u', '0', '0', hexDigits[b>>4], hexDigits[b&0xF])
+			}
+			index++
+			start = index
+			continue
+		}
+		decoded, size := utf8.DecodeRuneInString(value[index:])
+		if decoded == utf8.RuneError && size == 1 {
+			dst = append(dst, value[start:index]...)
+			dst = append(dst, `\ufffd`...)
+			index++
+			start = index
+			continue
+		}
+		if decoded == '\u2028' || decoded == '\u2029' {
+			dst = append(dst, value[start:index]...)
+			dst = append(dst, `\u202`...)
+			dst = append(dst, hexDigits[decoded&0xF])
+			index += size
+			start = index
+			continue
+		}
+		index += size
+	}
+	dst = append(dst, value[start:]...)
+	dst = append(dst, '"')
+	return dst
 }
 
 // parseLine decodes one line with JSON-number precision preserved (timestamps and i64 values never pass

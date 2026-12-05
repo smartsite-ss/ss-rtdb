@@ -173,6 +173,95 @@ func EncodeMetricSummaries(summaries []types.MetricSummary) []JsonMetricSummary 
 // DecodeWritePointBatch decodes a WritePoint[] JSON body. Any invalid point rejects the whole batch
 // (E_INVALID_POINT with the offending indexes as details), mirroring the reference implementation.
 func DecodeWritePointBatch(raw []byte) ([]types.WritePoint, error) {
+	// The struct path parses each point once; the detailed path below re-parses raw messages so a
+	// malformed body still reports the exact invalid indexes.
+	if points, ok := decodeWritePointBatchFast(raw); ok {
+		return points, nil
+	}
+	return decodeWritePointBatchDetailed(raw)
+}
+
+// writePointJSON is the fast-path wire shape. Pointers tell an absent (or null) field from a present
+// one, and RawMessage keeps the value/marker bytes for decodeValue. An absent or null metric name
+// decodes to the empty string, which the validation below already rejects.
+type writePointJSON struct {
+	MetricName string          `json:"metricName"`
+	Timestamp  *int64          `json:"timestamp"`
+	T          *int64          `json:"t"`
+	Value      json.RawMessage `json:"value"`
+	V          json.RawMessage `json:"v"`
+	Vt         json.RawMessage `json:"vt"`
+	Quality    *int64          `json:"quality"`
+	Q          *int64          `json:"q"`
+}
+
+// decodeWritePointBatchFast decodes the whole batch in one pass. ok=false means the body is not a
+// WritePoint[] array, is malformed or holds an invalid point, so the caller falls back to the detailed
+// path for the E_INVALID_POINT indexes.
+func decodeWritePointBatchFast(raw []byte) ([]types.WritePoint, bool) {
+	var input []writePointJSON
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return nil, false
+	}
+	points := make([]types.WritePoint, 0, len(input))
+	for _, item := range input {
+		if item.MetricName == "" {
+			return nil, false
+		}
+		timestamp, ok := pickTimestamp(item)
+		if !ok {
+			return nil, false
+		}
+		valueRaw := item.Value
+		if valueRaw == nil {
+			valueRaw = item.V
+		}
+		if valueRaw == nil {
+			return nil, false
+		}
+		value, err := decodeValue(valueRaw, item.Vt)
+		if err != nil {
+			return nil, false
+		}
+		point := types.WritePoint{
+			Metric: item.MetricName,
+			Point:  types.Point{Timestamp: timestamp, Value: value},
+		}
+		if quality, ok := pickQuality(item); ok {
+			point.Quality = quality
+		}
+		points = append(points, point)
+	}
+	return points, true
+}
+
+// pickTimestamp applies the long-key-first fallback of the reference implementation.
+func pickTimestamp(item writePointJSON) (int64, bool) {
+	if item.Timestamp != nil {
+		return *item.Timestamp, true
+	}
+	if item.T != nil {
+		return *item.T, true
+	}
+	return 0, false
+}
+
+// pickQuality reads the quality, preferring the long key; an out-of-range value is ignored.
+func pickQuality(item writePointJSON) (uint8, bool) {
+	for _, candidate := range []*int64{item.Quality, item.Q} {
+		if candidate == nil {
+			continue
+		}
+		if *candidate < 0 || *candidate > 255 {
+			return 0, false
+		}
+		return uint8(*candidate), true
+	}
+	return 0, false
+}
+
+// decodeWritePointBatchDetailed is the validation-heavy path: it reports every invalid point index.
+func decodeWritePointBatchDetailed(raw []byte) ([]types.WritePoint, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var input []json.RawMessage
@@ -246,27 +335,7 @@ func decodeWritePoint(raw json.RawMessage) (types.WritePoint, bool) {
 // decodeValue applies the vt marker (or infers from the JSON value when absent).
 func decodeValue(raw json.RawMessage, marker json.RawMessage) (types.Value, error) {
 	if len(marker) == 0 || string(bytes.TrimSpace(marker)) == "null" {
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		var untyped any
-		if err := decoder.Decode(&untyped); err != nil {
-			return types.Value{}, err
-		}
-		switch typed := untyped.(type) {
-		case json.Number:
-			f64, err := typed.Float64()
-			if err != nil {
-				return types.Value{}, err
-			}
-			return types.Float64(f64), nil
-		case bool:
-			return types.Bool(typed), nil
-		case string:
-			return types.Text(typed), nil
-		default:
-			return types.Value{}, NewError(rtdberrors.CodeInvalidPoint,
-				"Value type cannot be inferred from the JSON value; provide a vt marker")
-		}
+		return inferValue(raw)
 	}
 
 	var markerValue int64
@@ -331,6 +400,36 @@ func decodeValue(raw json.RawMessage, marker json.RawMessage) (types.Value, erro
 		return types.Value{}, NewError(rtdberrors.CodeInvalidPoint,
 			"Unknown vt type marker: %s", string(marker))
 	}
+}
+
+// inferValue maps an unmarked JSON value to its type: number→f64, boolean→bool, string→string. A
+// number keeps the same precision as the previous json.Number path because both end in a float64.
+func inferValue(raw json.RawMessage) (types.Value, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 {
+		switch trimmed[0] {
+		case '"':
+			var text string
+			if err := json.Unmarshal(trimmed, &text); err == nil {
+				return types.Text(text), nil
+			}
+		case 't', 'f':
+			var flag bool
+			if err := json.Unmarshal(trimmed, &flag); err == nil {
+				return types.Bool(flag), nil
+			}
+		default:
+			// null, objects and arrays are not inferable; only a JSON number reaches Float64.
+			if !bytes.Equal(trimmed, []byte("null")) {
+				var number float64
+				if err := json.Unmarshal(trimmed, &number); err == nil {
+					return types.Float64(number), nil
+				}
+			}
+		}
+	}
+	return types.Value{}, NewError(rtdberrors.CodeInvalidPoint,
+		"Value type cannot be inferred from the JSON value; provide a vt marker")
 }
 
 // strictNumber decodes raw as exactly one JSON number.

@@ -120,19 +120,30 @@ func (l *Log) Append(points []Point) (Receipt, error) {
 		return receipt, nil
 	}
 
-	// Build every line before touching a file so a value error cannot leave a half-written batch.
+	// Encode every line before touching a file so a value error cannot leave a half-written batch.
+	// Lines are grouped per day and joined into one buffer, so each touched file takes a single write
+	// instead of one write per point.
 	order := make([]uint32, 0, 2)
-	groups := map[uint32][][]byte{}
+	counts := make(map[uint32]int, 2)
+	for _, point := range points {
+		dateNumber := format.DateNumberFromTimestamp(point.Timestamp)
+		if counts[dateNumber] == 0 {
+			order = append(order, dateNumber)
+		}
+		counts[dateNumber]++
+	}
+	payloads := make(map[uint32][]byte, len(order))
+	for _, dateNumber := range order {
+		// 64 bytes covers a short metric name plus timestamp, value and framing; longer names grow once.
+		payloads[dateNumber] = make([]byte, 0, counts[dateNumber]*64)
+	}
 	for index, point := range points {
-		line, err := encodeLine(point)
+		dateNumber := format.DateNumberFromTimestamp(point.Timestamp)
+		encoded, err := appendLine(payloads[dateNumber], point)
 		if err != nil {
 			return Receipt{}, rtdberrors.Wrap(rtdberrors.CodeInvalidPoint, err, "wal: point %d", index)
 		}
-		dateNumber := format.DateNumberFromTimestamp(point.Timestamp)
-		if _, exists := groups[dateNumber]; !exists {
-			order = append(order, dateNumber)
-		}
-		groups[dateNumber] = append(groups[dateNumber], line)
+		payloads[dateNumber] = encoded
 	}
 
 	touched := make([]*fileState, 0, len(order))
@@ -142,12 +153,11 @@ func (l *Log) Append(points []Point) (Receipt, error) {
 			return Receipt{}, err
 		}
 		start := state.bytes
-		for _, line := range groups[dateNumber] {
-			if _, err := state.file.Write(line); err != nil {
-				return Receipt{}, rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: append %s", state.path)
-			}
-			state.bytes += int64(len(line))
+		payload := payloads[dateNumber]
+		if err := writeAll(state.file, payload); err != nil {
+			return Receipt{}, rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: append %s", state.path)
 		}
+		state.bytes += int64(len(payload))
 		state.records = append(state.records, batchRecord{batchID: receipt.BatchID, start: start, end: state.bytes})
 		receipt.FileRanges = append(receipt.FileRanges, FileRange{DateNumber: dateNumber, StartOffset: start, EndOffset: state.bytes})
 		touched = append(touched, state)
@@ -283,6 +293,19 @@ func (l *Log) ReleaseDay(dateNumber uint32) error {
 	}
 	if err := state.file.Close(); err != nil {
 		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: close %s", state.path)
+	}
+	return nil
+}
+
+// writeAll writes payload to file completely. os.File.Write reports a short count only together with
+// an error, but looping keeps the helper correct on every platform.
+func writeAll(file *os.File, payload []byte) error {
+	for written := 0; written < len(payload); {
+		count, err := file.Write(payload[written:])
+		if err != nil {
+			return err
+		}
+		written += count
 	}
 	return nil
 }
