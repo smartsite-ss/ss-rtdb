@@ -197,6 +197,7 @@ ss-rtdb/
 │       ├── cli/                 # @ss/rtdb-cli       — rtdbctl
 │       └── client-node/         # @ss/rtdb-client    — Node.js SDK
 ├── demo/                        # 跨运行时演示资产（非 npm 工作区）
+│   ├── client-go/               # Go SDK（独立模块 smartsite.top/ss-rtdb/demo/client-go，仅标准库）
 │   ├── client-python/           # ss-rtdb-client     — Python SDK（仅标准库）
 │   ├── client-smart-site/       # Smart Site 实时数据模拟客户端
 │   ├── conf/                    # rtdb-server.json / client-smart-site.json
@@ -414,6 +415,7 @@ ss-rtdb/
 │       ├── cli/                 # @ss/rtdb-cli       — rtdbctl
 │       └── client-node/         # @ss/rtdb-client    — Node.js SDK
 ├── demo/                        # cross-runtime demo assets (not npm workspaces)
+│   ├── client-go/               # Go SDK (standalone module smartsite.top/ss-rtdb/demo/client-go)
 │   ├── client-python/           # ss-rtdb-client     — Python SDK (standard library only)
 │   ├── client-smart-site/       # Smart Site real-time data simulation client
 │   ├── conf/                    # rtdb-server.json / client-smart-site.json
@@ -497,3 +499,4 @@ For technical exchange, commercial cooperation or custom development, use any ch
 | 2026-11-14 | Moved the simple English introduction into a standalone [PRODUCT.md](./PRODUCT.md) and linked it from both the Chinese and the English product sections | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while the Node SDK stays at `rtdb-node/packages/client-node`; both repository-layout diagrams updated | DeepSeek-V4.1-Flash |
+| 2026-12-05 | The Go SDK moved to `demo/client-go/` as a standalone module (`smartsite.top/ss-rtdb/demo/client-go`, standard library only); `rtdb-go` references it through `require` + `replace ../demo/client-go`, and both repository-layout diagrams were updated | DeepSeek-V4.1-Flash |

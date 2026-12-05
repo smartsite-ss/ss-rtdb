@@ -52,6 +52,7 @@
 | 控制台开发服务器 | 在 `rtdb-web/` 下执行 `npm run dev`（Vite） |
 | 构建 / 校验 Web 控制台（在 `rtdb-web/`） | `npm run build`（vue-tsc + vite build，产物 `rtdb-web/dist/`）、`npm run typecheck`、`npm test` |
 | Python SDK 测试 | `cd demo/client-python` 后 `python -m pytest tests/` |
+| Go SDK 测试（独立模块） | `cd demo/client-go` 后 `go test ./...`（仅标准库；`rtdb-go` 经 `replace` 引用） |
 
 注意：`server` 与 `cli` 包**没有 `build` 脚本**（直接运行 `.ts`）；`rtdb-node` 的 `npm run build`
 只构建 `core`、`client-node`，Web 控制台在独立工程 `rtdb-web/` 内构建。仓库没有 linter / formatter，
@@ -83,6 +84,7 @@ ss-rtdb/
 │   ├── __tests__/            # node:test 套件（*.test.ts）+ benchmark/
 │   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts、sync-api-contracts.ts
 ├── demo/                     # 跨运行时演示资产（**非 npm 工作区**，仅仓库内使用，不进入发布包）
+│   ├── client-go/            # Go SDK：独立模块 smartsite.top/ss-rtdb/demo/client-go，仅标准库
 │   ├── client-python/        # ss-rtdb-client     Python SDK，仅标准库
 │   ├── client-smart-site/    # Smart Site 实时数据模拟客户端（含 conf/ 统一配置）
 │   ├── conf/                 # rtdb-server.json / client-smart-site.json
@@ -250,6 +252,8 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
 - Go 运行时（`rtdb-go/`）用标准 `go test`：`codec` / `format` / `store` / `wal` / `lock` / `recovery` /
   `options` / `errors` / `auth`，基准目录直接 `go test ./...`。该仓库策略是 `CGO_ENABLED=0`，
   因此 `go test -race` 不可用（需要 cgo），并发正确性靠「包内无共享可变状态 + 锁包自带互斥」保证。
+- Go SDK 是独立模块（`demo/client-go/`，仅标准库）：在 `demo/client-go` 下执行 `go test ./...`；
+  `rtdb-go` 通过 `require` + `replace ../demo/client-go` 引用它，`rtdb-go` 的 `go test ./...` 仍会编译该依赖。
 - 跨平台环境噪声会把回归失败降级为警告，不要因此“调松”阈值。
 
 ## 7. 文档同步（强制）
@@ -369,4 +373,5 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | 错误码与指标目录改为跨运行时共享：新增 `__tests__/contract.errors.test.ts` 对照 `spec/http/errors.json` 校验 Node 核心/服务层错误码与 HTTP 状态（Go 侧同步扩展 `StatusOf` 断言）；新增 canonical `packages/server/src/metrics.json`（42 项，34 项双运行时共享、8 项 Node 独有）与 `npm run sync:api-metrics` / `npm run check:api-metrics`，Node/Go 的 `/metrics` 名称、HELP、TYPE 均由目录驱动，输出与改造前一致 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | API 契约 JSON 收敛到唯一 canonical 目录 `spec/api/`（`api-docs.json` / `metrics.json`）：新增 `rtdb-node/scripts/sync-api-contracts.ts` 统一生成 Node 包源码副本与 Go `//go:embed` 副本，`npm run sync:api-docs` / `sync:api-metrics` 四个脚本合并为 `sync:api-contracts` / `check:api-contracts`，删除 `sync-api-docs-json.ts` / `sync-api-metrics-json.ts`；Go 侧一致性测试改为对照 `spec/api/*.json`；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 细化 §2「API 契约元数据同步 / 校验」说明：明确 `spec/api/**` 为唯一可改位置、副本为生成产物禁止手改、`sync → check` 的先后顺序与两端副本路径；§8 提交前检查加入 `npm run check:api-contracts`，并要求改动 `spec/api/**` 后先同步再校验 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Go SDK 迁至仓库根 `demo/client-go/` 并成为独立模块 `smartsite.top/ss-rtdb/demo/client-go`（仅标准库）：`rtdb-go/go.mod` 增加 `require` + `replace ../demo/client-go`，`internal/cli` 导入路径同步；§2 新增 Go SDK 测试命令、§3 布局与 §6 测试说明更新 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，Node SDK 留在 `rtdb-node/packages/client-node`（`rtdbctl` 源码级导入）；`workspaces` 收窄为 `packages/*`，`data` 改为 `demo/data`；§2 Python SDK 路径、§3 布局、§4 文件头自检、§10 忽略清单与两个 `bin` 演示脚本同步 | DeepSeek-V4.1-Flash |

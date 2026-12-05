@@ -3,7 +3,7 @@
 // https://smartsite.top/
 // Contact: zkxxa@qq.com, zcwebms@gmail.com
 
-// `rtdb-go/client-go`: the Go SDK over the Form B HTTP protocol (SDKN-01..12 / SDKG-01..05). Pure
+// `demo/client-go`: the Go SDK over the Form B HTTP protocol (SDKN-01..12 / SDKG-01..05). Pure
 // net/http + standard library, no engine dependency. Two built-in policies mirror the reference:
 // retry only for `429 E_RATE_LIMITED` and transport failures (exponential backoff, at most
 // maxRetries extra attempts), and writeBatch chunks the input at maxBatchPoints and sends the

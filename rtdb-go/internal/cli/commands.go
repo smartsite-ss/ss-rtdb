@@ -4,7 +4,7 @@
 // Contact: zkxxa@qq.com, zcwebms@gmail.com
 
 // `rtdbctl` subcommand handlers (spec/cli/commands.md §4). Remote commands go through the Go SDK
-// (rtdb-go/client-go); offline commands hit the local data root (local.go). Every handler returns an
+// (demo/client-go); offline commands hit the local data root (local.go). Every handler returns an
 // exit code: 0 success, 1 runtime failure; usage failures come back as *UsageError.
 
 package cli
@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"smartsite.top/ss-rtdb/rtdb-go/client-go"
+	"smartsite.top/ss-rtdb/demo/client-go"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/retention"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"

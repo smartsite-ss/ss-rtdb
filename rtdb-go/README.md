@@ -7,7 +7,7 @@
 > 引擎装配（整批校验 / 类型锁定 / 双水位背压 / 按日成块 / 批次台账）、查询四原语与 `queryAt`
 > （块索引快照 + 解码块 LRU + 合并游标 + 流式聚合）、运维命令（`DatabaseStats` / `Stats` / `RunRetention` /
 > `Backup` / `Restore`）、scrypt 口令哈希、HTTP 服务（原生全路由 + 鉴权 + 静态托管 + Prometheus + Influx 兼容面）、
-> `rtdbctl` CLI（13 项子命令 + Go SDK 复用）与 Go SDK（`client-go/`）；所有链路都用 `spec/fixtures/` 与
+> `rtdbctl` CLI（13 项子命令 + Go SDK 复用）与 Go SDK（`demo/client-go/`）；所有链路都用 `spec/fixtures/` 与
 > 本目录的 Go 生成样本双向对拍，跨运行时一致性用例见仓库根 `conformance/`。
 
 ---
@@ -85,8 +85,9 @@ rtdb-go/
     └── compat/                 # Influx 兼容面：/ping、三代写端点、gzip、InfluxQL 只读子集、501 拒绝集
 ```
 
-另有 `client-go/`（Go SDK：与 `@ss/rtdb-client` 同语义的纯 HTTP 客户端）、`internal/cli` + `cmd/rtdbctl`
-（`rtdbctl` 命令行）与 `conformance/`（目录驱动的跨运行时一致性测试，消费仓库根 `conformance/format/cases.json`）。
+Go SDK 已移出本模块，位于仓库根 `demo/client-go/`（独立模块 `smartsite.top/ss-rtdb/demo/client-go`，仅标准库）；
+本模块通过 `require` + `replace ../demo/client-go` 引用它，`go test ./...` 仍覆盖 `rtdbctl` 的远端命令。
+另外还有 `internal/cli` + `cmd/rtdbctl`（`rtdbctl` 命令行）与 `conformance/`（目录驱动的跨运行时一致性测试，消费仓库根 `conformance/format/cases.json`）。
 
 ## 2. 命令
 
@@ -98,6 +99,13 @@ go test ./... -run TestSegmentFixture -v
 go test ./conformance/                           # 目录驱动的跨运行时一致性用例（conformance/format/cases.json）
 RTDB_GO_UPDATE_GOLDEN=1 go test ./...            # 重新生成段、WAL、口令哈希三个 testdata 样本
 go run ./cmd/rtdbctl --version                   # rtdbctl（CLI）；子命令契约见 spec/cli/commands.md
+```
+
+Go SDK 是独立模块，需单独测试（仅标准库、无外部依赖）：
+
+```bash
+cd demo/client-go
+go vet ./... && go test ./...
 ```
 
 跨运行时门禁（在 `rtdb-node/` 下执行，读取本目录的 Go 生成样本）：
@@ -187,7 +195,7 @@ node conformance/run.mjs
 - **G2 已完成**：HTTP 服务（`rtdbserver/{config,protocol,server,observability,static}`：原生全路由、鉴权、
   CORS、静态托管、Prometheus、`/api/docs` 完整参考页与 `/api/docs/openapi.json` OpenAPI 3.1 文档，
   与 Node 运行时逐字节一致）、Influx 兼容面（`rtdbserver/compat`：三代写端点 +
-  InfluxQL 只读子集 + 501 拒绝集）、Go SDK（`client-go/`，SDKN-01..12 对等 + `StatusRaw` 透传）、
+  InfluxQL 只读子集 + 501 拒绝集）、Go SDK（`demo/client-go/`，SDKN-01..12 对等 + `StatusRaw` 透传）、
   CLI（`internal/cli` + `cmd/rtdbctl`，13 项子命令、退出码 0/1/2、`--json` 线格式、离线命令数据根锁）、
   一致性骨架（仓库根 `conformance/`：5 个格式用例 + 双端运行器 `node conformance/run.mjs`）。
 - **G1c 剩余**：组提交、编码池、`stats` 的 CPU/GC 字段（当前记文档化偏差）。
@@ -209,3 +217,4 @@ node conformance/run.mjs
 | v0.5.0 | 2026-12-05 | G1b 查询与运维层收尾落地：`rtdbcore/index/memory.go`（块索引快照 + 字节预算解码 LRU）、`rtdbcore/query.go`（`QueryRange/QueryLast/QueryLastMany/QueryCount/QueryAggregate/QueryAt`）、`rtdbcore/stats.go`（`DatabaseStats`/`Stats`）、`rtdbcore/backup.go`（`RunRetention`/`Backup`/`Restore`）、`rtdbcore/retention`（`retention.json`/`quality.json`、过期计划、USTAR+gzip 归档、目录复制/合并、体积统计）、`wal.Log.ReleaseDay` 与 `store.Appender.ActiveDay`；`quality.json` 覆盖接入写路径。新增 21 个查询/运维测试与 Node 写段 → Go 查询逐点对账门禁；状态行与 §5 更新为「G1a + G1b 完成」 | GLM-5.3-Flash |
 | v0.6.0 | 2026-12-05 | G2 全量落地：`rtdbserver/config`（schema 对齐 + `Default()`）、`rtdbserver/auth`（UserStore/TokenStore）、`rtdbserver/protocol`（JSON/行协议 + 错误映射）、`rtdbserver/server`（原生全路由 + 鉴权 + 静态托管 + Prometheus + `/api/docs`）、`rtdbserver/compat`（Influx 三代写 + InfluxQL 只读 + 501 集）、`client`（Go SDK 全方法 + `StatusRaw`）、`internal/cli` + `cmd/rtdbctl`（13 项子命令 + 离线数据根锁命令）；新增 `conformance/` 目录驱动一致性测试（消费仓库根 `conformance/format/cases.json`）。目录树、§3 验证项、§5 剩余项同步；矩阵升至 v2.1（Go ✅ 109 / 🟡 3 / ⬜ 2） | GLM-5.3-Flash |
 | v0.6.1 | 2026-12-05 | Go SDK 目录 `rtdb-go/client` 更名为 `rtdb-go/client-go`（与 `client-node` / `client-python` 命名对齐）：导入路径改为 `smartsite.top/ss-rtdb/rtdb-go/client-go`，Go 包名仍为 `client`，API 不变；`internal/cli` 引用与本文目录树同步 | DeepSeek-V4.1-Flash |
+| v0.6.2 | 2026-12-05 | Go SDK 迁至仓库根 `demo/client-go/` 并成为独立模块 `smartsite.top/ss-rtdb/demo/client-go`（仅标准库、无外部依赖）；本模块 `go.mod` 增加 `require` + `replace ../demo/client-go`，`internal/cli` 导入路径同步；本文 §2 增加独立模块测试命令、§1 说明与目录描述同步 | DeepSeek-V4.1-Flash |
