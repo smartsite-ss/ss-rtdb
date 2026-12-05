@@ -29,6 +29,12 @@ export const ja: Record<MessageKey, string> = {
   'app.tokenRejected': '保存されたトークンが拒否されました。もう一度サインインしてください。',
   'app.tokenRejectedHint': 'トークンが受け入れられませんでした — {message}',
   'app.locale.menuTitle': '言語を切り替える',
+  'theme.menuTitle': 'テーマを切り替える',
+  'theme.system': 'システムに従う',
+  'theme.light': 'ライト',
+  'theme.dark': 'ダーク',
+  'theme.classic': 'クラシック',
+  'theme.enterpriseBlue': 'エンタープライズブルー',
 
   'app.settings.baseUrl': 'API ベース URL（空 = 同一オリジン、組み込み形式）',
   'app.settings.save': '保存',

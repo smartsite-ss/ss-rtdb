@@ -29,6 +29,12 @@ export const id: Record<MessageKey, string> = {
   'app.tokenRejected': 'Token tersimpan ditolak; silakan masuk lagi.',
   'app.tokenRejectedHint': 'Token tidak diterima — {message}',
   'app.locale.menuTitle': 'Ganti bahasa',
+  'theme.menuTitle': 'Ganti tema',
+  'theme.system': 'Ikuti sistem',
+  'theme.light': 'Terang',
+  'theme.dark': 'Gelap',
+  'theme.classic': 'Klasik',
+  'theme.enterpriseBlue': 'Biru Perusahaan',
 
   'app.settings.baseUrl': 'URL dasar API (kosong = asal sama, bentuk tertanam)',
   'app.settings.save': 'Simpan',

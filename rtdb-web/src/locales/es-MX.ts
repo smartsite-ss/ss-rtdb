@@ -29,6 +29,12 @@ export const esMX: Record<MessageKey, string> = {
   'app.tokenRejected': 'El token guardado fue rechazado; vuelve a iniciar sesión.',
   'app.tokenRejectedHint': 'El token no fue aceptado — {message}',
   'app.locale.menuTitle': 'Cambiar idioma',
+  'theme.menuTitle': 'Cambiar tema',
+  'theme.system': 'Seguir al sistema',
+  'theme.light': 'Claro',
+  'theme.dark': 'Oscuro',
+  'theme.classic': 'Clásico',
+  'theme.enterpriseBlue': 'Azul empresarial',
 
   'app.settings.baseUrl': 'URL base de la API (vacío = mismo origen, forma integrada)',
   'app.settings.save': 'Guardar',

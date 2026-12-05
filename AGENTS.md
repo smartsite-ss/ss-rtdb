@@ -214,9 +214,11 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
     - 所有前端界面（当前为 `rtdb-web`）的**用户可见文案**必须取自 i18n 语言资源，
       禁止在 `.vue` / `.ts` 中硬编码整句中文或英文（`console` 调试日志、`code`/`mono` 展示的
       协议字段名、HTTP 路径与错误码除外）。
-    - **默认语言为英文（`en`）**，必须同时提供**中文（`zh`）**；当前语言集为
+    - **默认语言为英文（`en`）**，必须同时提供**中文（`zh`）**；当前语言集与 Smart Scada 对齐为 16 种：
       `en` / `zh` / `zh-TW` / `ja` / `ko` / `th` / `de` / `fr` / `ru` / `pt-BR` / `id` / `vi` /
-      `es-MX` / `tr`，增删语言须同步 `rtdb-web/src/i18n.ts` 的 `LOCALE_OPTIONS` 与词典。
+      `es-MX` / `tr` / `ms` / `ar`，增删语言须同步 `rtdb-web/src/i18n.ts` 的 `LOCALE_OPTIONS` 与词典。
+      阿拉伯语只翻译文案，页面整体保持 LTR；语言相关样式（字体栈、字距复位、局部 RTL 隔离）放在
+      `rtdb-web/src/styles.css`。
       语言选择持久化在浏览器本地（`localStorage`），刷新后保持。
     - 新增/修改文案时**必须同时补齐全部语言词典的键**，每份词典都以 `Record<MessageKey, string>`
       约束于 `locales/en.ts`；缺键会导致 `vue-tsc` 失败，不允许运行时回退或抛错。
@@ -369,6 +371,7 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | G2 全量落地（Go 运行时）：`rtdb-go` 新增 `rtdbserver/{config,protocol,server,observability,static}`、`rtdbserver/compat`、`client`（Go SDK）与 `internal/cli` + `cmd/rtdbctl`（`rtdbctl` 13 项子命令，退出码 0/1/2、`--json`、离线命令走数据根锁）；仓库根新增 `conformance/`（5 个格式用例 + 双端运行器 `node conformance/run.mjs`，Node 半边 `rtdb-node/__tests__/conformance.format.test.ts`）；接口矩阵升至 v2.1（Go ✅ 109 / 🟡 3 / ⬜ 2 / ➖ 7） | GLM-5.3-Flash |
 | 2026-12-05 | `bin/` 脚本按功能拆分：新增 `bin\lib\check-env.bat`（node / go / git / scp / ssh 统一检查）、`bin\lib\push.bat`（双远端推送实现）、`bin\lib\upload.bat`（SCP 上传）；`push-remote.bat` 改为薄包装，`publish-rtdb.bat` 改用共享检查；新增 `upload-rtdb.bat`（构建 + 上传 + 可选 SSH 重启）；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 发布包凭据统一为 `admin` / `admin`：`publish-rtdb-gen.mjs` 改写打包后的 `conf/rtdb-server.json` 的 `auth.bootstrapUsername/bootstrapPassword` 并生成 `SIGN-IN.txt`；Go 运行时 `rtdbctl serve` 补齐引导管理员（与 Node `ensureBootstrapAdmin` 对齐）及空 `auth.usersFile/tokensFile` 回退到 `{dataDir}/rtdb-users.json`、`rtdb-tokens.json`；新增两项 Go 单测，`go test ./...` 全绿 | DeepSeek-V4.1-Flash |
+| 2026-12-06 | §4 第 12 条：前端语言集与 Smart Scada 对齐扩展至 16 种（新增 `ms` / `ar`），并说明阿拉伯语只翻译文案、页面保持 LTR，语言相关样式集中在 `rtdb-web/src/styles.css` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | `/api/docs` 元数据改为跨运行时共享 JSON：canonical `rtdb-node/packages/server/src/api-docs.json`（2 families / 11 groups / 38 endpoints / 8 条 501），Node 以 `import … with { type: 'json' }` 加载、Go 用 `//go:embed` 加载同一份副本；新增 `npm run sync:api-docs` / `npm run check:api-docs` 与 Go 侧字节一致性测试；两运行时 HTML 逐字节一致、OpenAPI 深度等价 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 错误码与指标目录改为跨运行时共享：新增 `__tests__/contract.errors.test.ts` 对照 `spec/http/errors.json` 校验 Node 核心/服务层错误码与 HTTP 状态（Go 侧同步扩展 `StatusOf` 断言）；新增 canonical `packages/server/src/metrics.json`（42 项，34 项双运行时共享、8 项 Node 独有）与 `npm run sync:api-metrics` / `npm run check:api-metrics`，Node/Go 的 `/metrics` 名称、HELP、TYPE 均由目录驱动，输出与改造前一致 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | API 契约 JSON 收敛到唯一 canonical 目录 `spec/api/`（`api-docs.json` / `metrics.json`）：新增 `rtdb-node/scripts/sync-api-contracts.ts` 统一生成 Node 包源码副本与 Go `//go:embed` 副本，`npm run sync:api-docs` / `sync:api-metrics` 四个脚本合并为 `sync:api-contracts` / `check:api-contracts`，删除 `sync-api-docs-json.ts` / `sync-api-metrics-json.ts`；Go 侧一致性测试改为对照 `spec/api/*.json`；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |

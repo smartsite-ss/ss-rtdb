@@ -24,6 +24,7 @@
 import { ref } from 'vue';
 import { t } from '../i18n';
 import LocaleMenu from './LocaleMenu.vue';
+import ThemeMenu from './ThemeMenu.vue';
 import { normalizeApiBaseUrl } from '../settings';
 import brandLogoFull from '../assets/brand/logo-full.png';
 import brandIcon from '../assets/brand/logo-icon-256.png';
@@ -80,7 +81,10 @@ const SMART_SCADA_URL = 'http://smartsite.top:8080';
       >
         <img class="login-top-logo" :src="brandLogoFull" alt="Smart Site" />
       </a>
-      <LocaleMenu class="login-locale" />
+      <div class="login-tools">
+        <ThemeMenu class="login-theme" />
+        <LocaleMenu class="login-locale" />
+      </div>
     </header>
 
     <main class="login-stage">

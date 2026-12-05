@@ -28,6 +28,12 @@ export const en = {
   'app.tokenRejected': 'The stored token was rejected; please sign in again.',
   'app.tokenRejectedHint': 'The token was not accepted — {message}',
   'app.locale.menuTitle': 'Switch language',
+  'theme.menuTitle': 'Switch theme',
+  'theme.system': 'Follow system',
+  'theme.light': 'Light',
+  'theme.dark': 'Dark',
+  'theme.classic': 'Classic',
+  'theme.enterpriseBlue': 'Enterprise Blue',
 
   'app.settings.baseUrl': 'API base URL (empty = same origin, bundled form)',
   'app.settings.save': 'Save',

@@ -29,6 +29,12 @@ export const ptBR: Record<MessageKey, string> = {
   'app.tokenRejected': 'O token armazenado foi rejeitado; entre novamente.',
   'app.tokenRejectedHint': 'O token não foi aceito — {message}',
   'app.locale.menuTitle': 'Mudar idioma',
+  'theme.menuTitle': 'Trocar tema',
+  'theme.system': 'Seguir o sistema',
+  'theme.light': 'Claro',
+  'theme.dark': 'Escuro',
+  'theme.classic': 'Clássico',
+  'theme.enterpriseBlue': 'Azul corporativo',
 
   'app.settings.baseUrl': 'URL base da API (vazio = mesma origem, forma integrada)',
   'app.settings.save': 'Salvar',

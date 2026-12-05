@@ -30,7 +30,7 @@
 | 掉电或异常退出后文件损坏，只能整体重导 | WAL + 每块 CRC 校验，已封存段不可变；1 000 次掉电注入测试零损坏，并提供离线 `repair` |
 | 历史库与业务库分离，查询要拼 SQL 或再引入一个引擎 | 只有 `range` / `last` / `count` / `aggregate` 四个原语，HTTP 直连，Node / Python SDK 与 `rtdbctl` 开箱可用 |
 | 备份需要停机导出，归档要额外写脚本 | 备份即拷目录；按整日目录做保留策略与冷归档（`tar.gz`），离线 `size` / `restore` 可用 |
-| 控制台与运维视图缺失，运行状态只能翻日志 | 内置 Web 控制台（14 种界面语言）、`GET /api/v1/status` 与 Prometheus `/metrics`，`rtdbctl` 覆盖常用运维命令 |
+| 控制台与运维视图缺失，运行状态只能翻日志 | 内置 Web 控制台（16 种界面语言）、`GET /api/v1/status` 与 Prometheus `/metrics`，`rtdbctl` 覆盖常用运维命令 |
 
 ### 适用与不适用
 
@@ -49,7 +49,7 @@ Screenshots of the live demo instance at <https://smartsite.top:8081/admin/> (Ch
 
 | 截图与说明 / Screenshot and description |
 | :---: |
-| ![管理端登录](./docs-o/assets/admin/login.png)<br>**登录页 / Sign-in** — 账号口令或 Bearer 令牌两种登录方式，右上角下拉可切换 14 种界面语言。<br>Sign in with a user name and password or a bearer token; the picker in the top-right corner switches between 14 UI languages. |
+| ![管理端登录](./docs-o/assets/admin/login.png)<br>**登录页 / Sign-in** — 账号口令或 Bearer 令牌两种登录方式，右上角下拉可切换 16 种界面语言。<br>Sign in with a user name and password or a bearer token; the picker in the top-right corner switches between 16 UI languages. |
 | ![运行状态总览](./docs-o/assets/admin/status.png)<br>**运行状态总览 / Status** — 概览、写入与 WAL、存储与缓存、运行环境与查询延迟，支持 5 秒自动刷新。<br>Overview, write and WAL, storage and cache, runtime and query latency, with a 5-second auto refresh. |
 | ![数据库管理](./docs-o/assets/admin/databases.png)<br>**数据库管理 / Databases** — 建库、按整日目录的保留策略、备份与冷归档。<br>Create databases, set whole-day retention, back up and archive. |
 | ![指标清单](./docs-o/assets/admin/metrics.png)<br>**指标清单 / Metrics** — 按前缀浏览指标，查看值类型、点位数与最近点位。<br>Browse metrics by prefix and inspect their value type, point count and latest point. |
@@ -500,3 +500,4 @@ For technical exchange, commercial cooperation or custom development, use any ch
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while the Node SDK stays at `rtdb-node/packages/client-node`; both repository-layout diagrams updated | DeepSeek-V4.1-Flash |
 | 2026-12-05 | The Go SDK moved to `demo/client-go/` as a standalone module (`smartsite.top/ss-rtdb/demo/client-go`, standard library only); `rtdb-go` references it through `require` + `replace ../demo/client-go`, and both repository-layout diagrams were updated | DeepSeek-V4.1-Flash |
+| 2026-12-06 | Console locale set aligned with Smart Scada at 16 (adds Malay and Arabic); the console screenshot captions now say 16 UI languages | DeepSeek-V4.1-Flash |

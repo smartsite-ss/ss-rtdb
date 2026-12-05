@@ -29,6 +29,12 @@ export const fr: Record<MessageKey, string> = {
   'app.tokenRejected': 'Le jeton enregistré a été refusé ; veuillez vous reconnecter.',
   'app.tokenRejectedHint': 'Le jeton n’a pas été accepté — {message}',
   'app.locale.menuTitle': 'Changer de langue',
+  'theme.menuTitle': 'Changer de thème',
+  'theme.system': 'Suivre le système',
+  'theme.light': 'Clair',
+  'theme.dark': 'Sombre',
+  'theme.classic': 'Classique',
+  'theme.enterpriseBlue': 'Bleu entreprise',
 
   'app.settings.baseUrl': 'URL de base de l’API (vide = même origine, forme intégrée)',
   'app.settings.save': 'Enregistrer',

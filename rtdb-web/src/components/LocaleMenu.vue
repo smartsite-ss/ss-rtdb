@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
 }
 
 .locale-option.active {
-  background: rgba(47, 124, 246, 0.08);
+  background: var(--primary-tint);
   box-shadow: inset 3px 0 0 var(--primary);
 }
 
@@ -188,5 +188,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* Arabic / other RTL endonyms are laid out as their own run instead of being reordered inside the LTR row */
+  unicode-bidi: plaintext;
 }
 </style>

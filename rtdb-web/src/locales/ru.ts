@@ -29,6 +29,12 @@ export const ru: Record<MessageKey, string> = {
   'app.tokenRejected': 'Сохранённый токен отклонён; войдите снова.',
   'app.tokenRejectedHint': 'Токен не принят — {message}',
   'app.locale.menuTitle': 'Сменить язык',
+  'theme.menuTitle': 'Сменить тему',
+  'theme.system': 'Как в системе',
+  'theme.light': 'Светлая',
+  'theme.dark': 'Тёмная',
+  'theme.classic': 'Классическая',
+  'theme.enterpriseBlue': 'Корпоративная синяя',
 
   'app.settings.baseUrl': 'Базовый URL API (пусто = тот же источник, встроенный вариант)',
   'app.settings.save': 'Сохранить',

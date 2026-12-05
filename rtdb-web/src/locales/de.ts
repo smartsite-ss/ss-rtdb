@@ -29,6 +29,12 @@ export const de: Record<MessageKey, string> = {
   'app.tokenRejected': 'Das gespeicherte Token wurde abgelehnt; bitte erneut anmelden.',
   'app.tokenRejectedHint': 'Das Token wurde nicht akzeptiert — {message}',
   'app.locale.menuTitle': 'Sprache wechseln',
+  'theme.menuTitle': 'Design wechseln',
+  'theme.system': 'System folgen',
+  'theme.light': 'Hell',
+  'theme.dark': 'Dunkel',
+  'theme.classic': 'Klassisch',
+  'theme.enterpriseBlue': 'Unternehmensblau',
 
   'app.settings.baseUrl': 'API-Basis-URL (leer = gleicher Ursprung, eingebettete Variante)',
   'app.settings.save': 'Speichern',

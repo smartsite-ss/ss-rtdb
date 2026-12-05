@@ -29,6 +29,12 @@ export const zh: Record<MessageKey, string> = {
   'app.tokenRejected': '本地令牌已失效，请重新登录。',
   'app.tokenRejectedHint': '令牌未被接受 —— {message}',
   'app.locale.menuTitle': '切换语言',
+  'theme.menuTitle': '切换主题',
+  'theme.system': '跟随系统',
+  'theme.light': '浅色',
+  'theme.dark': '深色',
+  'theme.classic': '经典',
+  'theme.enterpriseBlue': '企业蓝',
 
   'app.settings.baseUrl': 'API 基址（留空 = 与页面同源，内置形态）',
   'app.settings.save': '保存',

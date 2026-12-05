@@ -29,6 +29,12 @@ export const vi: Record<MessageKey, string> = {
   'app.tokenRejected': 'Token đã lưu bị từ chối; vui lòng đăng nhập lại.',
   'app.tokenRejectedHint': 'Token không được chấp nhận — {message}',
   'app.locale.menuTitle': 'Đổi ngôn ngữ',
+  'theme.menuTitle': 'Đổi giao diện',
+  'theme.system': 'Theo hệ thống',
+  'theme.light': 'Sáng',
+  'theme.dark': 'Tối',
+  'theme.classic': 'Cổ điển',
+  'theme.enterpriseBlue': 'Xanh doanh nghiệp',
 
   'app.settings.baseUrl': 'URL cơ sở API (trống = cùng nguồn gốc, dạng nhúng)',
   'app.settings.save': 'Lưu',

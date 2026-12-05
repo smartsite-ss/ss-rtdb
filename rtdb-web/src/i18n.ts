@@ -30,6 +30,8 @@ import { id } from './locales/id';
 import { vi } from './locales/vi';
 import { esMX } from './locales/es-MX';
 import { tr } from './locales/tr';
+import { ms } from './locales/ms';
+import { ar } from './locales/ar';
 import type { MessageKey } from './locales/en';
 
 export type AdminLocale =
@@ -46,7 +48,9 @@ export type AdminLocale =
   | 'id'
   | 'vi'
   | 'es-MX'
-  | 'tr';
+  | 'tr'
+  | 'ms'
+  | 'ar';
 
 /** Interpolation values; `{placeholder}` segments in a message are replaced by `String(value)` */
 export type MessageParams = Record<string, string | number>;
@@ -78,6 +82,8 @@ export const LOCALE_OPTIONS: readonly LocaleOption[] = [
   { locale: 'vi', code: 'VN', label: 'Tiếng Việt', htmlLang: 'vi' },
   { locale: 'es-MX', code: 'ES', label: 'Español (México)', htmlLang: 'es-MX' },
   { locale: 'tr', code: 'TR', label: 'Türkçe', htmlLang: 'tr' },
+  { locale: 'ms', code: 'MS', label: 'Bahasa Melayu', htmlLang: 'ms-MY' },
+  { locale: 'ar', code: 'AR', label: 'العربية', htmlLang: 'ar-SA' },
 ];
 
 const LOCALE_STORAGE_KEY = 'rtdbAdminLocale';
@@ -97,6 +103,8 @@ const DICTIONARIES: Record<AdminLocale, Record<MessageKey, string>> = {
   vi,
   'es-MX': esMX,
   tr,
+  ms,
+  ar,
 };
 
 function isAdminLocale(value: string | null): value is AdminLocale {
@@ -116,9 +124,17 @@ function currentOption(): LocaleOption {
   return LOCALE_OPTIONS.find((option) => option.locale === adminLocale.value) ?? LOCALE_OPTIONS[1];
 }
 
-/** Keep `<html lang>` and the document title in sync with the chosen locale */
+/**
+ * Keep `<html lang>` and the document title in sync with the chosen locale.
+ *
+ * The shell deliberately stays LTR for every locale, matching the Smart Scada console: Arabic only
+ * translates the copy and the layout must look exactly like the other UIs (sidebar on the left, tables
+ * left-to-right). CSS in `styles.css` still isolates inherently LTR content (numbers, protocol names,
+ * timestamps) inside any element that opts into `dir="rtl"` on its own.
+ */
 function applyDocumentLanguage(): void {
   document.documentElement.lang = currentOption().htmlLang;
+  document.documentElement.dir = 'ltr';
   document.title = t('app.documentTitle');
 }
 

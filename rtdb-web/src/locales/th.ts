@@ -29,6 +29,12 @@ export const th: Record<MessageKey, string> = {
   'app.tokenRejected': 'โทเค็นที่บันทึกไว้ถูกปฏิเสธ โปรดลงชื่อเข้าใช้อีกครั้ง',
   'app.tokenRejectedHint': 'โทเค็นไม่ได้รับการยอมรับ — {message}',
   'app.locale.menuTitle': 'เปลี่ยนภาษา',
+  'theme.menuTitle': 'สลับธีม',
+  'theme.system': 'ตามระบบ',
+  'theme.light': 'สว่าง',
+  'theme.dark': 'มืด',
+  'theme.classic': 'คลาสสิก',
+  'theme.enterpriseBlue': 'เอนเทอร์ไพรซ์บลู',
 
   'app.settings.baseUrl': 'URL ฐานของ API (ว่าง = ต้นทางเดียวกัน รูปแบบฝังตัว)',
   'app.settings.save': 'บันทึก',

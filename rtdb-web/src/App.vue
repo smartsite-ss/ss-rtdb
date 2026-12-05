@@ -35,6 +35,7 @@ import LocaleMenu from './components/LocaleMenu.vue';
 import LoginView from './components/LoginView.vue';
 import MetricsPanel from './components/MetricsPanel.vue';
 import StatusPanel from './components/StatusPanel.vue';
+import ThemeMenu from './components/ThemeMenu.vue';
 
 type AdminTabId = 'status' | 'databases' | 'metrics' | 'backup' | 'access';
 
@@ -385,6 +386,7 @@ onUnmounted(() => {
           <a class="link-button" :href="apiDocsUrl" target="_blank" rel="noopener noreferrer">
             {{ t('tabs.apiDocs') }}<span aria-hidden="true">↗</span>
           </a>
+          <ThemeMenu />
           <LocaleMenu />
         </div>
       </header>

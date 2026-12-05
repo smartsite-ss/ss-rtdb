@@ -7,7 +7,14 @@
 
 /* Style sheet of the rtdb-admin console: a single flat sheet, no CSS framework and no runtime theme. */
 
+/*
+ * Design tokens. `:root` is the default Light theme; the blocks below re-declare the same names for the
+ * Dark / Classic / Enterprise Blue skins, which the theme picker activates with `data-theme` on `<html>`
+ * (see `theme.ts`). Components must consume these tokens instead of hard-coded colours so switching a
+ * theme never needs a component change.
+ */
 :root {
+  color-scheme: light;
   --bg: #f5f6f8;
   --surface: #ffffff;
   --surface-muted: #fafbfc;
@@ -18,12 +25,115 @@
   --text-muted: #8a919c;
   --primary: #2f7cf6;
   --primary-strong: #1f63d6;
+  --primary-tint: rgba(47, 124, 246, 0.08);
+  --primary-soft: rgba(47, 124, 246, 0.14);
   --success: #16a34a;
   --warning: #d97706;
   --danger: #dc2626;
   --radius: 8px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.06);
   --mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, 'Courier New', monospace;
+
+  /* Shell tokens: the sidebar stays a dark rail in every skin, the rest follow the theme */
+  --sidebar-bg: #101828;
+  --sidebar-heading: #ffffff;
+  --sidebar-text: #c7d2e2;
+  --sidebar-muted: #94a3b8;
+  --sidebar-label: #7b879b;
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-user-bg: rgba(255, 255, 255, 0.04);
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-button-border: rgba(255, 255, 255, 0.14);
+  --sidebar-button-border-hover: rgba(255, 255, 255, 0.38);
+  --nav-active: linear-gradient(90deg, rgba(47, 124, 246, 0.95), rgba(47, 124, 246, 0.55));
+  --avatar-text: #bfdbfe;
+  --avatar-bg: rgba(47, 124, 246, 0.24);
+  --topbar-bg: rgba(245, 246, 248, 0.9);
+  --kpi-gradient: linear-gradient(180deg, #ffffff, #f8fafc);
+  --login-card-bg: #ffffff;
+  --login-card-border: rgba(255, 255, 255, 0.65);
+  --login-card-shadow: 0 30px 80px rgba(2, 8, 23, 0.55), 0 8px 24px rgba(2, 8, 23, 0.32);
+}
+
+/* Dark: Smart Scada's dark token set (deep slate surfaces, muted blue accent) */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #10141a;
+  --surface: #1c2128;
+  --surface-muted: #252a33;
+  --border: #2e3540;
+  --border-strong: #3a4350;
+  --text: #e8edf2;
+  --text-secondary: #a7b1c0;
+  --text-muted: #8b95a5;
+  --primary: #4a90d9;
+  --primary-strong: #3a7bc4;
+  --primary-tint: rgba(74, 144, 217, 0.14);
+  --primary-soft: rgba(74, 144, 217, 0.22);
+  --success: #45b86c;
+  --warning: #f0a030;
+  --danger: #e05555;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.5);
+  --sidebar-bg: #0d1117;
+  --nav-active: linear-gradient(90deg, rgba(74, 144, 217, 0.95), rgba(74, 144, 217, 0.45));
+  --avatar-text: #d6e8ff;
+  --avatar-bg: rgba(74, 144, 217, 0.28);
+  --topbar-bg: rgba(16, 20, 26, 0.9);
+  --kpi-gradient: linear-gradient(180deg, #1c2128, #181d24);
+  --login-card-bg: #1c2128;
+  --login-card-border: rgba(255, 255, 255, 0.08);
+}
+
+/* Classic: Smart Scada's flat light skin (grey canvas, #2196F3 accent, tighter radii) */
+:root[data-theme='classic'] {
+  color-scheme: light;
+  --bg: #f5f5f5;
+  --surface: #ffffff;
+  --surface-muted: #f0f2f5;
+  --border: #cccccc;
+  --border-strong: #b8b8b8;
+  --text: #333333;
+  --text-secondary: #666666;
+  --text-muted: #8a8a8a;
+  --primary: #2196f3;
+  --primary-strong: #1976d2;
+  --primary-tint: rgba(33, 150, 243, 0.1);
+  --primary-soft: rgba(33, 150, 243, 0.16);
+  --success: #2e7d32;
+  --warning: #d97706;
+  --danger: #d32f2f;
+  --radius: 4px;
+  --nav-active: linear-gradient(90deg, rgba(33, 150, 243, 0.95), rgba(33, 150, 243, 0.55));
+  --avatar-text: #e3f2fd;
+  --avatar-bg: rgba(33, 150, 243, 0.22);
+  --topbar-bg: rgba(245, 245, 245, 0.92);
+  --kpi-gradient: linear-gradient(180deg, #ffffff, #f5f5f5);
+}
+
+/* Enterprise Blue: Smart Scada's blue skin (pale blue canvas, deep blue text and accent) */
+:root[data-theme='enterprise-blue'] {
+  color-scheme: light;
+  --bg: #e3f2fd;
+  --surface: #ffffff;
+  --surface-muted: #f3f8ff;
+  --border: #bbdefb;
+  --border-strong: #90caf9;
+  --text: #1a237e;
+  --text-secondary: #424242;
+  --text-muted: #757575;
+  --primary: #1976d2;
+  --primary-strong: #1565c0;
+  --primary-tint: rgba(25, 118, 210, 0.1);
+  --primary-soft: rgba(25, 118, 210, 0.16);
+  --success: #2e7d32;
+  --warning: #d97706;
+  --danger: #d32f2f;
+  --radius: 4px;
+  --nav-active: linear-gradient(90deg, rgba(25, 118, 210, 0.95), rgba(25, 118, 210, 0.55));
+  --avatar-text: #e3f2fd;
+  --avatar-bg: rgba(25, 118, 210, 0.22);
+  --topbar-bg: rgba(227, 242, 253, 0.92);
+  --kpi-gradient: linear-gradient(180deg, #ffffff, #f3f8ff);
 }
 
 * {
@@ -62,8 +172,8 @@ body {
   flex-direction: column;
   width: 236px;
   height: 100vh;
-  color: #cbd5e1;
-  background: #101828;
+  color: var(--sidebar-text);
+  background: var(--sidebar-bg);
 }
 
 .sidebar-brand {
@@ -84,14 +194,14 @@ body {
 
 .sidebar-brand-text strong {
   display: block;
-  color: #ffffff;
+  color: var(--sidebar-heading);
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.2px;
 }
 
 .sidebar-brand-text small {
-  color: #94a3b8;
+  color: var(--sidebar-muted);
   font-size: 11px;
 }
 
@@ -108,7 +218,7 @@ body {
 
 .nav-group-label {
   padding: 0 8px 6px;
-  color: #7b879b;
+  color: var(--sidebar-label);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -122,7 +232,7 @@ body {
   width: 100%;
   height: 38px;
   padding: 0 10px;
-  color: #c7d2e2;
+  color: var(--sidebar-text);
   background: transparent;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -143,14 +253,14 @@ body {
 }
 
 .nav-item:hover:not(:disabled) {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--sidebar-heading);
+  background: var(--sidebar-hover);
   border-color: transparent;
 }
 
 .nav-item.active {
-  color: #ffffff;
-  background: linear-gradient(90deg, rgba(47, 124, 246, 0.95), rgba(47, 124, 246, 0.55));
+  color: var(--sidebar-heading);
+  background: var(--nav-active);
 }
 
 .nav-item.active svg {
@@ -161,7 +271,7 @@ body {
   display: grid;
   gap: 8px;
   padding: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--sidebar-border);
 }
 
 .sidebar-user {
@@ -169,7 +279,7 @@ body {
   align-items: center;
   gap: 9px;
   padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--sidebar-user-bg);
   border-radius: 8px;
 }
 
@@ -179,8 +289,8 @@ body {
   place-items: center;
   width: 28px;
   height: 28px;
-  color: #bfdbfe;
-  background: rgba(47, 124, 246, 0.24);
+  color: var(--avatar-text);
+  background: var(--avatar-bg);
   border-radius: 50%;
   font-size: 12px;
   font-weight: 600;
@@ -193,7 +303,7 @@ body {
 
 .sidebar-user-name {
   overflow: hidden;
-  color: #ffffff;
+  color: var(--sidebar-heading);
   font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -201,7 +311,7 @@ body {
 
 .sidebar-user-role {
   overflow: hidden;
-  color: #94a3b8;
+  color: var(--sidebar-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -209,14 +319,14 @@ body {
 
 .sidebar-button {
   justify-content: center;
-  color: #c7d2e2;
+  color: var(--sidebar-text);
   background: transparent;
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: var(--sidebar-button-border);
 }
 
 .sidebar-button:hover:not(:disabled) {
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.38);
+  color: var(--sidebar-heading);
+  border-color: var(--sidebar-button-border-hover);
 }
 
 .workspace {
@@ -235,7 +345,7 @@ body {
   justify-content: space-between;
   gap: 16px;
   padding: 13px 28px;
-  background: rgba(245, 246, 248, 0.9);
+  background: var(--topbar-bg);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(8px);
 }
@@ -453,13 +563,20 @@ body {
   height: auto;
 }
 
-.login-top .login-locale button {
+/* Theme and language pickers share the dark backdrop of the sign-in page */
+.login-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-top .login-tools :is(.locale-trigger, .theme-trigger) {
   color: #d5deec;
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.2);
 }
 
-.login-top .login-locale button:hover:not(:disabled) {
+.login-top .login-tools :is(.locale-trigger, .theme-trigger):hover:not(:disabled) {
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.45);
 }
@@ -536,12 +653,10 @@ body {
   width: min(420px, 100%);
   padding: 28px 30px 24px;
   color: var(--text);
-  background: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: var(--login-card-bg);
+  border: 1px solid var(--login-card-border);
   border-radius: 18px;
-  box-shadow:
-    0 30px 80px rgba(2, 8, 23, 0.55),
-    0 8px 24px rgba(2, 8, 23, 0.32);
+  box-shadow: var(--login-card-shadow);
 }
 
 .login-card-head {
@@ -788,7 +903,7 @@ input:focus,
 select:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px rgba(47, 124, 246, 0.14);
+  box-shadow: 0 0 0 2px var(--primary-soft);
 }
 
 input:disabled,
@@ -992,7 +1107,7 @@ button.small {
 }
 
 .stat-grid.kpi .stat {
-  background: linear-gradient(180deg, #ffffff, #f8fafc);
+  background: var(--kpi-gradient);
 }
 
 .stat-grid.kpi .stat-value {
@@ -1203,6 +1318,43 @@ table.data-table {
   justify-content: center;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+/* ---------- Arabic typography ---------- */
+
+/*
+ * Arabic joins its letters, so the Latin tracking used for badges, eyebrow labels and section titles
+ * has to be dropped, and the body stack needs an Arabic-capable fallback. The shell itself stays LTR
+ * for every locale (see `applyDocumentLanguage` in `i18n.ts`); only the copy changes.
+ */
+body:lang(ar) {
+  font-family: 'Segoe UI', Tahoma, 'Geeza Pro', 'Noto Naskh Arabic', Arial, sans-serif;
+  line-height: 1.7;
+}
+
+:lang(ar) :is(.nav-group-label, .stat-section-title, .login-eyebrow, .locale-trigger, .locale-code, button) {
+  letter-spacing: normal;
+}
+
+:lang(ar) .login-eyebrow {
+  text-transform: none;
+}
+
+/* ---------- Bidi isolation (Arabic) ---------- */
+
+/*
+ * Only regions that opt into `dir="rtl"` on their own are affected. Inherently LTR values (numbers,
+ * protocol names, timestamps, ids) are isolated so the bidi algorithm cannot reorder signs, units or
+ * brackets, and table cells keep right alignment for the RTL reading direction.
+ */
+[dir='rtl'] :is(.mono, .badge, .stat-value, .locale-code, code) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+html[dir='rtl'] .data-table th,
+html[dir='rtl'] .data-table td {
+  text-align: right;
 }
 
 /* ---------- Responsive ---------- */

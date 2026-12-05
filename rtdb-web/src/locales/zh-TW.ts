@@ -29,6 +29,12 @@ export const zhTW: Record<MessageKey, string> = {
   'app.tokenRejected': '本機權杖已失效，請重新登入。',
   'app.tokenRejectedHint': '權杖未被接受 —— {message}',
   'app.locale.menuTitle': '切換語言',
+  'theme.menuTitle': '切換主題',
+  'theme.system': '跟隨系統',
+  'theme.light': '淺色',
+  'theme.dark': '深色',
+  'theme.classic': '經典',
+  'theme.enterpriseBlue': '企業藍',
 
   'app.settings.baseUrl': 'API 基底 URL（留空 = 與頁面同源，內建形式）',
   'app.settings.save': '儲存',

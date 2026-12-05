@@ -29,6 +29,12 @@ export const tr: Record<MessageKey, string> = {
   'app.tokenRejected': 'Kayıtlı belirteç reddedildi; lütfen tekrar oturum açın.',
   'app.tokenRejectedHint': 'Belirteç kabul edilmedi — {message}',
   'app.locale.menuTitle': 'Dili değiştir',
+  'theme.menuTitle': 'Temayı değiştir',
+  'theme.system': 'Sistemi izle',
+  'theme.light': 'Açık',
+  'theme.dark': 'Koyu',
+  'theme.classic': 'Klasik',
+  'theme.enterpriseBlue': 'Kurumsal Mavi',
 
   'app.settings.baseUrl': 'API temel URL’si (boş = aynı kaynak, gömülü biçim)',
   'app.settings.save': 'Kaydet',

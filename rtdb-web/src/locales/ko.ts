@@ -29,6 +29,12 @@ export const ko: Record<MessageKey, string> = {
   'app.tokenRejected': '저장된 토큰이 거부되었습니다. 다시 로그인하세요.',
   'app.tokenRejectedHint': '토큰이 승인되지 않았습니다 — {message}',
   'app.locale.menuTitle': '언어 전환',
+  'theme.menuTitle': '테마 전환',
+  'theme.system': '시스템 따름',
+  'theme.light': '라이트',
+  'theme.dark': '다크',
+  'theme.classic': '클래식',
+  'theme.enterpriseBlue': '엔터프라이즈 블루',
 
   'app.settings.baseUrl': 'API 기본 URL(비어 있음 = 동일 출처, 내장 형식)',
   'app.settings.save': '저장',
