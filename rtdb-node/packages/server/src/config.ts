@@ -51,7 +51,7 @@ export interface AuthConfig {
 
 export interface AdminConfig {
   enabled: boolean;
-  /** Empty = bundled `packages/admin/dist` */
+  /** Empty = auto-discovered console bundle (`rtdb-web/dist`, or `admin/dist` next to the executable) */
   staticDir: string;
   /**
    * Report the `directory` field of `GET /api/v1/databases/{db}` as an absolute path.

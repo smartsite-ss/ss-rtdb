@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { formatBytes, formatNumber, formatPercent } from '../packages/admin/src/format.ts';
+import { formatBytes, formatNumber, formatPercent } from '../src/format.ts';
 
 describe('admin: 显示格式化', () => {
   it('整数只做千分位分隔', () => {

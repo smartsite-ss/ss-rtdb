@@ -10,7 +10,7 @@
 | Disk | Data volume sized by retention × ingest rate | Data root |
 
 Node ≥ 24 is required because the sources are written in TypeScript and executed through Node's
-**native type stripping** (`node src/main.ts`). No transpiler, bundler or `ts-node` is involved at
+**native type stripping** (`node rtdb-node/packages/server/src/main.ts`). No transpiler, bundler or `ts-node` is involved at
 runtime.
 
 > The runtime closure (`core` / `client-node` / `server` / `cli`) has **zero third-party dependencies**
@@ -21,10 +21,11 @@ runtime.
 
 ```bash
 git clone <your-mirror-or-upstream-url> ss-rtdb
-cd ss-rtdb/src        # the npm workspace root is src/, not the repository root
+cd ss-rtdb/rtdb-node        # the npm workspace root is rtdb-node/, not the repository root
 ```
 
-The repository root contains documentation; **all npm commands run in `ss-rtdb/src`**.
+The repository root contains documentation. **All npm commands run in `ss-rtdb/rtdb-node`**, except the
+Web console commands, which run in `ss-rtdb/rtdb-web` (a separate npm project with its own lockfile).
 
 ## 3. Install dependencies
 
@@ -32,8 +33,12 @@ The repository root contains documentation; **all npm commands run in `ss-rtdb/s
 npm install
 ```
 
-This links the workspaces (`core`, `server`, `client-node`, `cli`, `admin`) and installs the dev
-toolchain. No post-install build step runs automatically.
+This links the workspaces (`core`, `server`, `client-node`, `cli`) and installs the dev toolchain.
+No post-install build step runs automatically. The Web console is installed separately:
+
+```bash
+cd ../rtdb-web && npm install
+```
 
 ## 4. Build
 
@@ -45,21 +50,22 @@ required for:
 | ------- | ------ | ---------- |
 | `@ss/rtdb-core` | `packages/core/dist/` | publishing / consuming the engine from another package |
 | `@ss/rtdb-client` | `packages/demo/client-node/dist/` | publishing / consuming the Node SDK |
-| `@ss/rtdb-admin` | `packages/admin/dist/` | the Web console served at `/admin` |
+| `rtdb-web` (Web console) | `rtdb-web/dist/` | the Web console served at `/admin` |
 
 ```bash
-npm run build                                  # every workspace that defines a build script
-npm run build --workspace @ss/rtdb-admin       # just the Web console
+npm run build                     # core + Node SDK (run in rtdb-node/)
+cd ../rtdb-web && npm run build   # just the Web console (run in rtdb-web/)
 ```
 
-If you skip the `admin` build, the server still starts normally — `/admin` simply returns 404.
+If you skip the `rtdb-web` build, the server still starts normally — `/admin` simply returns 404.
 
 ## 5. Verify the installation
 
 ```bash
-npm run typecheck     # tsc --noEmit for the whole workspace + vue-tsc for admin
+npm run typecheck     # tsc --noEmit for the rtdb-node workspace
 npm test              # engine / segment / WAL / retention / CLI / client / server test suites
 npm run check:deps    # asserts the runtime closure has no third-party or native dependency
+cd ../rtdb-web && npm run typecheck && npm test   # Web console types + unit tests
 ```
 
 Typical first-run problems:
@@ -68,7 +74,7 @@ Typical first-run problems:
 | ------- | ----- | --- |
 | `SyntaxError: … TypeScript …` on start | Node < 24 | Upgrade Node |
 | `Cannot find module '@ss/rtdb-core'` | Workspaces not linked / not built | `npm install && npm run build` |
-| `/admin` returns 404 | Admin bundle not built | `npm run build --workspace @ss/rtdb-admin` |
+| `/admin` returns 404 | Web console bundle not built | `cd ../rtdb-web && npm run build` |
 | `E_DB_LOCKED` on start | Another process already owns the data root | Stop that process (see [08](./08-operations.md#2-the-data-root-lock)) |
 
 ## 6. Running from source vs. from `dist`
@@ -92,7 +98,8 @@ npx rtdb-server                           # bin entry of @ss/rtdb-server
 ```
 
 You can expose them globally with `npm link`, or install the published packages into your own project.
-The packages that do publish compiled output (`core`, `client-node`, `admin`) put it in `dist/`.
+The packages that do publish compiled output (`core`, `client-node`) put it in `dist/`; the Web console
+is built separately into `rtdb-web/dist/`.
 
 ## 7. Installing into your own project
 
@@ -138,3 +145,4 @@ has no runtime dependencies).
 | ---- | ------ | ----- |
 | 2026-10-17 | Revision-history section introduced (earlier revisions of this page predate the log) | DeepSeek-V4.1-Flash |
 | 2026-10-17 | Corrected client SDK paths to `packages/demo/client-node` and `packages/demo/client-python` (artifact table, `pip install`, `cd`) | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

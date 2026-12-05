@@ -4,7 +4,7 @@
 // Contact: zkxxa@qq.com, zcwebms@gmail.com
 
 /**
- * Day-granular half of the console time-range picker (`packages/admin/src/format.ts`).
+ * Day-granular half of the console time-range picker (`src/format.ts`).
  *
  * The pickers share one state with the exact `datetime-local` fields: a start day must snap to `00:00:00` and an end
  * day to `23:59:59`, and a half-typed date must never produce a bogus timestamp.
@@ -19,7 +19,7 @@ import {
   dateTimeLocalDay,
   formatDateTime,
   fromDateTimeLocalValue,
-} from '../packages/admin/src/format.ts';
+} from '../src/format.ts';
 
 describe('admin: 时间段日期控件', () => {
   it('从 datetime-local 值取日期部分，输入不完整时返回空串', () => {

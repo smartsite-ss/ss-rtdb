@@ -3,7 +3,7 @@
 ## 1. 启动服务
 
 ```bash
-# 在工作区根目录（src/）下
+# 在工作区根目录（rtdb-node/）下
 npm start --workspace @ss/rtdb-server
 
 # 或直接运行
@@ -13,8 +13,8 @@ node packages/server/src/main.ts   # 通过 RTDB_CONFIG 附加 --config
 
 > **运行期配置文件。** 服务会从**工作目录**下的 `conf/rtdb-server.json` 加载配置（存在时，见
 > [02 — 配置](./02-configuration.md) §2）。`bin\start-server.bat` 以仓库 / 发布包根目录作为工作目录启动，
-> 因此该文件会自动生效；`npm start --workspace @ss/rtdb-server` 的工作目录是 `src/packages/server`，
-> 那里没有 `conf/`，请显式设置 `RTDB_CONFIG`，或在根目录用 `node src/packages/server/src/main.ts` 启动。
+> 因此该文件会自动生效；`npm start --workspace @ss/rtdb-server` 的工作目录是 `rtdb-node/packages/server`，
+> 那里没有 `conf/`，请显式设置 `RTDB_CONFIG`，或在根目录用 `node rtdb-node/packages/server/src/main.ts` 启动。
 
 启动日志：
 
@@ -67,7 +67,7 @@ After=network.target
 [Service]
 Type=simple
 User=ssrtdb
-WorkingDirectory=/opt/ss-rtdb/src
+WorkingDirectory=/opt/ss-rtdb/rtdb-node
 Environment=RTDB_CONFIG=/etc/rtdb/rtdb.config.json
 ExecStart=/usr/bin/node packages/server/src/main.ts
 ExecStop=/bin/kill -TERM $MAINPID
@@ -342,3 +342,4 @@ systemctl start ss-rtdb
 | 2026-10-18 | §2.2 命令表与 §2.6 `backup` 新增 `--from` / `--to` 时间段参数（只复制范围内日目录、写 `manifest.json`、还原时按天合并） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §2.4 `status` 输出新增 `cpu.percent`、`cpu.systemPercent`、`memory.rssMb`、`memory.systemPercent`、`memory.heapPercent`，并补充单核百分比与整机占比的口径说明 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §2.4 `status` 输出新增 `write.qualityDropped`（质量落盘策略丢弃的点数） | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

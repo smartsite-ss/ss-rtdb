@@ -8,9 +8,9 @@ REM
 REM Start rtdb-server with the shared demo configuration, or run the demo client in
 REM performance mode against a server that is ALREADY running.
 REM
-REM Config: src\packages\demo\conf\rtdb-server.json
-REM Data:   src\packages\demo\data (created on first start, gitignored)
-REM Token:  src\packages\demo\conf\rtdb.token (created on first start, gitignored)
+REM Config: rtdb-node\packages\demo\conf\rtdb-server.json
+REM Data:   rtdb-node\packages\demo\data (created on first start, gitignored)
+REM Token:  rtdb-node\packages\demo\conf\rtdb.token (created on first start, gitignored)
 REM
 REM Environment variables (RTDB_PORT, RTDB_DATA_DIR, RTDB_AUTH_ENABLED, ...) still
 REM override values from the config file.
@@ -69,7 +69,7 @@ REM "vars" runs the ladder 1000 / 3000 / 6000 / 10000 and keeps every point in
 REM its own database so the results stay comparable.
 
 set "SCRIPT_DIR=%~dp0"
-set "SRC_DIR=%SCRIPT_DIR%..\src"
+set "SRC_DIR=%SCRIPT_DIR%..\rtdb-node"
 set "CONFIG_FILE=%SRC_DIR%\packages\demo\conf\rtdb-server.json"
 set "SERVER_ENTRY=packages\server\src\main.ts"
 set "CLIENT_ENTRY=packages\demo\client-smart-site\src\main.ts"

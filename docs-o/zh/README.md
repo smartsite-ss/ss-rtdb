@@ -60,15 +60,17 @@
 前置条件：**Node.js ≥ 24**（源码通过 Node 原生 TypeScript 类型剥离直接运行）与 npm。
 
 ```bash
-# 1. 获取源码并安装工作区依赖
-cd ss-rtdb/src
+# 1. 获取源码并安装 Node 工作区依赖
+cd ss-rtdb/rtdb-node
 npm install
 
-# 2. 构建引擎与 Node SDK（服务和 CLI 依赖它们）
-npm run build --workspace @ss/rtdb-core
-npm run build --workspace @ss/rtdb-client
+# 2. （可选）构建 Web 控制台 —— 独立 npm 工程；跳过时 /admin 返回 404
+cd ../rtdb-web
+npm install
+npm run build
 
-# 3. 前台启动服务
+# 3. 前台启动服务（直接运行源码，无需构建）
+cd ../rtdb-node
 npm start --workspace @ss/rtdb-server
 # -> rtdb-server started: http://127.0.0.1:6180 (dataDir=./rtdb-data)
 ```
@@ -115,7 +117,7 @@ curl http://127.0.0.1:6180/api/v1/status
 curl http://127.0.0.1:6180/metrics     # Prometheus 暴露格式
 ```
 
-Web 控制台地址：<http://127.0.0.1:6180/admin/>（需要先构建 `admin` 包，见
+Web 控制台地址：<http://127.0.0.1:6180/admin/>（需要先在 `rtdb-web/` 下 `npm install && npm run build`，见
 [07](./07-web-admin.md)）。
 
 ---
@@ -124,12 +126,11 @@ Web 控制台地址：<http://127.0.0.1:6180/admin/>（需要先构建 `admin` �
 
 ```
 ss-rtdb/
-├── src/                         # npm 工作区根目录（package.json 在此）
+├── rtdb-node/                   # Node 后端 —— npm 工作区根目录（package.json 在此）
 │   ├── packages/
 │   │   ├── core/                # @ss/rtdb-core      — 引擎，零依赖
 │   │   ├── server/              # @ss/rtdb-server    — 形态 B 的 HTTP 服务（rtdb-server）
 │   │   ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│   │   ├── admin/               # @ss/rtdb-admin     — Vue 3 Web 控制台（私有包）
 │   │   └── demo/                # 演示与测试客户端（npm 工作区）+ 统一配置
 │   │       ├── client-node/     # @ss/rtdb-client    — Node.js SDK
 │   │       ├── client-python/   # ss-rtdb-client     — Python SDK（仅标准库）
@@ -138,6 +139,10 @@ ss-rtdb/
 │   ├── __tests__/               # 单元 / 集成测试
 │   ├── scripts/                 # 依赖审计、吞吐回归门禁
 │   └── package.json             # 工作区根脚本
+├── rtdb-web/                    # Web 控制台 —— 独立 npm 工程（自带锁文件与构建）
+│   ├── src/                     # Vue 3 + Vite 源码（只消费公开 REST API）
+│   ├── tests/                   # 控制台工具函数的 node:test 套件
+│   └── package.json             # 控制台脚本（dev / build / typecheck / test）
 └── docs-o/
     ├── en/                      # 英文文档
     └── zh/                      # 本中文文档
@@ -182,3 +187,4 @@ Apache License 2.0。每个源文件都带有标准 Apache-2.0 文件头；提�
 | 2026-10-17 | 文档索引新增 10 — Smart Site 数据模拟客户端 | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 快速上手补充控制台登录（首启默认管理员 `admin` / `ss-rtdb`）与 `POST /api/v1/auth/login` 示例 | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 文档索引新增 11 — 存储格式与写入路径（细化设计） | GLM-5.3-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

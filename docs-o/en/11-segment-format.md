@@ -303,12 +303,12 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 
 | Topic | Source |
 | ----- | ------ |
-| Segment/block/footer/index layouts, CRCs, constants | `src/packages/core/src/format.ts` |
-| Segment lifecycle: create / roll / seal / `.idx` / fsync | `src/packages/core/src/segment-store.ts` |
-| Write buffering, block triggering, block encoding | `src/packages/core/src/segment-writer.ts` |
-| Codec registry and automatic selection | `src/packages/core/src/encoder/registry.ts` (plus `encoder/*-codec.ts`) |
-| WAL: line format / batches / safe point / truncation | `src/packages/core/src/wal.ts` |
-| Write orchestration, batch ledger, recovery replay | `src/packages/core/src/engine.ts` |
+| Segment/block/footer/index layouts, CRCs, constants | `rtdb-node/packages/core/src/format.ts` |
+| Segment lifecycle: create / roll / seal / `.idx` / fsync | `rtdb-node/packages/core/src/segment-store.ts` |
+| Write buffering, block triggering, block encoding | `rtdb-node/packages/core/src/segment-writer.ts` |
+| Codec registry and automatic selection | `rtdb-node/packages/core/src/encoder/registry.ts` (plus `encoder/*-codec.ts`) |
+| WAL: line format / batches / safe point / truncation | `rtdb-node/packages/core/src/wal.ts` |
+| Write orchestration, batch ledger, recovery replay | `rtdb-node/packages/core/src/engine.ts` |
 
 ---
 
@@ -320,3 +320,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-10-17 | §2.2 block flags add bit3 `receivedTime`: 16B `[receivedMin][receivedMax]` server receive-time window at the block tail (included in `totalLength` and the CRC chain); §4 CRC chain updated | GLM-5.3-Flash |
 | 2026-10-18 | Quality flags implemented: §1 directory tree gains `retention.json` / `quality.json`; §2.2 flag bit2 `qualityPresent` turns from reserved into real (a `pointCount`-byte quality array at the block tail, zero cost for all-Good blocks); §4 CRC chain includes the quality array; §5 write path gains the quality store policy step (reject / drop); §6 WAL `q` semantics updated; §8 constants add `qualityStore` / `qualityOnReject` and the quality value range | DeepSeek-V4.1-Flash |
 | 2026-11-07 | §2.1 / §2.2 mark the backfill flag bits as reserved; §5 step 9 documents the data-day block split — a cross-day block makes day-directory pruning lose points, so backfilled data becomes a fresh segment in the historical day directory | Tencent Hunyuan Hy |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

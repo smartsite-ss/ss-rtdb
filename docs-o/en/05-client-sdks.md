@@ -40,7 +40,7 @@ from the language type when writing, and narrows it back when reading.
 npm install @ss/rtdb-client
 ```
 
-Or, inside this repository, import the workspace source directly:
+Or, inside this repository, import the workspace source directly (path relative to `rtdb-node/`):
 
 ```ts
 import { RtdbClient } from './packages/demo/client-node/src/index.ts';
@@ -314,3 +314,4 @@ Same retry policy as the Node SDK: only `429` and transport failures are retried
 | 2026-10-18 | Both SDKs gain the batch latest-point call (`queryLastBatch` → `Map<string, ClientPoint \\| null>` / `query_last_batch` → `Dict[str, Optional[Point]]`) over `POST /api/v1/query/last-batch`, keeping request order and mapping unknown metrics to `null` | Step-5-Preview |
 | 2026-10-18 | §1.5 documents the new `cpu` / `memory` fields of `StatusReport` | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §1.4 documents sending/receiving the u8 `quality` flag and the storage policy; `StatusReport.write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); the workspace-source import example is now relative to `rtdb-node/` | DeepSeek-V4.1-Flash |

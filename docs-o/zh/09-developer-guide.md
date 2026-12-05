@@ -4,7 +4,7 @@
 
 ```
 ss-rtdb/
-├── src/                              # npm 工作区根目录 —— 所有 npm 命令在此执行
+├── rtdb-node/                        # Node 后端 —— npm 工作区根目录；其 npm 命令在此执行
 │   ├── package.json                  # 工作区根脚本
 │   ├── tsconfig.base.json            # 共享编译选项
 │   ├── packages/
@@ -28,7 +28,6 @@ ss-rtdb/
 │   │   │   └── src/{server,config,auth,users,tokens,line-protocol,json-codec,metrics,logger}.ts
 │   │   ├── cli/                      # @ss/rtdb-cli —— rtdbctl
 │   │   │   └── src/{cli,args,commands,local,output}.ts
-│   │   ├── admin/                    # @ss/rtdb-admin —— Vue 3 控制台（私有包）
 │   │   └── demo/                     # 演示与测试客户端（npm 工作区）+ 统一配置
 │   │       ├── client-node/          # @ss/rtdb-client —— Node SDK（纯 HTTP）
 │   │       ├── client-python/        # ss-rtdb-client —— Python SDK（仅标准库）
@@ -36,31 +35,47 @@ ss-rtdb/
 │   │       └── conf/                 # rtdb-server.json / client-smart-site.json
 │   ├── __tests__/                    # node:test 测试套件 + 基准
 │   └── scripts/{check-runtime-dependencies,check-throughput-regression}.ts
+├── rtdb-web/                         # Web 控制台 —— 独立 npm 工程（自带 package.json + 锁文件）
+│   ├── src/                          # Vue 3 + Vite 源码（只消费公开 REST API）
+│   ├── tests/                        # 控制台工具函数的 node:test 套件（csv / format / time range / xls）
+│   └── dist/                         # 构建产物，由 /admin 提供（已 gitignore）
+├── bin/                              # 启动 / 打包脚本
+├── conf/                             # rtdb-server.json —— 服务端默认配置
 └── docs-o/
     ├── en/                           # 英文文档
     └── zh/                           # 本中文文档
 ```
 
-依赖方向（无环）：
+依赖方向（无环；`rtdb-web` 从不导入任何 Node 后端包）：
 
 ```
-admin ──┐
-cli ────┼──> server ──> core
-        └──> client-node   （仅 HTTP，不含引擎）
+cli ──┬──> server ──> core
+      └──> client-node   （仅 HTTP，不含引擎）
+rtdb-web ──> 公开 REST API
 ```
 
-## 2. npm 脚本（在 `src/` 下执行）
+## 2. npm 脚本（默认在 `rtdb-node/` 下执行）
 
 | 命令 | 作用 |
 | ---- | ---- |
 | `npm install` | 链接各工作区，安装开发工具链 |
-| `npm run build` | 构建所有定义了 `build` 的工作区（core、client-node、admin） |
-| `npm run typecheck` | 对工作区执行 `tsc --noEmit`，对 admin 执行 `vue-tsc` |
+| `npm run build` | 构建所有定义了 `build` 的工作区（core、client-node） |
+| `npm run typecheck` | 对工作区执行 `tsc --noEmit` |
 | `npm test` | 用 `node --test` 运行全部 `__tests__/*.test.ts` |
 | `npm run test:primitives` / `test:encoder` | 单个测试套件 |
 | `npm run bench` | 运行基准套件 |
 | `npm run bench:regression` | 与记录的基线比较吞吐 |
 | `npm run check:deps` | 断言运行时闭包不含第三方 / 原生依赖 |
+
+Web 控制台是独立工程（自带锁文件），脚本在 `rtdb-web/` 下执行：
+
+| 命令 | 作用 |
+| ---- | ---- |
+| `npm install` | 安装 Vue / Vite / `vue-tsc` |
+| `npm run dev` | Vite 开发服务器（API 基址在界面中配置，见文档 07） |
+| `npm run build` | `vue-tsc --noEmit` + `vite build`，产物在 `rtdb-web/dist/` |
+| `npm run typecheck` | `vue-tsc --noEmit` |
+| `npm test` | 用 `node --test` 运行 `tests/*.test.ts` |
 
 直接启动也行（Node ≥ 24 原生剥离类型，无需构建步骤）：
 
@@ -71,7 +86,7 @@ node packages/cli/src/main.ts status
 
 ## 3. 测试
 
-测试套件位于 `src/__tests__/`，使用内置的 `node:test` 运行器：
+测试套件位于 `rtdb-node/__tests__/`，使用内置的 `node:test` 运行器：
 
 | 套件 | 覆盖范围 |
 | ---- | -------- |
@@ -161,7 +176,7 @@ npm run bench:regression -- --update-baseline   # 有意变更后重新记录基
 1. 属于引擎行为时在 `packages/core/src/` 实现；属于协议时在 `packages/server/src/` 实现。
    保持引擎不引入任何 HTTP 概念。
 2. 在包的 `index.ts` 中导出新的公开符号。
-3. 在 `src/__tests__/` 下添加测试。
+3. 在 `rtdb-node/__tests__/` 下添加测试。
 4. 属于数据面时，在**两个 SDK 中都**镜像该 API（Node 与 Python 必须保持契约一致）。
 5. 在 `packages/cli/src/commands.ts` 中新增 `rtdbctl` 子命令（在 `COMMANDS` 与 `USAGE_TEXT`
    中注册），并有意选择在线（HTTP）或离线（本地数据根）传输方式。
@@ -194,3 +209,4 @@ Apache License 2.0。贡献按同一许可证接受；请保持文件头完整�
 | ---- | ---- | -------- |
 | 2026-10-17 | 创建中文译本（新增页面，对应英文 09-developer-guide.md） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §4 基准表新增 B7（跨时间跨度查询性能矩阵，1/5/10/20/30/50/100 天） | GLM-5.3-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

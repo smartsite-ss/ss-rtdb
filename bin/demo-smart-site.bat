@@ -31,13 +31,13 @@ REM   Rehearse the same batch size without writing (prints one wire batch):
 REM   bin\demo-smart-site.bat dry --points-per-tick 5000
 REM   
 REM Notes:
-REM   - The script always runs from the repository "src" directory, so relative
+REM   - The script always runs from the repository "rtdb-node" directory, so relative
 REM     paths such as ..\release\sea\rtdb.token resolve from there.
 REM   - Without an explicit --token / --token-file the client reads RTDB_TOKEN,
-REM     then src\rtdb.token, then rtdb.token next to the running executable.
+REM     then rtdb-node\rtdb.token, then rtdb.token next to the running executable.
 
 set "SCRIPT_DIR=%~dp0"
-set "SRC_DIR=%SCRIPT_DIR%..\src"
+set "SRC_DIR=%SCRIPT_DIR%..\rtdb-node"
 set "CLIENT=packages\demo\client-smart-site\src\main.ts"
 
 where node >nul 2>nul

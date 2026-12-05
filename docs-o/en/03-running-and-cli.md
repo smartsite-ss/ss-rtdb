@@ -3,7 +3,7 @@
 ## 1. Starting the server
 
 ```bash
-# From the workspace root (src/)
+# From the workspace root (rtdb-node/)
 npm start --workspace @ss/rtdb-server
 
 # Or directly
@@ -14,8 +14,8 @@ node packages/server/src/main.ts   # add --config via RTDB_CONFIG
 > **Runtime config file.** The server loads `conf/rtdb-server.json` from its **working directory** when that
 > file exists (see [02 — Configuration](./02-configuration.md) §2). `bin\start-server.bat` runs with the
 > repository / release-package root as the working directory, so `conf/rtdb-server.json` applies automatically.
-> `npm start --workspace @ss/rtdb-server` runs in `src/packages/server` instead — set `RTDB_CONFIG` explicitly
-> there, or start with `node src/packages/server/src/main.ts` from the root.
+> `npm start --workspace @ss/rtdb-server` runs in `rtdb-node/packages/server` instead — set `RTDB_CONFIG` explicitly
+> there, or start with `node rtdb-node/packages/server/src/main.ts` from the root.
 
 Startup log line:
 
@@ -71,7 +71,7 @@ After=network.target
 [Service]
 Type=simple
 User=ssrtdb
-WorkingDirectory=/opt/ss-rtdb/src
+WorkingDirectory=/opt/ss-rtdb/rtdb-node
 Environment=RTDB_CONFIG=/etc/rtdb/rtdb.config.json
 ExecStart=/usr/bin/node packages/server/src/main.ts
 ExecStop=/bin/kill -TERM $MAINPID
@@ -350,3 +350,4 @@ systemctl start ss-rtdb
 | 2026-10-18 | §2.2 command table and §2.6 `backup` gain `--from` / `--to` (copy only the day directories in range, write `manifest.json`, restore merges by day) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §2.4 `status` output gains `cpu.percent`, `cpu.systemPercent`, `memory.rssMb`, `memory.systemPercent` and `memory.heapPercent`, with the single-core vs machine-share wording | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §2.4 `status` output gains `write.qualityDropped` (points discarded by the quality store policy) | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

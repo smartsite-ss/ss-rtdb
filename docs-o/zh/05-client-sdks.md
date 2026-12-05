@@ -39,7 +39,7 @@
 npm install @ss/rtdb-client
 ```
 
-在本仓库内也可以直接导入工作区源码：
+在本仓库内也可以直接导入工作区源码（路径相对 `rtdb-node/`）：
 
 ```ts
 import { RtdbClient } from './packages/demo/client-node/src/index.ts';
@@ -311,3 +311,4 @@ except RtdbClientError as error:
 
 | 2026-10-18 | §1.5 补充 `StatusReport` 的 `cpu` / `memory` 字段 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §1.4 补充 `quality` u8 质量位的收发与落盘策略说明；`StatusReport.write` 增加 `qualityDropped` | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；工作区源码导入示例改为相对 `rtdb-node/` | DeepSeek-V4.1-Flash |

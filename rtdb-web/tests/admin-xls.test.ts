@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { buildXlsWorkbook } from '../packages/admin/src/xls.ts';
+import { buildXlsWorkbook } from '../src/xls.ts';
 
 function buildOneRow(values: (string | number | boolean | null)[]): string {
   return buildXlsWorkbook([{ name: 'sheet', columns: ['c1', 'c2', 'c3'], rows: [values] }]);

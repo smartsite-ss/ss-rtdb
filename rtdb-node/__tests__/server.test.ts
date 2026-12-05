@@ -1752,9 +1752,9 @@ describe('server: /admin 静态托管', () => {
   });
 
   it('内置形态默认静态根：尾分隔符被消除，/admin/ 与相对资源均可命中', async (context) => {
-    const bundledIndexUrl = new URL('../packages/admin/dist/index.html', import.meta.url);
+    const bundledIndexUrl = new URL('../../rtdb-web/dist/index.html', import.meta.url);
     if (!existsSync(bundledIndexUrl)) {
-      context.skip('packages/admin/dist 未构建（先执行 npm run build --workspace @ss/rtdb-admin）');
+      context.skip('rtdb-web/dist 未构建（先在 rtdb-web/ 执行 npm run build）');
       return;
     }
     const { server, baseUrl } = await startTestServer({ admin: { enabled: true, staticDir: '' } });

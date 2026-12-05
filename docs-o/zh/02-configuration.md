@@ -29,7 +29,8 @@ ss-rtdb/            （仓库根目录，或发布包的根目录）
 ├── bin/            启动 / 打包脚本
 ├── conf/
 │   └── rtdb-server.json    <- 改这个文件；由工作目录自动加载
-└── src/
+├── rtdb-node/      Node 后端（npm 工作区根目录）
+└── rtdb-web/       Web 控制台（独立 npm 工程）
 ```
 
 `bin\start-server.bat` 会把仓库（或发布包）根目录作为工作目录启动服务，因此无需任何环境变量即可加载该文件。
@@ -120,7 +121,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `auth.usersFile` | `""` | 用户目录 JSON；留空 = `{dataDir}/rtdb-users.json`。 |
 | `auth.tokensFile` | `""` | API 令牌目录 JSON；留空 = `{dataDir}/rtdb-tokens.json`。 |
 | `admin.enabled` | `true` | 在 `/admin` 提供 Web 控制台。 |
-| `admin.staticDir` | `""` | 覆盖控制台静态资源目录；留空 = 内置的 `packages/admin/dist`。 |
+| `admin.staticDir` | `""` | 覆盖控制台静态资源目录；留空 = 自动探测 `rtdb-web/dist`（发布包 / SEA 布局则为 `admin/dist`）。 |
 | `admin.exposePaths` | `false` | `false`：`GET /api/v1/databases/:db` 返回**相对工作目录**的路径（如 `rtdb-data/plant_a`）；`true`：返回解析后的绝对路径（会暴露主机目录结构）。 |
 | `cors.allowedOrigins` | `[]` | 显式开启的 CORS 来源；`["*"]` 允许任意。留空则完全关闭 CORS。 |
 | `compat.influx.enabled` | `true` | InfluxDB 兼容层总开关（`/write`、`/api/v2/write`、`/api/v3/write_lp`、`/ping`、`/query`）。 |
@@ -276,7 +277,7 @@ console.log(hashPassword('your-strong-password'));
 
 ### 6.3 独立部署 Web 控制台（CORS）
 
-把 `packages/admin/dist` 部署到自己的 Web 服务器，并指向远端实例。浏览器会跨域调用 REST API，
+把 `rtdb-web/dist` 部署到自己的 Web 服务器，并指向远端实例。浏览器会跨域调用 REST API，
 因此该实例必须允许该来源：
 
 ```json
@@ -334,3 +335,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-10-17 | `admin.exposePaths` 默认改为 `false`：数据库目录按工作目录相对路径报告，`true` 才返回绝对路径 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 新增 §3「兼容层（`compat.influx`）」12 个配置项说明与 12 个 `RTDB_COMPAT_INFLUX_*` 环境变量（默认开启写入兼容、InfluxQL `read-only`，并说明 tag/field 折叠、precision、跨请求不覆盖等语义） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 新增 `quality.store` / `quality.onReject` 配置项（含库级 `quality.json` 覆盖）与 `RTDB_QUALITY_STORE` / `RTDB_QUALITY_ON_REJECT` 环境变量 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

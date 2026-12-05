@@ -6,7 +6,7 @@ REM Contact: zkxxa@qq.com, zcwebms@gmail.com
 REM
 REM Start the ss-rtdb server (Form B) in the foreground.
 REM Works both from the repository root and from a release package, because both keep the same
-REM layout (bin\ next to src\packages\server).
+REM layout (bin\ next to rtdb-node\packages\server).
 REM
 REM Usage:
 REM   bin\start-server.bat
@@ -25,9 +25,9 @@ REM   bin\start-server.bat
 setlocal
 
 set "ROOT=%~dp0.."
-if not exist "%ROOT%\src\packages\server\src\main.ts" set "ROOT=%~dp0"
-if not exist "%ROOT%\src\packages\server\src\main.ts" (
-  echo [ERROR] src\packages\server\src\main.ts not found.
+if not exist "%ROOT%\rtdb-node\packages\server\src\main.ts" set "ROOT=%~dp0"
+if not exist "%ROOT%\rtdb-node\packages\server\src\main.ts" (
+  echo [ERROR] rtdb-node\packages\server\src\main.ts not found.
   echo [ERROR] Run this script from the repository root or from a release package.
   exit /b 1
 )
@@ -57,7 +57,7 @@ echo [INFO]   hint     : press Ctrl+C to stop gracefully
 echo.
 
 cd /d "%ROOT%"
-node src\packages\server\src\main.ts
+node rtdb-node\packages\server\src\main.ts
 set "EXITCODE=%ERRORLEVEL%"
 if not "%EXITCODE%"=="0" echo [ERROR] server exited with code %EXITCODE%
 endlocal & exit /b %EXITCODE%

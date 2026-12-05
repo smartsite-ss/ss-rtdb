@@ -18,7 +18,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ERROR_CODE, RtdbError } from '../../core/src/errors.ts';
@@ -1125,11 +1125,27 @@ export class RtdbServer {
    * Absolute root of the admin bundle. Always passed through `resolve()` so the trailing separator that
    * `fileURLToPath` keeps for a directory URL is dropped — `handleAdmin` compares against
    * `${rootDirectory}${sep}`, which would otherwise never match.
+   *
+   * The console is a standalone project (`rtdb-web/`), so the bundled location is discovered at runtime:
+   * cwd-relative candidates cover the repository and release layouts (where start scripts `cd` to the root),
+   * while module-relative candidates cover `node rtdb-node/packages/server/src/main.ts` from another directory.
+   * `admin/dist` remains supported for the SEA bundle, which ships the console next to the executable.
    */
   private resolveAdminRoot(): string {
     const configured = this.config.admin.staticDir;
     if (configured.length > 0) return resolve(configured);
-    return resolve(fileURLToPath(new URL('../../admin/dist/', import.meta.url)));
+
+    const moduleDirectory = dirname(fileURLToPath(import.meta.url));
+    const candidates = [
+      resolve(process.cwd(), 'rtdb-web', 'dist'),
+      resolve(process.cwd(), 'admin', 'dist'),
+      resolve(moduleDirectory, '..', '..', '..', '..', 'rtdb-web', 'dist'),
+      resolve(moduleDirectory, '..', '..', 'admin', 'dist'),
+    ];
+    for (const candidate of candidates) {
+      if (existsSync(join(candidate, 'index.html'))) return candidate;
+    }
+    return candidates[0] as string;
   }
 
   /* ---------- Existence and parameter validation ---------- */

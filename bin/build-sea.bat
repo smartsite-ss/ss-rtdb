@@ -18,8 +18,8 @@ setlocal enabledelayedexpansion
 set "ROOT=%~dp0.."
 cd /d "%ROOT%"
 
-if not exist "%ROOT%\src\packages\server\src\main.ts" (
-  echo [ERROR] src\packages\server\src\main.ts not found. Run this script from the repository.
+if not exist "%ROOT%\rtdb-node\packages\server\src\main.ts" (
+  echo [ERROR] rtdb-node\packages\server\src\main.ts not found. Run this script from the repository.
   exit /b 1
 )
 
@@ -34,9 +34,21 @@ if %NODE_MAJOR% LSS 24 (
   exit /b 1
 )
 
-if not exist "%ROOT%\src\node_modules" (
+if not exist "%ROOT%\rtdb-node\node_modules" (
   echo [INFO] installing workspace dependencies ...
-  pushd "%ROOT%\src"
+  pushd "%ROOT%\rtdb-node"
+  call npm install
+  if errorlevel 1 (
+    echo [ERROR] npm install failed.
+    popd
+    exit /b 1
+  )
+  popd
+)
+
+if not exist "%ROOT%\rtdb-web\node_modules" (
+  echo [INFO] installing web console dependencies ...
+  pushd "%ROOT%\rtdb-web"
   call npm install
   if errorlevel 1 (
     echo [ERROR] npm install failed.
@@ -47,8 +59,8 @@ if not exist "%ROOT%\src\node_modules" (
 )
 
 echo [INFO] building the web console (required for /admin/) ...
-pushd "%ROOT%\src"
-call npm run build --workspace @ss/rtdb-admin
+pushd "%ROOT%\rtdb-web"
+call npm run build
 if errorlevel 1 (
   echo [ERROR] the admin console build failed.
   popd

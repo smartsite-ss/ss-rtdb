@@ -4,7 +4,7 @@
 
 ```
 ss-rtdb/
-├── src/                              # npm workspace root — run all npm commands here
+├── rtdb-node/                        # Node backend — npm workspace root; run its npm commands here
 │   ├── package.json                  # workspace root scripts
 │   ├── tsconfig.base.json            # shared compiler options
 │   ├── packages/
@@ -28,7 +28,6 @@ ss-rtdb/
 │   │   │   └── src/{server,config,auth,users,tokens,line-protocol,json-codec,metrics,logger}.ts
 │   │   ├── cli/                      # @ss/rtdb-cli — rtdbctl
 │   │   │   └── src/{cli,args,commands,local,output}.ts
-│   │   ├── admin/                    # @ss/rtdb-admin — Vue 3 console (private package)
 │   │   └── demo/                     # demo / test clients (npm workspaces) + shared config
 │   │       ├── client-node/          # @ss/rtdb-client — Node SDK (HTTP only)
 │   │       ├── client-python/        # ss-rtdb-client — Python SDK (stdlib only)
@@ -36,29 +35,45 @@ ss-rtdb/
 │   │       └── conf/                 # rtdb-server.json / client-smart-site.json
 │   ├── __tests__/                    # node:test suites + benchmarks
 │   └── scripts/{check-runtime-dependencies,check-throughput-regression}.ts
+├── rtdb-web/                         # Web console — independent npm project (own package.json + lockfile)
+│   ├── src/                          # Vue 3 + Vite sources (consumes the public REST API only)
+│   ├── tests/                        # node:test suites for console helpers (csv / format / time range / xls)
+│   └── dist/                         # build output served at /admin (gitignored)
+├── bin/                              # start / packaging scripts
+├── conf/                             # rtdb-server.json — server defaults
 └── docs-o/en/                        # this documentation
 ```
 
-Dependency direction (no cycles):
+Dependency direction (no cycles; `rtdb-web` never imports a Node backend package):
 
 ```
-admin ──┐
-cli ────┼──> server ──> core
-        └──> client-node   (HTTP only, no engine)
+cli ──┬──> server ──> core
+      └──> client-node   (HTTP only, no engine)
+rtdb-web ──> public REST API
 ```
 
-## 2. npm scripts (run from `src/`)
+## 2. npm scripts (run from `rtdb-node/` unless stated otherwise)
 
 | Command | What it does |
 | ------- | ------------ |
 | `npm install` | Link workspaces, install the dev toolchain |
-| `npm run build` | Build every workspace that defines `build` (core, client-node, admin) |
-| `npm run typecheck` | `tsc --noEmit` for the workspace + `vue-tsc` for admin |
+| `npm run build` | Build every workspace that defines `build` (core, client-node) |
+| `npm run typecheck` | `tsc --noEmit` for the workspace |
 | `npm test` | Run all `__tests__/*.test.ts` with `node --test` |
 | `npm run test:primitives` / `test:encoder` | Single suites |
 | `npm run bench` | Run the benchmark suite |
 | `npm run bench:regression` | Compare throughput against the recorded baseline |
 | `npm run check:deps` | Assert the runtime closure has no third-party / native dependency |
+
+The Web console is a separate project with its own lockfile; its scripts run from `rtdb-web/`:
+
+| Command | What it does |
+| ------- | ------------ |
+| `npm install` | Install Vue / Vite / `vue-tsc` |
+| `npm run dev` | Vite dev server (the API base URL is a runtime setting in the UI) |
+| `npm run build` | `vue-tsc --noEmit` + `vite build` into `rtdb-web/dist/` |
+| `npm run typecheck` | `vue-tsc --noEmit` |
+| `npm test` | Run `tests/*.test.ts` with `node --test` |
 
 Start things directly (no build step needed, Node ≥ 24 strips types natively):
 
@@ -69,7 +84,7 @@ node packages/cli/src/main.ts status
 
 ## 3. Tests
 
-Suites live in `src/__tests__/` and use the built-in `node:test` runner:
+Suites live in `rtdb-node/__tests__/` and use the built-in `node:test` runner:
 
 | Suite | Covers |
 | ----- | ------ |
@@ -160,7 +175,7 @@ dependency needs a strong justification and a documented exception.
 1. Implement in `packages/core/src/` when it is engine behaviour; in `packages/server/src/` when it is
    protocol. Keep the engine free of HTTP concepts.
 2. Export new public symbols from the package `index.ts`.
-3. Add tests under `src/__tests__/`.
+3. Add tests under `rtdb-node/__tests__/`.
 4. Mirror the API in **both** SDKs when it is part of the data plane (Node + Python must stay
    contract-identical).
 5. Add a `rtdbctl` subcommand in `packages/cli/src/commands.ts` (register it in `COMMANDS` and in
@@ -194,3 +209,4 @@ Apache License 2.0. Contributions are accepted under the same license; keep the 
 | ---- | ------ | ----- |
 | 2026-10-17 | Revision-history section introduced (earlier revisions of this page predate the log) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §4 benchmark table adds B7 (cross-span query performance matrix, 1/5/10/20/30/50/100 days) | GLM-5.3-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

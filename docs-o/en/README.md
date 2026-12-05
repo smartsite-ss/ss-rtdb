@@ -62,14 +62,17 @@ Requirements: **Node.js ≥ 24** (the sources run directly through Node's native
 stripping) and npm.
 
 ```bash
-# 1. Get the source and install workspace dependencies
-cd ss-rtdb/src
+# 1. Get the source and install Node workspace dependencies
+cd ss-rtdb/rtdb-node
 npm install
 
-# 2. Build the Web console (optional — skip it and /admin simply 404s)
-npm run build --workspace @ss/rtdb-admin
+# 2. (Optional) build the Web console — a separate npm project; skip it and /admin simply 404s
+cd ../rtdb-web
+npm install
+npm run build
 
 # 3. Start the server (foreground; sources run directly, no build needed)
+cd ../rtdb-node
 npm start --workspace @ss/rtdb-server
 # -> rtdb-server started: http://127.0.0.1:6180 (dataDir=./rtdb-data)
 ```
@@ -117,8 +120,8 @@ curl http://127.0.0.1:6180/api/v1/status
 curl http://127.0.0.1:6180/metrics     # Prometheus exposition
 ```
 
-Open the Web console at <http://127.0.0.1:6180/admin/> (requires the `admin` package to be built — see
-[07](./07-web-admin.md)).
+Open the Web console at <http://127.0.0.1:6180/admin/> (requires `npm install && npm run build` in
+`rtdb-web/` — see [07](./07-web-admin.md)).
 
 ---
 
@@ -126,12 +129,11 @@ Open the Web console at <http://127.0.0.1:6180/admin/> (requires the `admin` pac
 
 ```
 ss-rtdb/
-├── src/                         # npm workspace root (package.json lives here)
+├── rtdb-node/                   # Node backend — npm workspace root (package.json lives here)
 │   ├── packages/
 │   │   ├── core/                # @ss/rtdb-core      — engine, zero dependencies
 │   │   ├── server/              # @ss/rtdb-server    — Form B HTTP service (rtdb-server)
 │   │   ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│   │   ├── admin/               # @ss/rtdb-admin     — Vue 3 Web console (private)
 │   │   └── demo/                # demo / test clients (npm workspaces) + shared config
 │   │       ├── client-node/     # @ss/rtdb-client    — Node.js SDK
 │   │       ├── client-python/   # ss-rtdb-client     — Python SDK (stdlib only)
@@ -140,6 +142,10 @@ ss-rtdb/
 │   ├── __tests__/               # unit / integration tests
 │   ├── scripts/                 # dependency audit, throughput regression gate
 │   └── package.json             # workspace root scripts
+├── rtdb-web/                    # Web console — independent npm project (own lockfile + build)
+│   ├── src/                     # Vue 3 + Vite sources (consumes the public REST API only)
+│   ├── tests/                   # node:test suites for the console helpers
+│   └── package.json             # console scripts (dev / build / typecheck / test)
 └── docs-o/en/                   # this documentation
 ```
 
@@ -182,3 +188,4 @@ Apache License 2.0. Every source file carries the standard Apache-2.0 header; se
 | 2026-10-17 | Documentation index: added 10 — Smart Site demo client | DeepSeek-V4.1-Flash |
 | 2026-10-17 | Quick start: documented console sign-in (default administrator `admin` / `ss-rtdb`) and the `POST /api/v1/auth/login` example | DeepSeek-V4.1-Flash |
 | 2026-10-17 | Documentation index: added 11 — Storage format & write path (detailed design) | GLM-5.3-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

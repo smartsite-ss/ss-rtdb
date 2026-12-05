@@ -4,10 +4,11 @@
 [README.md](./README.md) 与 [docs-o/zh](./docs-o/zh/README.md)。
 
 > English summary: `ss-rtdb` is a two-form real-time / time-series database (embedded `@ss/rtdb-core`
-> and standalone `rtdb-server` + `rtdbctl` + SDKs + Vue 3 console) living in a single npm workspace at
-> `src/`. **All npm commands run in `src/`.** The runtime closure (`core` / `client-node` / `server` /
-> `cli`) must keep **zero third-party and zero native dependencies**, and every behavior change must be
-> mirrored in **both** `docs-o/en/` and `docs-o/zh/`.
+> and standalone `rtdb-server` + `rtdbctl` + SDKs + Vue 3 console). The Node backend lives in the npm
+> workspace at `rtdb-node/` and the Web console is the independent `rtdb-web/` project. **All npm
+> commands run in `rtdb-node/`, except the console commands, which run in `rtdb-web/`.** The runtime
+> closure (`core` / `client-node` / `server` / `cli`) must keep **zero third-party and zero native
+> dependencies**, and every behavior change must be mirrored in **both** `docs-o/en/` and `docs-o/zh/`.
 
 ## 1. 项目速览
 
@@ -22,16 +23,16 @@
 - 版本 `0.1.0`，许可证 Apache-2.0；**Node ≥ 24**（源码经 Node 原生类型剥离直接运行，
   所以 `server` / `cli` 无需构建）；Python SDK 要求 CPython ≥ 3.9。
 
-## 2. 常用命令（工作目录一律为 `src/`）
+## 2. 常用命令（工作目录默认 `rtdb-node/`；Web 控制台命令在 `rtdb-web/`）
 
 | 目的 | 命令 |
 | ---- | ---- |
 | 安装工作区依赖 | `npm install` |
-| 类型检查（含 admin 的 vue-tsc） | `npm run typecheck` |
+| 类型检查 | `npm run typecheck` |
 | 全量测试 | `npm test` |
 | 单个套件 | `npm run test:primitives` / `npm run test:encoder` / `node --test __tests__/engine.test.ts` |
 | 依赖策略校验（运行时闭包无第三方） | `npm run check:deps` |
-| 构建可发布产物（仅 core、client-node、admin） | `npm run build` |
+| 构建可发布产物（仅 core、client-node） | `npm run build` |
 | 基准 | `npm run bench` |
 | 吞吐回归门禁（退化 >15% 失败） | `npm run bench:regression`（`-- --update-baseline` 重录基线） |
 | 启动服务（源码树） | `npm start --workspace @ss/rtdb-server`（等价 `node packages/server/src/main.ts`） |
@@ -43,17 +44,21 @@
 | 启动演示服务器（读取 `demo/conf` 统一配置） | `bin\start-demo-server.bat`（端口被占用时 `set RTDB_PORT=6190`） |
 | 压测演示服务（服务端需已启动，脚本不拉服务） | `bin\start-demo-server.bat bench <pts/s> <seconds> [客户端参数]`；变量数阶梯（1000/3000/6000/10000 指标各一库）：`bin\start-demo-server.bat vars <pts/s> <seconds>`；客户端 `--metrics <n>` 按 `#k` 后缀复制目录 |
 | 远程冒烟测试（对已发布实例写入并校验模拟数据） | `bin\start-demo-server.bat remote [host[:port] 或 URL]`（默认 `https://smartsite.top:8081`、库 `smart_site_remote`，默认 1 批 44 点 + `--verify`；位置参数可写 `smartsite.top:8081`，自动补 `https://`，裸 IP 会证书校验失败；`RTDB_REMOTE_URL` / `RTDB_REMOTE_DB` 覆盖；令牌 `--token` → `RTDB_TOKEN` → `bin\rtdb.remote.token` → `RTDB_DEMO_USER`/`RTDB_DEMO_PASSWORD` 登录后铸造 `role=write` 的 `demo-remote` 令牌并缓存，避免 `console login` 单会话语义导致长跑 401） |
-| 控制台开发服务器 | `npm run dev --workspace @ss/rtdb-admin` |
+| 控制台开发服务器 | 在 `rtdb-web/` 下执行 `npm run dev`（Vite） |
+| 构建 / 校验 Web 控制台（在 `rtdb-web/`） | `npm run build`（vue-tsc + vite build，产物 `rtdb-web/dist/`）、`npm run typecheck`、`npm test` |
 | Python SDK 测试 | `cd packages/demo/client-python` 后 `python -m pytest tests/` |
 
-注意：`server` 与 `cli` 包**没有 `build` 脚本**（直接运行 `.ts`）；`npm run build` 只构建
-`core`、`client-node`、`admin`。仓库没有 linter / formatter，类型检查 + 测试即为质量门禁。
+注意：`server` 与 `cli` 包**没有 `build` 脚本**（直接运行 `.ts`）；`rtdb-node` 的 `npm run build`
+只构建 `core`、`client-node`，Web 控制台在独立工程 `rtdb-web/` 内构建。仓库没有 linter / formatter，
+类型检查 + 测试即为质量门禁。
 
 **SEA 单文件 exe（`bin\build-sea.bat`）要点**
 
-- 单文件只包含代码：`admin\dist`（Web 控制台）与 `rtdb-data\`（数据根）**按设计外置**在 exe 同目录。
-- `server.ts` 用 `import.meta.url` 定位控制台，而 SEA 快照内没有模块 URL：打包时该引用被重写，
-  使默认控制台路径解析为 `<exe 目录>\admin\dist`（因此不要移动 `admin\` 目录）。
+- 单文件只包含代码：`admin\dist`（Web 控制台，由 `rtdb-web\dist` 复制而来）与 `rtdb-data\`（数据根）
+  **按设计外置**在 exe 同目录。
+- `server.ts` 用 `import.meta.url` 定位控制台，而 SEA 快照内没有模块 URL：打包时该引用被重写为
+  `<exe 目录>\server\src\server.ts`，模块相对的候选路径因此落在 exe 目录内；运行期由
+  `resolveAdminRoot()` 的 cwd 候选列表命中外置的 `<exe 目录>\admin\dist`（因此不要移动 `admin\` 目录）。
 - 首次构建需要联网（`postject` 安装到 `bin\.sea-tools`，已 gitignore）；产物约 89 MB，
   中间产物保留在 `release\sea\.build\` 便于排查。
 - 已验证：`PATH` 中不含 Node 时 exe 可独立运行，写入 / 查询 / `/admin/` 均正常。
@@ -64,12 +69,11 @@
 
 ```
 ss-rtdb/
-├── src/                      # npm 工作区根目录（package-lock.json 已入库）
+├── rtdb-node/                # Node 后端 —— npm 工作区根目录（package-lock.json 已入库）
 │   ├── packages/
 │   │   ├── core/             # @ss/rtdb-core     引擎，零依赖（dependencies: {}）
 │   │   ├── server/           # @ss/rtdb-server   HTTP 外壳，依赖 core；bin: rtdb-server
 │   │   ├── cli/              # @ss/rtdb-cli      bin: rtdbctl，依赖 client-node/core/server
-│   │   ├── admin/            # @ss/rtdb-admin    Vue 3 + Vite 控制台（private）
 │   │   └── demo/             # 演示与测试客户端（npm 工作区）+ conf/ 统一配置
 │   │       ├── client-node/  # @ss/rtdb-client   纯 HTTP SDK，零依赖
 │   │       ├── client-python/# ss-rtdb-client    Python SDK，仅标准库
@@ -77,6 +81,10 @@ ss-rtdb/
 │   │       └── conf/         # rtdb-server.json / client-smart-site.json
 │   ├── __tests__/            # node:test 套件（*.test.ts）+ benchmark/
 │   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts
+├── rtdb-web/                 # Web 控制台 —— 独立 npm 工程（自带 package.json、锁文件与构建）
+│   ├── src/                  # Vue 3 + Vite 源码（只消费公开 REST API）
+│   ├── tests/                # 控制台工具函数的 node:test 套件（csv / format / time range / xls）
+│   └── dist/                 # 构建产物，由 /admin 提供（不入库）
 ├── conf/                     # rtdb-server.json —— 服务端默认配置（工作目录存在时自动加载）
 ├── bin/                      # 发布 / 启动批处理脚本（.bat 规则见 §4 第 10 条）
 │   ├── build-release.bat     #   构建并打包到 release\ss-rtdb-<version>\
@@ -94,9 +102,9 @@ ss-rtdb/
 依赖方向（不得成环，引擎不得引入 HTTP 概念）：
 
 ```
-admin ──┐
-cli ────┼──> server ──> core
-        └──> client-node   （纯 HTTP，不含引擎）
+cli ──┬──> server ──> core
+      └──> client-node          （纯 HTTP，不含引擎）
+rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端包）
 ```
 
 `docs-e/` 是本地文档草稿目录，已被 `.gitignore` 忽略 —— **不要提交它**。
@@ -111,9 +119,9 @@ cli ────┼──> server ──> core
 3. **相对导入必须带 `.ts` 扩展名**（`import { X } from './engine.ts'`），
    因为启用了 `allowImportingTsExtensions` + `rewriteRelativeImportExtensions`。
 4. **类型导入用 `import type { … }`**（`verbatimModuleSyntax`）。
-5. **所有代码文件必须以 Apache-2.0 文件头开始（强制，无例外）** —— 覆盖 `src/**` 下的
+5. **所有代码文件必须以 Apache-2.0 文件头开始（强制，无例外）** —— 覆盖 `rtdb-node/**` 与 `rtdb-web/**` 下的
    `.ts` / `.js` / `.mjs` / `.cjs` / `.vue` / `.css` / `.html` / `.py` / `.toml`，
-   测试（`__tests__/**`）、基准、脚本（`scripts/**`）与构建配置同样适用。新建文件的第一步
+   测试（`__tests__/**`、`rtdb-web/tests/**`）、基准、脚本（`scripts/**`）与构建配置同样适用。新建文件的第一步
    就是写入这 4 行（注释语法按语言调整）：
 
    ```ts
@@ -130,8 +138,10 @@ cli ────┼──> server ──> core
    - 提交前自检（应无输出）：
 
      ```bash
-     grep -rl --include='*.ts' --include='*.vue' --include='*.py' \
+     cd rtdb-node && grep -rl --include='*.ts' --include='*.vue' --include='*.py' \
        -L 'SPDX-License-Identifier: Apache-2.0' packages/*/src packages/demo/*/src __tests__ scripts
+     cd ../rtdb-web && grep -rl --include='*.ts' --include='*.vue' \
+       -L 'SPDX-License-Identifier: Apache-2.0' src tests
      ```
 
 6. **错误处理**：抛 `RtdbError` 并携带 `ERROR_CODE`（`packages/core/src/errors.ts`），
@@ -169,45 +179,45 @@ cli ────┼──> server ──> core
       ```
 
 11. **代码注释一律英文（强制）**：
-    - 适用范围：**全部代码文件**，包括前端 `src/packages/admin/**` —— `src/**` 下的
-      `.ts` / `.js` / `.mjs` / `.vue` / `.css` / `.html` / `.py`、`src/__tests__/**`、`src/scripts/**`、
+    - 适用范围：**全部代码文件**，包括前端 `rtdb-web/**` —— `rtdb-node/**` 下的
+      `.ts` / `.js` / `.mjs` / `.vue` / `.css` / `.html` / `.py`、`rtdb-node/__tests__/**`、`rtdb-node/scripts/**`、
       `bin/**`、构建配置；含行内注释、块注释、JSDoc、模板与样式注释、构建配置说明。
       **新增文件与本次改动的代码必须使用英文注释**；历史文件中的中文注释在修改该文件时一并
       改为英文，不要求一次性重写全部存量。
     - 日志文案、错误信息、变量/函数/类型命名同样使用英文。中文只允许出现在 `docs-o/`、`docs-e/`、
-      根 `README.md`、`AGENTS.md`、前端语言包 `src/packages/admin/src/locales/**` 的
+      根 `README.md`、`AGENTS.md`、前端语言包 `rtdb-web/src/locales/**` 的
       **用户可见文案**、`i18n.ts` 中 `LOCALE_OPTIONS` 的本地语言名，以及测试 / 演示夹具中的中文
       **数据值**（如设备名、指标名）。
     - 注释引用既有中文文档路径时可保留路径原文（如 `docs-e/03-详细设计/...`），说明文字仍用英文。
     - 提交前对本次改动涉及的文件自检（应为空；命中即需改写为英文）：
 
       ```bash
-      git diff HEAD --name-only -- src bin \
-        | grep -vE '(/locales/|admin/src/i18n\.ts)$' \
+      git diff HEAD --name-only -- rtdb-node rtdb-web bin \
+        | grep -vE '(/locales/|src/i18n\.ts)$' \
         | xargs -r grep -nP '[\x{4e00}-\x{9fff}]'
       ```
 
 12. **前端必须支持多语言（强制，无例外）**：
-    - 所有前端界面（当前为 `src/packages/admin`）的**用户可见文案**必须取自 i18n 语言资源，
+    - 所有前端界面（当前为 `rtdb-web`）的**用户可见文案**必须取自 i18n 语言资源，
       禁止在 `.vue` / `.ts` 中硬编码整句中文或英文（`console` 调试日志、`code`/`mono` 展示的
       协议字段名、HTTP 路径与错误码除外）。
     - **默认语言为英文（`en`）**，必须同时提供**中文（`zh`）**；当前语言集为
       `en` / `zh` / `zh-TW` / `ja` / `ko` / `th` / `de` / `fr` / `ru` / `pt-BR` / `id` / `vi` /
-      `es-MX` / `tr`，增删语言须同步 `packages/admin/src/i18n.ts` 的 `LOCALE_OPTIONS` 与词典。
+      `es-MX` / `tr`，增删语言须同步 `rtdb-web/src/i18n.ts` 的 `LOCALE_OPTIONS` 与词典。
       语言选择持久化在浏览器本地（`localStorage`），刷新后保持。
     - 新增/修改文案时**必须同时补齐全部语言词典的键**，每份词典都以 `Record<MessageKey, string>`
       约束于 `locales/en.ts`；缺键会导致 `vue-tsc` 失败，不允许运行时回退或抛错。
     - 提交前自检（`.vue` 模板与脚本中不应出现成句中文）：
 
       ```bash
-      grep -rnP '[\x{4e00}-\x{9fff}]' --include='*.vue' src/packages/admin/src
-      grep -rnP '[\x{4e00}-\x{9fff}]' --include='*.ts' src/packages/admin/src \
-        | grep -v '/locales/' | grep -v 'admin/src/i18n\.ts'
+      grep -rnP '[\x{4e00}-\x{9fff}]' --include='*.vue' rtdb-web/src
+      grep -rnP '[\x{4e00}-\x{9fff}]' --include='*.ts' rtdb-web/src \
+        | grep -v '/locales/' | grep -v 'src/i18n\.ts'
       ```
 
 ## 5. 代码约定
 
-- 编译选项（`src/tsconfig.base.json`）：`target/lib` ES2023、`module` NodeNext、`strict`、
+- 编译选项（`rtdb-node/tsconfig.base.json`）：`target/lib` ES2023、`module` NodeNext、`strict`、
   `noImplicitOverride`、`noImplicitReturns`、`noFallthroughCasesInSwitch`、`noUnusedLocals`、
   `noUnusedParameters`、`useDefineForClassFields`。
 - 代码中的**注释与标识符为英文**（强制口径见 §4 第 11 条）；文档内容放 `docs-o/`；
@@ -219,10 +229,10 @@ cli ────┼──> server ──> core
 
 ## 6. 测试与基准
 
-- 测试套件位于 `src/__tests__/`，使用内置 `node:test`：`primitives`、`encoder`、`format`、
+- 测试套件位于 `rtdb-node/__tests__/`，使用内置 `node:test`：`primitives`、`encoder`、`format`、
   `segment`、`segment-writer`、`segment-reader`、`wal-recovery`、`write-path`、
   `memory-index`、`pool`、`retention`、`engine`、`server`、`client`、`cli`。
-- 基准在 `src/__tests__/benchmark/`（B1 压缩、B2 吞吐、B3 区间延迟、B4 跨日、B5 端点分解、
+- 基准在 `rtdb-node/__tests__/benchmark/`（B1 压缩、B2 吞吐、B3 区间延迟、B4 跨日、B5 端点分解、
   B6 满负载、B7 跨时间跨度查询性能、POWER-LOSS 掉电注入）。用 `RTDB_BENCH_SCALE=small npm run bench` 可缩短运行。
 - 验收阈值：写入 ≥50 000 点/s 且 P99 <500 ms；16 384 点整块压缩 ≥10×；
   单指标 7 天区间查询 ≤300 ms（冷）/ ≤50 ms（热）；1 000 次掉电注入零损坏。
@@ -253,14 +263,15 @@ cli ────┼──> server ──> core
 
 1. 引擎行为改 `packages/core/src/`；协议 / HTTP 改 `packages/server/src/`；保持引擎无 HTTP 概念。
 2. 新的公开符号从对应包的 `index.ts` 导出。
-3. 在 `src/__tests__/` 增加测试（新行为必须有覆盖）。
+3. 在 `rtdb-node/__tests__/` 增加测试（新行为必须有覆盖）。
 4. 若属于数据面，同时更新 Node 与 Python SDK。
 5. 新增 `rtdbctl` 子命令：在 `packages/cli/src/commands.ts` 的 `COMMANDS` 与 `USAGE_TEXT`
    中注册，并明确选择在线（HTTP）或离线（本地 dataDir）传输方式。
 6. 更新 `docs-o/en/` 与 `docs-o/zh/` 对应页面（见 §7）。
 7. 提交前运行：`npm run typecheck && npm test && npm run check:deps`；
    涉及写入路径、编码器、段格式或调度时加 `npm run bench:regression`。
-8. 发布前：`npm run build`，并确认 Apache-2.0 文件头检查无输出。
+   改动 `rtdb-web/` 时另行在其目录下执行 `npm run typecheck && npm test`。
+8. 发布前：`npm run build`，并在 `rtdb-web/` 下 `npm run build`，并确认 Apache-2.0 文件头检查无输出。
 
 ## 9. 提交与远端推送
 
@@ -297,8 +308,8 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
   内容即内置默认值，可直接改）；`RTDB_CONFIG` / `--config` 指定其他文件时**取代**它而非叠加。
 - `auth.enabled` 默认开启；非回环监听必须保持鉴权开启，否则启动失败（`E_AUTH`）。
 - 无需鉴权的观测端点：`GET /healthz`、`GET /api/v1/status`、`GET /metrics`（Prometheus）。
-- Web 控制台在 `/admin/`（结尾斜杠必需；根路径 `/` 会 302 跳转过去），需先
-  `npm run build --workspace @ss/rtdb-admin`，否则返回 404。
+- Web 控制台在 `/admin/`（结尾斜杠必需；根路径 `/` 会 302 跳转过去），需先在 `rtdb-web/` 下
+  执行 `npm run build`（产物 `rtdb-web/dist/`），否则返回 404。
 - 已忽略的本地产物：`node_modules/`、`dist/`、`tsbuildinfo`、`*.log`、`rtdb-data/`、`*.token`、
   `coverage/`、`bench-out/`、Python 缓存目录、`docs-e/`、`release/`、`bin/.sea-tools/`。
 
@@ -309,7 +320,7 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 日期 | 变更 | 处理模型 |
 | ---- | ---- | -------- |
 | 2026-10-17 | 创建本文件（面向 AI 编码代理的仓库指南）；同日补充 §7「中文文档更新日志」规则 | DeepSeek-V4.1-Flash |
-| 2026-10-17 | §4 强化「所有代码文件必须带 Apache-2.0 文件头」；§7 修订记录规则扩展至中英全部文档；补齐 `src/packages/admin/index.html` 文件头 | DeepSeek-V4.1-Flash |
+| 2026-10-17 | §4 强化「所有代码文件必须带 Apache-2.0 文件头」；§7 修订记录规则扩展至中英全部文档；补齐 `rtdb-web/index.html` 文件头 | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 新增 §4 第 10 条：`bin/` 下 `.bat` / `.cmd` 必须全英文内容、UTF-8 编码、CRLF 行尾、`REM` 形式的 Apache-2.0 文件头；§3 布局补 `bin/`；§4 第 5 条注释语法补 `REM` | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 新增发布/启动脚本 `bin\build-release.bat`、`bin\start-server.bat`、`bin\rtdbctl.bat`；§2 命令表与 §3 布局同步；§10 忽略清单补 `release/`；`.gitignore` 忽略 `release/` | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 新增 SEA 单文件打包 `bin\build-sea.bat` + `bin\sea\build-sea.mjs`（esbuild bundle、`import.meta.url` 重写、`postject` 注入、控制台外置）；§2 补命令与 SEA 要点、§3 布局、§10 忽略 `bin/.sea-tools/` | DeepSeek-V4.1-Flash |
@@ -329,4 +340,5 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-10-18 | `remote` 令牌改为“登录后铸造 `role=write` 无过期的 `demo-remote` 令牌并缓存到 `bin\rtdb.remote.token`”：`console login` 令牌单会话语义会被并发 admin 登录吊销，实测 60 s 长跑第 50 s 起全部 `401 E_AUTH`；重试等待改 `ping`（`timeout` 在 stdin 重定向时直接退出） | DeepSeek-V4.1-Flash |
 | 2026-11-14 | §4 第 12 条：前端语言扩展至 14 种（en / zh / zh-TW / ja / ko / th / de / fr / ru / pt-BR / id / vi / es-MX / tr），全部词典以 `Record<MessageKey, string>` 约束；第 11 条中文豁免范围改为整个 `locales/**`，两处自检 grep 同步排除 `locales/` | DeepSeek-V4.1-Flash |
 | 2026-11-14 | 新增 `bin\push-remote.bat` 双远端推送脚本（先 origin 后 gitee，main → master；含分支 / 分离 HEAD / 出站包 >50MB 守卫与 GitHub 不可达时的手动重试提示）；§3 布局同步 | DeepSeek-V4.1-Flash |
-| 2026-11-14 | §4 第 11 条改为「代码注释一律英文」，覆盖前端 `src/packages/admin/**`，自检改为只检查本次改动文件并排除语言包与 `i18n.ts` 的本地语言名；§9 明确提交信息（含 AI 生成的提交标题 / 正文 / PR 描述）一律英文，不得中英混写；同步清理 `commands.ts`、`App.vue`、`LoginView.vue` 中的既有中文注释 | DeepSeek-V4.1-Flash |
+| 2026-11-14 | §4 第 11 条改为「代码注释一律英文」，覆盖前端 `rtdb-web/**`，自检改为只检查本次改动文件并排除语言包与 `i18n.ts` 的本地语言名；§9 明确提交信息（含 AI 生成的提交标题 / 正文 / PR 描述）一律英文，不得中英混写；同步清理 `commands.ts`、`App.vue`、`LoginView.vue` 中的既有中文注释 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

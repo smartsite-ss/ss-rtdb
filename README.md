@@ -40,6 +40,7 @@
   （当前仅以“一库一目录”实现隔离）。
 
 想直接看效果：[在线演示](https://smartsite.top:8081/admin/)，或在本地按下方「快速上手」启动。
+英文一页版介绍见 [PRODUCT.md](./PRODUCT.md)。
 
 ## 界面截图 / Screenshots
 
@@ -102,8 +103,8 @@ Screenshots of the live demo instance at <https://smartsite.top:8081/admin/> (Ch
 要求：**Node.js ≥ 24**（源码通过 Node 原生 TypeScript 类型剥离直接运行）与 npm。
 
 ```bash
-# 1. 安装工作区依赖（npm 工作区根目录是 src/）
-cd src
+# 1. 安装工作区依赖（npm 工作区根目录是 rtdb-node/）
+cd rtdb-node
 npm install
 
 # 2. 启动服务（前台）
@@ -131,7 +132,7 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 ```
 
 无需凭据的健康检查：`/healthz`、`/api/v1/status`、`/metrics`（Prometheus）。
-Web 控制台：<http://127.0.0.1:6180/admin/>（需先构建 `admin` 包，见文档 07）。
+Web 控制台：<http://127.0.0.1:6180/admin/>（需先在 `rtdb-web/` 下 `npm install && npm run build`，见文档 07）。
 
 控制台首次打开即为登录页：首启且用户目录为空时会自动创建默认管理员 `admin` / `ss-rtdb`
 （见文档 02 §6.4），登录后即用其换取 API 令牌；也可以直接调登录端点：
@@ -189,17 +190,19 @@ bin\start-demo-server.bat remote smartsite.top:8081 --duration 60 --interval 100
 ss-rtdb/
 ├── bin/                         # 启动 / 打包脚本（start-server / build-release / build-sea ...）
 ├── conf/                        # rtdb-server.json —— 服务端默认配置（由工作目录自动加载）
-├── src/                         # npm 工作区根目录（所有 npm 命令在此执行）
+├── rtdb-node/                   # Node 后端 —— npm 工作区根目录（其 npm 命令在此执行）
 │   └── packages/
 │       ├── core/                # @ss/rtdb-core      — 引擎，零运行时依赖
 │       ├── server/              # @ss/rtdb-server    — 形态 B 的 HTTP 服务（rtdb-server）
 │       ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│       ├── admin/               # @ss/rtdb-admin     — Vue 3 Web 控制台
 │       └── demo/                # 演示与测试客户端（npm 工作区）+ 统一配置
 │           ├── client-node/     # @ss/rtdb-client    — Node.js SDK
 │           ├── client-python/   # ss-rtdb-client     — Python SDK（仅标准库）
 │           ├── client-smart-site/ # Smart Site 实时数据模拟客户端
 │           └── conf/            # rtdb-server.json / client-smart-site.json
+├── rtdb-web/                    # Web 控制台 —— 独立 npm 工程（自带锁文件与构建）
+│   ├── src/                     # Vue 3 + Vite 源码（只消费公开 REST API）
+│   └── tests/                   # 控制台工具函数的 node:test 套件
 └── docs-o/
     ├── en/                      # 英文文档
     └── zh/                      # 中文文档
@@ -262,7 +265,7 @@ on-disk format, usable as an embeddable library or as a standalone service.
   JOINs or transactions; multi-tenant isolation (today isolation is one database per directory).
 
 To see it running, open the [live demo](https://smartsite.top:8081/admin/) or start it locally with
-"Quick start" below.
+"Quick start" below. A standalone English one-pager lives in [PRODUCT.md](./PRODUCT.md).
 
 ### Highlights
 
@@ -311,8 +314,8 @@ Requirements: **Node.js ≥ 24** (the sources run directly through Node's native
 stripping) and npm.
 
 ```bash
-# 1. Install the workspace dependencies (the npm workspace root is src/)
-cd src
+# 1. Install the workspace dependencies (the npm workspace root is rtdb-node/)
+cd rtdb-node
 npm install
 
 # 2. Start the server (foreground)
@@ -341,7 +344,7 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 ```
 
 Credential-free health checks: `/healthz`, `/api/v1/status`, `/metrics` (Prometheus).
-Web console: <http://127.0.0.1:6180/admin/> (build the `admin` package first, see document 07).
+Web console: <http://127.0.0.1:6180/admin/> (`npm install && npm run build` in `rtdb-web/` first, see document 07).
 
 The console opens on the sign-in page: on the first start, when the user directory is empty, the default
 administrator `admin` / `ss-rtdb` is created (see document 02 §6.4). Signing in exchanges those
@@ -403,17 +406,19 @@ The positional target, the token resolution order and the exit codes are documen
 ss-rtdb/
 ├── bin/                         # start / packaging scripts (start-server / build-release / build-sea ...)
 ├── conf/                        # rtdb-server.json — default server config, auto-loaded from the working directory
-├── src/                         # npm workspace root (run every npm command here)
+├── rtdb-node/                   # Node backend — npm workspace root (run its npm commands here)
 │   └── packages/
 │       ├── core/                # @ss/rtdb-core      — engine, zero runtime dependencies
 │       ├── server/              # @ss/rtdb-server    — the form-B HTTP service (rtdb-server)
 │       ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│       ├── admin/               # @ss/rtdb-admin     — Vue 3 web console
 │       └── demo/                # demo and test clients (npm workspace) + shared config
 │           ├── client-node/     # @ss/rtdb-client    — Node.js SDK
 │           ├── client-python/   # ss-rtdb-client     — Python SDK (standard library only)
 │           ├── client-smart-site/ # Smart Site real-time data simulation client
 │           └── conf/            # rtdb-server.json / client-smart-site.json
+├── rtdb-web/                    # Web console — independent npm project (own lockfile and build)
+│   ├── src/                     # Vue 3 + Vite sources (consumes the public REST API only)
+│   └── tests/                   # node:test suites for the console helpers
 └── docs-o/
     ├── en/                      # English documentation
     └── zh/                      # Chinese documentation
@@ -487,3 +492,5 @@ For technical exchange, commercial cooperation or custom development, use any ch
 | 2026-11-14 | Translated the whole revision log into English and moved the table to `Date / Change / Model`; the heading keeps the `## 更新日志` prefix so the AGENTS.md §7 self-check still matches | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Added a "Related projects & contact" section: cross-links to ss-scada (Gitee / GitHub / live demo) in both directions, plus the WeChat official account, Channels and developer WeChat QR codes under `docs-o/assets/contact/` and the contact phone number | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Added a full product introduction to the first screen: a pain-point vs. solution table (licensing, deployment weight, idempotent retries, crash safety, query surface, backup/archive, console) and a "fits / does not fit" list, mirrored as `### Product introduction` in the English section | DeepSeek-V4.1-Flash |
+| 2026-11-14 | Moved the simple English introduction into a standalone [PRODUCT.md](./PRODUCT.md) and linked it from both the Chinese and the English product sections | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

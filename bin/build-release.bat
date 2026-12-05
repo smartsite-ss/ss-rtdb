@@ -7,7 +7,7 @@ REM
 REM Build the workspace and assemble a self-contained release package under release\.
 REM
 REM Usage:
-REM   bin\build-release.bat            package the current version (src\package.json)
+REM   bin\build-release.bat            package the current version (rtdb-node\package.json)
 REM   bin\build-release.bat 0.2.0      package an explicit version string
 REM
 REM The package contains everything a target machine needs with only Node.js >= 24 installed:
@@ -21,8 +21,8 @@ set "ROOT=%~dp0.."
 cd /d "%ROOT%"
 
 REM ------------------------------------------------------------------ sanity checks
-if not exist "%ROOT%\src\packages\server\src\main.ts" (
-  echo [ERROR] src\packages\server\src\main.ts not found. Run this script from the repository.
+if not exist "%ROOT%\rtdb-node\packages\server\src\main.ts" (
+  echo [ERROR] rtdb-node\packages\server\src\main.ts not found. Run this script from the repository.
   exit /b 1
 )
 
@@ -39,7 +39,7 @@ if %NODE_MAJOR% LSS 24 (
 
 REM ------------------------------------------------------------------ version and target
 set "VERSION=%~1"
-if "%VERSION%"=="" for /f "tokens=*" %%v in ('node -p "require('./src/package.json').version"') do set "VERSION=%%v"
+if "%VERSION%"=="" for /f "tokens=*" %%v in ('node -p "require('./rtdb-node/package.json').version"') do set "VERSION=%%v"
 if "%VERSION%"=="" set "VERSION=0.0.0"
 
 set "TARGET=%ROOT%\release\ss-rtdb-%VERSION%"
@@ -47,9 +47,21 @@ echo [INFO] packaging ss-rtdb %VERSION%
 echo [INFO] target directory: %TARGET%
 
 REM ------------------------------------------------------------------ dependencies
-if not exist "%ROOT%\src\node_modules" (
+if not exist "%ROOT%\rtdb-node\node_modules" (
   echo [INFO] installing workspace dependencies ...
-  pushd "%ROOT%\src"
+  pushd "%ROOT%\rtdb-node"
+  call npm install
+  if errorlevel 1 (
+    echo [ERROR] npm install failed.
+    popd
+    exit /b 1
+  )
+  popd
+)
+
+if not exist "%ROOT%\rtdb-web\node_modules" (
+  echo [INFO] installing web console dependencies ...
+  pushd "%ROOT%\rtdb-web"
   call npm install
   if errorlevel 1 (
     echo [ERROR] npm install failed.
@@ -60,11 +72,21 @@ if not exist "%ROOT%\src\node_modules" (
 )
 
 REM ------------------------------------------------------------------ build
-echo [INFO] building core, client-node and the admin console ...
-pushd "%ROOT%\src"
+echo [INFO] building core and client-node ...
+pushd "%ROOT%\rtdb-node"
 call npm run build
 if errorlevel 1 (
   echo [ERROR] npm run build failed.
+  popd
+  exit /b 1
+)
+popd
+
+echo [INFO] building the admin console ...
+pushd "%ROOT%\rtdb-web"
+call npm run build
+if errorlevel 1 (
+  echo [ERROR] the admin console build failed.
   popd
   exit /b 1
 )
@@ -82,9 +104,16 @@ if errorlevel 1 (
 )
 
 echo [INFO] copying workspace sources ...
-robocopy "%ROOT%\src" "%TARGET%\src" /E /XD node_modules __tests__ coverage bench-out /XF *.tsbuildinfo *.log >nul
+robocopy "%ROOT%\rtdb-node" "%TARGET%\rtdb-node" /E /XD node_modules __tests__ coverage bench-out /XF *.tsbuildinfo *.log >nul
 if errorlevel 8 (
-  echo [ERROR] robocopy failed while copying src.
+  echo [ERROR] robocopy failed while copying rtdb-node.
+  exit /b 1
+)
+
+echo [INFO] copying the web console bundle ...
+robocopy "%ROOT%\rtdb-web\dist" "%TARGET%\rtdb-web\dist" /E >nul
+if errorlevel 8 (
+  echo [ERROR] robocopy failed while copying rtdb-web\dist.
   exit /b 1
 )
 

@@ -36,6 +36,6 @@ back at runtime.
 ## Generated text
 
 - Code comments, log lines, error messages, and identifier names are English (AGENTS.md §4.11).
-- Only user-visible strings inside `src/packages/admin/src/locales/**` (and the endonyms in
+- Only user-visible strings inside `rtdb-web/src/locales/**` (and the endonyms in
   `LOCALE_OPTIONS`) may contain Chinese; everything else stays English.
 - Shell scripts under `bin/` must contain English text only (AGENTS.md §4.10).

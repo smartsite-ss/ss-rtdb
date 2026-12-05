@@ -274,12 +274,12 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 
 | 内容 | 源码 |
 | ---- | ---- |
-| 段头 / 块头 / Footer / 索引布局、CRC、常量 | `src/packages/core/src/format.ts` |
-| 段生命周期：建段 / 滚动 / 封口 / `.idx` / fsync | `src/packages/core/src/segment-store.ts` |
-| 写缓冲、成块触发、块编码 | `src/packages/core/src/segment-writer.ts` |
-| codec 注册与自动选择 | `src/packages/core/src/encoder/registry.ts`（及 `encoder/*-codec.ts`） |
-| WAL：行格式 / 批次 / 安全点 / 截断 | `src/packages/core/src/wal.ts` |
-| 写入编排、批次账本、恢复重放 | `src/packages/core/src/engine.ts` |
+| 段头 / 块头 / Footer / 索引布局、CRC、常量 | `rtdb-node/packages/core/src/format.ts` |
+| 段生命周期：建段 / 滚动 / 封口 / `.idx` / fsync | `rtdb-node/packages/core/src/segment-store.ts` |
+| 写缓冲、成块触发、块编码 | `rtdb-node/packages/core/src/segment-writer.ts` |
+| codec 注册与自动选择 | `rtdb-node/packages/core/src/encoder/registry.ts`（及 `encoder/*-codec.ts`） |
+| WAL：行格式 / 批次 / 安全点 / 截断 | `rtdb-node/packages/core/src/wal.ts` |
+| 写入编排、批次账本、恢复重放 | `rtdb-node/packages/core/src/engine.ts` |
 
 ---
 
@@ -291,3 +291,4 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 2026-10-17 | §2.2 块 flags 新增 bit3 `receivedTime`：块尾 16B `[receivedMin][receivedMax]` 服务器接收时间窗口（计入 `totalLength` 与 CRC 链）；§4 CRC 链同步 | GLM-5.3-Flash |
 | 2026-10-18 | 质量位落地：§1 目录树补 `retention.json` / `quality.json`；§2.2 flags bit2 `qualityPresent` 由预留改为实装（块尾 `pointCount` B 质量数组，全 Good 零开销）；§4 CRC 链纳入质量数组；§5 写入链路新增质量落盘策略步骤（reject / drop）；§6 WAL `q` 语义更新；§8 常量表补 `qualityStore` / `qualityOnReject` 与质量值域 | DeepSeek-V4.1-Flash |
 | 2026-11-07 | §2.1 / §2.2 flags 的 backfill 位标注为格式预留；§5 第 9 步补「按数据日拆块」：跨日块会使日目录剪枝漏点，回补数据改落历史日目录的新容量段 | Tencent Hunyuan Hy |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

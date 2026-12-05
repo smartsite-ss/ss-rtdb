@@ -5,7 +5,7 @@ into rtdb metrics and points and streams them into `rtdb-server`. It is meant fo
 work, write-path load testing and query/aggregate acceptance, and doubles as a reference for how an
 external acquisition system can write into rtdb.
 
-- Location: `src/packages/demo/client-smart-site/` (one directory per test client, alongside
+- Location: `rtdb-node/packages/demo/client-smart-site/` (one directory per test client, alongside
   `client-node` and `client-python`).
 - Dependencies: **zero third-party modules** — Node built-ins only; Node ≥ 24 (sources run directly).
 - Components: `catalog.ts` (device / tag catalog), `generator.ts` (deterministic signal generator),
@@ -73,7 +73,7 @@ reproducible.
 Print the full catalog:
 
 ```bash
-cd src
+cd rtdb-node
 npm run demo:smart-site -- --list
 ```
 
@@ -82,7 +82,7 @@ npm run demo:smart-site -- --list
 ## 3. Running
 
 ```bash
-cd src
+cd rtdb-node
 
 # Print one batch in wire format without sending it
 npm run demo:smart-site -- --dry-run
@@ -111,7 +111,7 @@ node packages/demo/client-smart-site/src/main.ts --once --verify
 
 ### 3.1 Centralized configuration (`demo/conf/`)
 
-All server and connection settings used by the demo live in `src/packages/demo/conf/`:
+All server and connection settings used by the demo live in `rtdb-node/packages/demo/conf/`:
 
 | File | Purpose |
 | ---- | ------- |
@@ -123,8 +123,8 @@ All server and connection settings used by the demo live in `src/packages/demo/c
   built-in defaults < config file < environment variables (`RTDB_PORT`, `RTDB_DATA_DIR`, …) < explicit arguments.
 - **Client**: `client-smart-site.json` is loaded automatically; precedence is built-in defaults <
   config file < command-line arguments. Use `--config <path>` for another file or `--no-config` to skip it.
-- Relative paths inside the files resolve against the repository `src\` directory (both wrappers
-  switch there first); runtime data goes to `src\packages\demo\data\` (gitignored).
+- Relative paths inside the files resolve against the `rtdb-node\` directory (both wrappers
+  switch there first); runtime data goes to `rtdb-node\packages\demo\data\` (gitignored).
 - The client validates its config strictly: unknown keys or wrong types fail immediately instead of
   being silently ignored.
 
@@ -239,7 +239,7 @@ fails with `401 E_AUTH` and the hint tells you to provide a token.
 
 ### 3.5 `bin\` wrapper
 
-On Windows you can use `bin\demo-smart-site.bat`, which switches to `src\` and forwards arguments:
+On Windows you can use `bin\demo-smart-site.bat`, which switches to `rtdb-node\` and forwards arguments:
 
 ```bat
 bin\start-demo-server.bat
@@ -327,7 +327,7 @@ bin\demo-smart-site.bat dry --points-per-tick 5000
   credentials rejected (retried twice);
 - `run` forwards all remaining arguments unchanged; `run --help` shows the full client help;
 - an unknown action exits with `1`; all other exit codes match the client (`0/2/3`);
-- the script runs inside `src\`, so relative paths resolve from there: a token in the SEA release
+- the script runs inside `rtdb-node\`, so relative paths resolve from there: a token in the SEA release
   directory is `..\release\sea\rtdb.token`.
 
 ---
@@ -432,3 +432,4 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | 2026-10-18 | §3.5 adds `bin\start-demo-server.bat remote [client options]`: write-and-verify smoke test against the published instance `https://smartsite.top:8081` (one 44-point batch by default; `--duration` and friends switch to streaming), with `RTDB_REMOTE_URL` / `RTDB_REMOTE_DB` overrides and a three-step token fallback (`RTDB_TOKEN` → `bin\rtdb.remote.token` → `RTDB_DEMO_USER`/`RTDB_DEMO_PASSWORD` sign-in) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §3.5: `remote` now accepts a positional target (`host[:port]` with an implicit `https://`, or a full URL), e.g. `remote smartsite.top:8081 --duration 60`; documented that a bare IP fails certificate validation because 8081 serves the `smartsite.top` certificate | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §3.5: `remote` now mints a `role=write`, non-expiring `demo-remote` token after signing in and caches it in `bin\rtdb.remote.token`. The `console login` token is single-session and was revoked by any concurrent admin sign-in, which aborted a 60 s run at ~50 s with `401 E_AUTH` (observed). Retry delay now uses `ping` instead of `timeout`, which aborts when stdin is redirected | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

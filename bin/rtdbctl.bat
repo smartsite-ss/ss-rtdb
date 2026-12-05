@@ -19,14 +19,14 @@ REM need exclusive access to the data root, so stop the server first.
 setlocal
 
 set "ROOT=%~dp0.."
-if not exist "%ROOT%\src\packages\cli\src\main.ts" set "ROOT=%~dp0"
-if not exist "%ROOT%\src\packages\cli\src\main.ts" (
-  echo [ERROR] src\packages\cli\src\main.ts not found.
+if not exist "%ROOT%\rtdb-node\packages\cli\src\main.ts" set "ROOT=%~dp0"
+if not exist "%ROOT%\rtdb-node\packages\cli\src\main.ts" (
+  echo [ERROR] rtdb-node\packages\cli\src\main.ts not found.
   echo [ERROR] Run this script from the repository root or from a release package.
   exit /b 1
 )
 
 cd /d "%ROOT%"
-node src\packages\cli\src\main.ts %*
+node rtdb-node\packages\cli\src\main.ts %*
 set "EXITCODE=%ERRORLEVEL%"
 endlocal & exit /b %EXITCODE%

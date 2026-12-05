@@ -4,7 +4,7 @@
 指标与点，向 `rtdb-server` 持续写入实时数据。它用于本地联调、写入路径压测、查询与聚合验收，
 也可以作为「外部采集系统如何接入 rtdb」的参考实现。
 
-- 目录：`src/packages/demo/client-smart-site/`（每个测试客户端一个目录，与 `client-node`、
+- 目录：`rtdb-node/packages/demo/client-smart-site/`（每个测试客户端一个目录，与 `client-node`、
   `client-python` 同级）。
 - 依赖：**零第三方依赖**，仅使用 Node 内置模块；要求 Node ≥ 24（源码直接运行）。
 - 组件：`catalog.ts`（设备 / 标签目录）、`generator.ts`（确定性信号生成器）、`client.ts`
@@ -66,7 +66,7 @@ rtdb 只有 `database → metric → point` 三层，没有标签（tag）维度
 查看完整目录：
 
 ```bash
-cd src
+cd rtdb-node
 npm run demo:smart-site -- --list
 ```
 
@@ -75,7 +75,7 @@ npm run demo:smart-site -- --list
 ## 3. 运行
 
 ```bash
-cd src
+cd rtdb-node
 
 # 只打印一个批次的报文（不发送），用于确认格式
 npm run demo:smart-site -- --dry-run
@@ -104,7 +104,7 @@ node packages/demo/client-smart-site/src/main.ts --once --verify
 
 ### 3.1 配置统一管理（`demo/conf/`）
 
-`demo` 下所有服务端与连接配置集中在 `src/packages/demo/conf/`：
+`demo` 下所有服务端与连接配置集中在 `rtdb-node/packages/demo/conf/`：
 
 | 文件 | 用途 |
 | ---- | ---- |
@@ -116,8 +116,8 @@ node packages/demo/client-smart-site/src/main.ts --once --verify
   内置默认值 < 配置文件 < 环境变量（`RTDB_PORT`、`RTDB_DATA_DIR` 等）< 显式参数。
 - **客户端**：默认自动加载 `client-smart-site.json`；优先级为 内置默认值 < 配置文件 < 命令行参数。
   `--config <path>` 指定其他文件，`--no-config` 跳过配置文件。
-- 配置文件中的相对路径按**仓库 `src\` 目录**解析（两个包装脚本都会先切换到该目录）；
-  运行期数据位于 `src\packages\demo\data\`（已 gitignore）。
+- 配置文件中的相对路径按 **`rtdb-node\` 目录**解析（两个包装脚本都会先切换到该目录）；
+  运行期数据位于 `rtdb-node\packages\demo\data\`（已 gitignore）。
 - 客户端配置采用严格校验：未知键或类型错误会直接报错，避免拼写错误被静默忽略。
 
 ### 3.2 参数
@@ -224,7 +224,7 @@ npm run demo:smart-site -- --metrics 10000 --rate 200000 --duration 60
 
 ### 3.5 `bin\` 包装脚本
 
-Windows 下可直接使用 `bin\demo-smart-site.bat`（自动切换到 `src\` 目录并转发参数）：
+Windows 下可直接使用 `bin\demo-smart-site.bat`（自动切换到 `rtdb-node\` 目录并转发参数）：
 
 ```bat
 bin\start-demo-server.bat
@@ -306,7 +306,7 @@ bin\demo-smart-site.bat dry --points-per-tick 5000
   `3` 连不上或鉴权被拒（自动重试 2 次）；
 - `run` 原样转发后续参数，`run --help` 可查看客户端完整帮助；
 - 未知动作返回退出码 `1`，其余退出码与客户端一致（`0/2/3`）；
-- 脚本在 `src\` 中运行，因此相对路径按该目录解析：SEA 发布目录的令牌写作
+- 脚本在 `rtdb-node\` 中运行，因此相对路径按该目录解析：SEA 发布目录的令牌写作
   `..\release\sea\rtdb.token`。
 
 ---
@@ -410,3 +410,4 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | 2026-10-18 | §3.5 新增 `bin\start-demo-server.bat remote [客户端参数]`：对已发布实例 `https://smartsite.top:8081` 做写入+校验冒烟（默认 1 批 44 点，`--duration` 等改为持续写入），支持 `RTDB_REMOTE_URL` / `RTDB_REMOTE_DB` 与令牌三级回退（`RTDB_TOKEN` → `bin\rtdb.remote.token` → `RTDB_DEMO_USER`/`RTDB_DEMO_PASSWORD` 登录） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §3.5 `remote` 支持位置参数目标地址 `host[:port]`（自动补 `https://`）或完整 URL，即 `remote smartsite.top:8081 --duration 60`；补充“裸 IP 因证书域名不匹配会校验失败、应写域名”的说明 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §3.5 `remote` 的令牌策略改为“登录后铸造 `role=write` 无过期的 `demo-remote` 令牌并缓存到 `bin\rtdb.remote.token`”：`console login` 令牌是单会话语义，长跑期间任何 admin 登录都会把它吊销并导致中途 `401 E_AUTH`（实测 60 s 跑至第 50 s 崩溃）；同时把重试等待从 `timeout` 改为 `ping`（stdin 重定向时 `timeout` 直接退出） | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

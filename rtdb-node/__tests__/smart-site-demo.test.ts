@@ -454,7 +454,7 @@ describe('demo: demo/conf 配置统一管理', () => {
     assert.equal(serverConfig.dataDir, 'packages/demo/data');
     assert.equal(serverConfig.auth.enabled, true);
     assert.equal(serverConfig.auth.tokenFile, 'packages/demo/conf/rtdb.token');
-    assert.equal(serverConfig.admin.staticDir, 'packages/admin/dist');
+    assert.equal(serverConfig.admin.staticDir, '');
 
     const clientConfig = readDemoClientConfig(DEFAULT_DEMO_CLIENT_CONFIG_PATH);
     assert.equal(clientConfig.url, 'http://127.0.0.1:6180');

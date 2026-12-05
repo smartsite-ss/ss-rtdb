@@ -5,21 +5,21 @@
 | 形态 | 方式 | 适用场景 |
 | ---- | ---- | -------- |
 | **内置**（默认） | 由 `rtdb-server` 在 `http://<host>:<port>/admin/` 提供 | 单实例，最简配置 |
-| **独立部署** | 把 `packages/admin/dist` 部署到任意静态 Web 服务器；在界面中配置实例地址与令牌 | 一个控制台管理多个实例 |
+| **独立部署** | 把 `rtdb-web/dist` 部署到任意静态 Web 服务器；在界面中配置实例地址与令牌 | 一个控制台管理多个实例 |
 
 ---
 
 ## 1. 构建
 
 ```bash
-cd ss-rtdb/src
+cd ss-rtdb/rtdb-web
 npm install                          # 若尚未执行
-npm run build --workspace @ss/rtdb-admin
+npm run build
 ```
 
-产物：`packages/admin/dist/`。构建使用 `base: './'`，因此产物可放在任意路径下工作。
+产物：`rtdb-web/dist/`。构建使用 `base: './'`，因此产物可放在任意路径下工作。
 
-品牌资源位于 `packages/admin/src/assets/brand/`（取自 Smart Site logo v3：`logo-full.png` 浅色文字横版、
+品牌资源位于 `rtdb-web/src/assets/brand/`（取自 Smart Site logo v3：`logo-full.png` 浅色文字横版、
 `logo-icon-256.png` / `logo-icon-64.png` 图标、`favicon.png`），登录页、侧边栏品牌位与浏览器页签共用同一组图片；
 替换品牌时只改这一目录并在 `index.html` 里指向新的 favicon 即可。
 
@@ -33,7 +33,8 @@ npm run build --workspace @ss/rtdb-admin
 { "admin": { "enabled": true, "staticDir": "" } }
 ```
 
-- `staticDir: ""` → 使用内置的 `packages/admin/dist` 目录。
+- `staticDir: ""` → 自动探测：依次尝试 `<cwd>/rtdb-web/dist`、`<cwd>/admin/dist`（发布包 / SEA 布局）
+  与模块相对的回退路径，使用第一个含 `index.html` 的目录。
 - 打开 <http://127.0.0.1:6180/admin/> —— **结尾的斜杠很重要**；`/admin` 会 301 跳转到 `/admin/`，
   这样相对路径的静态资源才能正确解析。直接访问站点根路径 `/` 会 **302 跳转到 `/admin/`**
   （`admin.enabled=false` 时根路径仍返回 404）。
@@ -65,7 +66,7 @@ npm run build --workspace @ss/rtdb-admin
 
 ## 3. 独立部署形态
 
-1. 构建（`npm run build --workspace @ss/rtdb-admin`），并把 `packages/admin/dist/` 上传到你的
+1. 构建（`cd ss-rtdb/rtdb-web && npm run build`），并把 `rtdb-web/dist/` 上传到你的
    静态主机（nginx、带静态网站托管的对象存储等）。
 2. 打开站点，在登录页的**服务地址**中填写 **API 基址** —— 例如 `https://rtdb.example.com`。
    **留空**表示与页面同源（即内置模式的行为）；登录页也可先点 **Test connection** 验证连通。
@@ -119,23 +120,23 @@ API 基址 —— 内建形态下是相对路径，独立部署形态下是 `<�
 
 | 语言 | 代码 | 词典 |
 | ---- | ---- | ---- |
-| 简体中文 | `zh` | `packages/admin/src/locales/zh.ts` |
-| 英文（默认） | `en` | `packages/admin/src/locales/en.ts`（词条基准） |
-| 繁體中文 | `zh-TW` | `packages/admin/src/locales/zh-TW.ts` |
-| 日本語 | `ja` | `packages/admin/src/locales/ja.ts` |
-| 한국어 | `ko` | `packages/admin/src/locales/ko.ts` |
-| ไทย | `th` | `packages/admin/src/locales/th.ts` |
-| Deutsch | `de` | `packages/admin/src/locales/de.ts` |
-| Français | `fr` | `packages/admin/src/locales/fr.ts` |
-| Русский | `ru` | `packages/admin/src/locales/ru.ts` |
-| Português (Brasil) | `pt-BR` | `packages/admin/src/locales/pt-BR.ts` |
-| Bahasa Indonesia | `id` | `packages/admin/src/locales/id.ts` |
-| Tiếng Việt | `vi` | `packages/admin/src/locales/vi.ts` |
-| Español (México) | `es-MX` | `packages/admin/src/locales/es-MX.ts` |
-| Türkçe | `tr` | `packages/admin/src/locales/tr.ts` |
+| 简体中文 | `zh` | `rtdb-web/src/locales/zh.ts` |
+| 英文（默认） | `en` | `rtdb-web/src/locales/en.ts`（词条基准） |
+| 繁體中文 | `zh-TW` | `rtdb-web/src/locales/zh-TW.ts` |
+| 日本語 | `ja` | `rtdb-web/src/locales/ja.ts` |
+| 한국어 | `ko` | `rtdb-web/src/locales/ko.ts` |
+| ไทย | `th` | `rtdb-web/src/locales/th.ts` |
+| Deutsch | `de` | `rtdb-web/src/locales/de.ts` |
+| Français | `fr` | `rtdb-web/src/locales/fr.ts` |
+| Русский | `ru` | `rtdb-web/src/locales/ru.ts` |
+| Português (Brasil) | `pt-BR` | `rtdb-web/src/locales/pt-BR.ts` |
+| Bahasa Indonesia | `id` | `rtdb-web/src/locales/id.ts` |
+| Tiếng Việt | `vi` | `rtdb-web/src/locales/vi.ts` |
+| Español (México) | `es-MX` | `rtdb-web/src/locales/es-MX.ts` |
+| Türkçe | `tr` | `rtdb-web/src/locales/tr.ts` |
 
 - 顶栏与登录页右上角是语言下拉菜单（`components/LocaleMenu.vue`）：按钮显示当前语言代码（`CN` / `EN` / `TW` / `JP`…），展开后每行是「代码徽标 + 本地语言名」，当前语言以左侧主色条与高亮徽标标出；点击即切换，点击菜单外或按 Esc 关闭。
-- 所有词典均按 `Record<MessageKey, string>` 约束于英文基准（`locales/en.ts`），任一语言漏译都会让 `npm run typecheck --workspace @ss/rtdb-admin`（`npm run build` 也会执行）报错，词典之间不会漂移。
+- 所有词典均按 `Record<MessageKey, string>` 约束于英文基准（`locales/en.ts`），任一语言漏译都会让 `rtdb-web/` 下的 `npm run typecheck`（`npm run build` 也会执行）报错，词典之间不会漂移。
 - 选择保存在 `localStorage` 的 `rtdbAdminLocale` 键中，刷新后保持；`<html lang>` 与页面标题同步切换。
 - 切换语言完全在本地完成：不会向服务端发送任何请求，已经显示在界面上的提示会按新语言重新渲染。
 - 词条中可包含 `{placeholder}` 占位段（如 `{database}`、`{days}`、`{time}`），由 `t()` 用面板传入的值填充。
@@ -144,7 +145,7 @@ API 基址 —— 内建形态下是相对路径，独立部署形态下是 `<�
 
 | 现象 | 原因 | 处理 |
 | ---- | ---- | ---- |
-| `/admin` 返回 404 | 未构建 admin 产物，或 `admin.enabled: false` | 构建 admin 工作区；启用 `admin` |
+| `/admin` 返回 404 | 未构建 Web 控制台产物（`rtdb-web/dist`），或 `admin.enabled: false` | 在 `rtdb-web/` 下 `npm run build`；启用 `admin` |
 | 页面能打开但静态资源 404 | 通过自定义代理访问时用了不带斜杠的 `/admin` | 使用 `/admin/`；保留 301 跳转 |
 | 访问根路径 `/` 返回 `E_NOT_FOUND: Unregistered route: /` | 旧版本服务端没有根路径跳转，或 `admin.enabled=false` | 升级到带根路径跳转的版本；关闭内建控制台时访问 `/admin/` 并自行提供静态站点 |
 | 控制台显示 `E_AUTH` / `401` | 未登录、令牌失效，或匿名访问需要凭据的端点 | 用 **Sign in** 登录；或粘贴有效令牌；检查 `rtdb.token` |
@@ -197,3 +198,4 @@ API 基址 —— 内建形态下是相对路径，独立部署形态下是 `<�
 | 2026-10-18 | 品牌与登录页重做：接入 Smart Site logo v3（`src/assets/brand/`，登录页横版品牌位 + 卡片图标 + 侧边栏图标 + favicon）；登录页改为「深色品牌区（网格/光晕/特性清单/版本与站点）+ 白色登录卡（图标标题、密码可见性切换、服务地址、令牌折叠区、版权）」并补齐窄屏布局；§1 补充品牌资源说明 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 控制台改为**登录门禁 + 侧边栏工作区**：未登录只显示全屏登录页（服务地址、口令登录、令牌登录、连通性测试），会话校验通过后才挂载主界面；布局重排为左侧分组导航（总览 / 数据 / 安全）+ 顶栏 + 内容区，连接设置移入 **Connection** 对话框，状态面板按五组卡片展示，并补充窄屏折叠与表格横向滚动；§2 / §3 / §4 / §5 / §6 同步更新 | DeepSeek-V4.1-Flash |
 | 2026-11-14 | 界面语言扩展至 14 种（简繁中文、英、日、韩、泰、德、法、俄、葡（巴西）、印尼、越、西（墨西哥）、土）；语言切换改为下拉菜单并在按钮上显示当前语言代码；§5「界面语言」重写为语言 / 代码 / 词典对照表 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |

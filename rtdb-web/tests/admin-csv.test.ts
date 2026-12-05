@@ -4,15 +4,15 @@
 // Contact: zkxxa@qq.com, zcwebms@gmail.com
 
 /**
- * The admin console exports the metric inventory as CSV (see `packages/admin/src/csv.ts`). The writer is pure so
+ * The admin console exports the metric inventory as CSV (see `src/csv.ts`). The writer is pure so
  * the RFC 4180 corner cases are verified here: quoting, CRLF endings, empty cells and typed values.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { buildCsv, escapeCsvCell } from '../packages/admin/src/csv.ts';
-import { formatDateTime, formatDateTimeWithOffset } from '../packages/admin/src/format.ts';
+import { buildCsv, escapeCsvCell } from '../src/csv.ts';
+import { formatDateTime, formatDateTimeWithOffset } from '../src/format.ts';
 
 describe('admin: CSV 导出', () => {
   it('表头与数据行以 CRLF 分隔，并以 CRLF 结尾', () => {

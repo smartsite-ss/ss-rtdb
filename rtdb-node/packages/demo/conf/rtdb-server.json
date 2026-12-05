@@ -12,7 +12,7 @@
   },
   "admin": {
     "enabled": true,
-    "staticDir": "packages/admin/dist"
+    "staticDir": ""
   },
   "write": {
     "walEnabled": true,

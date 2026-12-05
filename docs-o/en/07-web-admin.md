@@ -6,21 +6,21 @@ deployed in two ways:
 | Form | How | When |
 | ---- | --- | ---- |
 | **Bundled** (default) | `rtdb-server` serves it at `http://<host>:<port>/admin/` | Single instance, simplest setup |
-| **Standalone** | Deploy `packages/admin/dist` to any static web server; configure the instance URL + token in the UI | One console managing many instances |
+| **Standalone** | Deploy `rtdb-web/dist` to any static web server; configure the instance URL + token in the UI | One console managing many instances |
 
 ---
 
 ## 1. Build
 
 ```bash
-cd ss-rtdb/src
+cd ss-rtdb/rtdb-web
 npm install                          # if not done yet
-npm run build --workspace @ss/rtdb-admin
+npm run build
 ```
 
-Output: `packages/admin/dist/`. The build uses `base: './'` so the bundle works from any path.
+Output: `rtdb-web/dist/`. The build uses `base: './'` so the bundle works from any path.
 
-Brand assets live in `packages/admin/src/assets/brand/` (taken from the Smart Site logo v3 set: `logo-full.png`
+Brand assets live in `rtdb-web/src/assets/brand/` (taken from the Smart Site logo v3 set: `logo-full.png`
 for the light-text lockup, `logo-icon-256.png` / `logo-icon-64.png` for the icon, and `favicon.png`), shared by
 the sign-in page, the sidebar brand slot and the browser tab; swapping the brand means replacing that directory
 (and pointing the favicon link in `index.html` at the new file).
@@ -35,7 +35,8 @@ Default configuration already enables it:
 { "admin": { "enabled": true, "staticDir": "" } }
 ```
 
-- `staticDir: ""` → the bundled `packages/admin/dist` directory.
+- `staticDir: ""` → auto-discovery: the server probes `<cwd>/rtdb-web/dist`, `<cwd>/admin/dist` (release /
+  SEA layout) and module-relative fallbacks, and serves the first one containing `index.html`.
 - Open <http://127.0.0.1:6180/admin/> — **the trailing slash matters**; `/admin` 301-redirects to
   `/admin/` so the relative asset URLs resolve. Visiting the bare origin `/` **302-redirects to
   `/admin/`** (the root path still returns 404 when `admin.enabled=false`).
@@ -73,7 +74,7 @@ To serve your own build from another location:
 
 ## 3. Standalone form
 
-1. Build (`npm run build --workspace @ss/rtdb-admin`) and upload `packages/admin/dist/` to your static
+1. Build (`cd ss-rtdb/rtdb-web && npm run build`) and upload `rtdb-web/dist/` to your static
    host (nginx, object storage with website hosting, …).
 2. Open the site and enter the **server address** on the sign-in page — e.g. `https://rtdb.example.com`.
    Leave it **empty** to talk to the origin that served the page (the bundled mode behaviour);
@@ -134,27 +135,27 @@ The console ships **14 locales** and starts in **English**:
 
 | Locale | Code | Dictionary |
 | ------ | ---- | ---------- |
-| Simplified Chinese | `zh` | `packages/admin/src/locales/zh.ts` |
-| English (default) | `en` | `packages/admin/src/locales/en.ts` (source of truth) |
-| Traditional Chinese | `zh-TW` | `packages/admin/src/locales/zh-TW.ts` |
-| Japanese | `ja` | `packages/admin/src/locales/ja.ts` |
-| Korean | `ko` | `packages/admin/src/locales/ko.ts` |
-| Thai | `th` | `packages/admin/src/locales/th.ts` |
-| German | `de` | `packages/admin/src/locales/de.ts` |
-| French | `fr` | `packages/admin/src/locales/fr.ts` |
-| Russian | `ru` | `packages/admin/src/locales/ru.ts` |
-| Brazilian Portuguese | `pt-BR` | `packages/admin/src/locales/pt-BR.ts` |
-| Indonesian | `id` | `packages/admin/src/locales/id.ts` |
-| Vietnamese | `vi` | `packages/admin/src/locales/vi.ts` |
-| Mexican Spanish | `es-MX` | `packages/admin/src/locales/es-MX.ts` |
-| Turkish | `tr` | `packages/admin/src/locales/tr.ts` |
+| Simplified Chinese | `zh` | `rtdb-web/src/locales/zh.ts` |
+| English (default) | `en` | `rtdb-web/src/locales/en.ts` (source of truth) |
+| Traditional Chinese | `zh-TW` | `rtdb-web/src/locales/zh-TW.ts` |
+| Japanese | `ja` | `rtdb-web/src/locales/ja.ts` |
+| Korean | `ko` | `rtdb-web/src/locales/ko.ts` |
+| Thai | `th` | `rtdb-web/src/locales/th.ts` |
+| German | `de` | `rtdb-web/src/locales/de.ts` |
+| French | `fr` | `rtdb-web/src/locales/fr.ts` |
+| Russian | `ru` | `rtdb-web/src/locales/ru.ts` |
+| Brazilian Portuguese | `pt-BR` | `rtdb-web/src/locales/pt-BR.ts` |
+| Indonesian | `id` | `rtdb-web/src/locales/id.ts` |
+| Vietnamese | `vi` | `rtdb-web/src/locales/vi.ts` |
+| Mexican Spanish | `es-MX` | `rtdb-web/src/locales/es-MX.ts` |
+| Turkish | `tr` | `rtdb-web/src/locales/tr.ts` |
 
 - The top bar and the top-right corner of the sign-in page host a language picker
   (`components/LocaleMenu.vue`): the trigger shows the active code (`CN` / `EN` / `TW` / `JP`…), and each
   row pairs a code badge with the locale's endonym; the active row carries a primary-coloured left bar and
   badge. Selecting a row switches immediately; an outside click or Escape closes the menu.
 - Every dictionary is typed as `Record<MessageKey, string>` against the English source of truth
-  (`locales/en.ts`), so `npm run typecheck --workspace @ss/rtdb-admin` (also part of `npm run build`) fails
+  (`locales/en.ts`), so `npm run typecheck` in `rtdb-web/` (also part of `npm run build`) fails
   when any locale misses a key, keeping all dictionaries in lockstep.
 - The choice is persisted in `localStorage` under `rtdbAdminLocale` and survives a reload; `<html lang>`
   and the document title follow it.
@@ -167,7 +168,7 @@ The console ships **14 locales** and starts in **English**:
 
 | Symptom | Cause | Fix |
 | ------- | ----- | --- |
-| `/admin` returns 404 | Admin bundle not built, or `admin.enabled: false` | Build the admin workspace; enable `admin` |
+| `/admin` returns 404 | Web console bundle (`rtdb-web/dist`) not built, or `admin.enabled: false` | Run `npm run build` in `rtdb-web/`; enable `admin` |
 | Page loads but assets 404 | Opened `/admin` without the trailing slash from a custom proxy | Use `/admin/`; keep the 301 redirect |
 | Root `/` returns `E_NOT_FOUND: Unregistered route: /` | Older server without the root redirect, or `admin.enabled=false` | Upgrade to a build with the root redirect; with the bundled console disabled, open `/admin/` and serve your own static site |
 | Console shows `E_AUTH` / `401` | Not signed in, token expired, or anonymous access to a protected endpoint | Sign in; paste a valid token; check `rtdb.token` |
@@ -220,3 +221,4 @@ The console ships **14 locales** and starts in **English**:
 | 2026-10-18 | Branding and sign-in page reworked: adopts the Smart Site logo v3 set (`src/assets/brand/` — horizontal lockup on the sign-in page, card icon, sidebar icon and favicon); the sign-in page is now a dark brand panel (grid / glow / feature list / version and site link) plus a white card (icon heading, password visibility toggle, server address, collapsible token section, copyright) with a narrow-screen layout; §1 documents the brand assets | DeepSeek-V4.1-Flash |
 | 2026-10-18 | Console now uses a **sign-in gate + sidebar workspace**: an unauthenticated visitor only sees the full-screen sign-in page (server address, password sign-in, token sign-in, connectivity test) and the workspace mounts after the session is verified; the layout is re-cut into a grouped left sidebar (Overview / Data / Security) + top bar + content, connection settings move into a **Connection** dialog, the status panel is grouped into five card sections, and narrow screens collapse the sidebar and scroll wide tables; §2 / §3 / §4 / §5 / §6 updated | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Locale set expanded to 14 (Simplified/Traditional Chinese, English, Japanese, Korean, Thai, German, French, Russian, Brazilian Portuguese, Indonesian, Vietnamese, Mexican Spanish, Turkish); the toggle button became a dropdown picker whose trigger shows the active code; §5 "Languages" rewritten as a locale / code / dictionary table | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
-const srcDir = join(root, 'src');
+const srcDir = join(root, 'rtdb-node');
 const outDir = join(root, 'release', 'sea');
 const buildDir = join(outDir, '.build');
 const toolsDir = join(root, 'bin', '.sea-tools');
@@ -52,7 +52,7 @@ if (nodeMajor < 24) {
   fail(`Node.js ${process.versions.node} is too old; this script requires Node.js 24 or newer.`);
 }
 if (!existsSync(join(srcDir, 'packages', 'server', 'src', 'main.ts'))) {
-  fail('src/packages/server/src/main.ts not found - run this script from the repository.');
+  fail('rtdb-node/packages/server/src/main.ts not found - run this script from the repository.');
 }
 
 // ---------------------------------------------------------------- esbuild (from the workspace)
@@ -61,7 +61,7 @@ let esbuild;
 try {
   esbuild = requireFromSrc('esbuild');
 } catch {
-  fail('esbuild was not found in src/node_modules. Run `npm install` inside src/ first.');
+  fail('esbuild was not found in rtdb-node/node_modules. Run `npm install` inside rtdb-node/ first.');
 }
 
 // ---------------------------------------------------------------- postject (build-only helper)
@@ -95,8 +95,9 @@ rmSync(buildDir, { recursive: true, force: true });
 mkdirSync(buildDir, { recursive: true });
 
 /**
- * `<exe dir>/admin/dist` is what `new URL('../../admin/dist/', selfUrl)` resolves to when the
- * synthetic module URL points at `<exe dir>/server/src/server.ts`.
+ * `<exe dir>/admin/dist` (or `rtdb-web/dist`) is found by the server's cwd-relative candidate list; the
+ * synthetic module URL only needs to point at a plausible `<exe dir>/server/src/server.ts` so
+ * module-relative fallbacks stay inside the executable directory.
  */
 const selfUrlExpression =
   'require("node:url").pathToFileURL(require("node:path").join(' +
@@ -177,14 +178,14 @@ execFileSync(process.execPath, [
 ], { stdio: 'inherit' });
 
 // ---------------------------------------------------------------- external assets
-const adminDist = join(srcDir, 'packages', 'admin', 'dist');
+const adminDist = join(root, 'rtdb-web', 'dist');
 if (existsSync(adminDist)) {
   const adminTarget = join(outDir, 'admin', 'dist');
   rmSync(join(outDir, 'admin'), { recursive: true, force: true });
   cpSync(adminDist, adminTarget, { recursive: true });
   step(`web console copied to ${relative(root, adminTarget).replaceAll('\\', '/')}`);
 } else {
-  console.warn('[WARN] packages/admin/dist is missing - build it with `npm run build --workspace @ss/rtdb-admin`.');
+  console.warn('[WARN] rtdb-web/dist is missing - build it with `npm run build` inside rtdb-web/.');
   console.warn('[WARN] the executable will still run, but /admin/ returns 404.');
 }
 

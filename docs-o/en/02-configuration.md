@@ -32,7 +32,8 @@ ss-rtdb/            (repository root, or the root of a release package)
 ├── bin/            start / packaging scripts
 ├── conf/
 │   └── rtdb-server.json    <- edit this file; loaded automatically from the working directory
-└── src/
+├── rtdb-node/      Node backend (npm workspace root)
+└── rtdb-web/       Web console (independent npm project)
 ```
 
 `bin\start-server.bat` starts the server with the repository (or package) root as the working directory, so
@@ -125,7 +126,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `auth.usersFile` | `""` | User directory JSON; empty = `{dataDir}/rtdb-users.json`. |
 | `auth.tokensFile` | `""` | API token directory JSON; empty = `{dataDir}/rtdb-tokens.json`. |
 | `admin.enabled` | `true` | Serve the Web console at `/admin`. |
-| `admin.staticDir` | `""` | Override the console asset directory; empty = bundled `packages/admin/dist`. |
+| `admin.staticDir` | `""` | Override the console asset directory; empty = auto-discovered `rtdb-web/dist` (or `admin/dist` in a release / SEA layout). |
 | `admin.exposePaths` | `false` | `false`: `GET /api/v1/databases/:db` reports the directory **relative to the working directory** (`rtdb-data/plant_a`); `true`: the resolved absolute path (host layout is disclosed). |
 | `cors.allowedOrigins` | `[]` | Opt-in CORS origins; `["*"]` allows any. Empty disables CORS entirely. |
 | `compat.influx.enabled` | `true` | Master switch for the InfluxDB compatibility surface (`/write`, `/api/v2/write`, `/api/v3/write_lp`, `/ping`, `/query`). |
@@ -287,7 +288,7 @@ Paste the resulting `scrypt$…` string into `auth.passwordHash` and keep `auth.
 
 ### 6.3 Standalone Web console (CORS)
 
-Deploy `packages/admin/dist` to your own web server and point it at a remote instance. The browser
+Deploy `rtdb-web/dist` to your own web server and point it at a remote instance. The browser
 calls the REST API cross-origin, so the instance must allow that origin:
 
 ```json
@@ -348,3 +349,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-10-17 | `admin.exposePaths` now defaults to `false`: the reported database directory is relative to the working directory; `true` opts into the absolute path | DeepSeek-V4.1-Flash |
 | 2026-10-18 | Added the §3 "Compatibility layer (`compat.influx`)" block: 12 configuration keys and 12 `RTDB_COMPAT_INFLUX_*` environment variables (write compatibility on by default, InfluxQL `read-only`, tag/field folding, precision and the no-cross-request-overwrite caveat) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | Added `quality.store` / `quality.onReject` (with the per-database `quality.json` override) and the `RTDB_QUALITY_STORE` / `RTDB_QUALITY_ON_REJECT` environment variables | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |

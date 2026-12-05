@@ -5,5 +5,5 @@
     "rootDir": "."
   },
   "include": ["packages/*/src/**/*.ts", "__tests__/**/*.ts", "scripts/**/*.ts"],
-  "exclude": ["node_modules", "packages/admin"]
+  "exclude": ["node_modules"]
 }
