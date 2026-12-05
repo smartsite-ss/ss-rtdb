@@ -36,6 +36,13 @@ func TestHTTPStatusMatchesSpec(t *testing.T) {
 		if actual != entry.HTTPStatus {
 			t.Errorf("HTTPStatus(%q) = %d, spec says %d", entry.Code, actual, entry.HTTPStatus)
 		}
+		// StatusOf must reach the same status through an emitted *Error, wrapped or not.
+		if status := StatusOf(New(Code(entry.Code), "check")); status != entry.HTTPStatus {
+			t.Errorf("StatusOf(New(%q)) = %d, spec says %d", entry.Code, status, entry.HTTPStatus)
+		}
+		if status := StatusOf(Wrap(Code(entry.Code), os.ErrClosed, "check")); status != entry.HTTPStatus {
+			t.Errorf("StatusOf(Wrap(%q)) = %d, spec says %d", entry.Code, status, entry.HTTPStatus)
+		}
 	}
 }
 

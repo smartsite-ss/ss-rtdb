@@ -186,67 +186,70 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 	uptimeSeconds := float64(stats.UptimeMs) / 1000
 
 	var body strings.Builder
-	sample := func(name string, help string, kind string, value any) {
-		body.WriteString("# HELP " + name + " " + help + "\n")
-		body.WriteString("# TYPE " + name + " " + kind + "\n")
+	// Names, HELP text and TYPE come from the shared metrics.json catalog (see metrics_catalog.go).
+	sample := func(name string, value any) {
+		entry := goMetricEntry(name)
+		body.WriteString("# HELP " + name + " " + entry.goHelpText() + "\n")
+		body.WriteString("# TYPE " + name + " " + entry.goTypeText() + "\n")
 		body.WriteString(name + " " + formatPromValue(value) + "\n")
 	}
 
-	sample("rtdb_uptime_seconds", "Engine uptime in seconds.", "gauge", uptimeSeconds)
-	sample("rtdb_databases", "Number of databases under the data root.", "gauge", stats.Databases)
-	sample("rtdb_metrics", "Number of metrics across all databases.", "gauge", stats.Metrics)
-	sample("rtdb_write_points_per_second", "Session average accepted points per second.", "gauge", stats.Write.PointsPerSecond)
-	sample("rtdb_write_buffered_points", "Points accepted but not yet encoded into a block.", "gauge", stats.Write.BufferedPoints)
-	sample("rtdb_write_duplicate_points_total", "Duplicate points discarded this session.", "counter", stats.Write.DuplicatePoints)
-	sample("rtdb_write_quality_dropped_total", "Points dropped by the quality store policy.", "counter", stats.Write.QualityDropped)
-	sample("rtdb_write_tags_ignored_total", "Tag-like fields dropped by the native line parser.", "counter", s.tagsIgnoredTotal())
-	sample("rtdb_wal_pending_bytes", "WAL bytes not yet fsynced into segments.", "gauge", stats.WAL.PendingBytes)
-	sample("rtdb_wal_outstanding_batches", "WAL batches awaiting the durability safe point.", "gauge", stats.WAL.OutstandingBatches)
-	sample("rtdb_wal_pending_points", "WAL points awaiting the durability safe point.", "gauge", stats.WAL.PendingPoints)
+	sample("rtdb_uptime_seconds", uptimeSeconds)
+	sample("rtdb_databases", stats.Databases)
+	sample("rtdb_metrics", stats.Metrics)
+	sample("rtdb_write_points_per_second", stats.Write.PointsPerSecond)
+	sample("rtdb_write_buffered_points", stats.Write.BufferedPoints)
+	sample("rtdb_write_duplicate_points_total", stats.Write.DuplicatePoints)
+	sample("rtdb_write_quality_dropped_total", stats.Write.QualityDropped)
+	sample("rtdb_write_tags_ignored_total", s.tagsIgnoredTotal())
+	sample("rtdb_wal_pending_bytes", stats.WAL.PendingBytes)
+	sample("rtdb_wal_outstanding_batches", stats.WAL.OutstandingBatches)
+	sample("rtdb_wal_pending_points", stats.WAL.PendingPoints)
 	if stats.WAL.LastFsyncMs > 0 {
-		sample("rtdb_wal_last_fsync_timestamp_seconds", "Timestamp of the last WAL fsync.", "gauge", float64(stats.WAL.LastFsyncMs)/1000)
+		sample("rtdb_wal_last_fsync_timestamp_seconds", float64(stats.WAL.LastFsyncMs)/1000)
 	} else {
-		sample("rtdb_wal_last_fsync_timestamp_seconds", "Timestamp of the last WAL fsync.", "gauge", 0)
+		sample("rtdb_wal_last_fsync_timestamp_seconds", 0)
 	}
-	sample("rtdb_segments_bytes_today", "Bytes written into today's segments.", "gauge", stats.SegmentsBytesToday)
-	sample("rtdb_process_cpu_percent", "Process CPU usage (platform sampler pending).", "gauge", 0)
-	sample("rtdb_process_resident_memory_bytes", "Process resident memory.", "gauge", uint64(memory.rssMb*1_000_000))
-	sample("rtdb_process_heap_total_bytes", "Total heap reserved by the runtime.", "gauge", uint64(memory.heapTotalMb*1_000_000))
-	sample("rtdb_process_heap_used_bytes", "Heap bytes currently in use.", "gauge", uint64(memory.heapUsedMb*1_000_000))
-	sample("rtdb_process_external_bytes", "Non-heap memory outside the Go heap.", "gauge", uint64(memory.externalMb*1_000_000))
-	sample("rtdb_gc_count_total", "Number of GC cycles this session.", "counter", gc["count"])
-	sample("rtdb_gc_pause_total_seconds", "Total GC pause time in seconds.", "counter", gc["totalMs"].(float64)/1000)
-	sample("rtdb_gc_pause_max_seconds", "Longest GC pause in seconds.", "gauge", gc["maxMs"].(float64)/1000)
-	sample("rtdb_query_count_total", "Successful query calls this session.", "counter", stats.Query.Count)
+	sample("rtdb_segments_bytes_today", stats.SegmentsBytesToday)
+	sample("rtdb_process_cpu_percent", 0)
+	sample("rtdb_process_resident_memory_bytes", uint64(memory.rssMb*1_000_000))
+	sample("rtdb_process_heap_total_bytes", uint64(memory.heapTotalMb*1_000_000))
+	sample("rtdb_process_heap_used_bytes", uint64(memory.heapUsedMb*1_000_000))
+	sample("rtdb_process_external_bytes", uint64(memory.externalMb*1_000_000))
+	sample("rtdb_gc_count_total", gc["count"])
+	sample("rtdb_gc_pause_total_seconds", gc["totalMs"].(float64)/1000)
+	sample("rtdb_gc_pause_max_seconds", gc["maxMs"].(float64)/1000)
+	sample("rtdb_query_count_total", stats.Query.Count)
 	// Latency quantiles carry the quantile label (0.0.4 exposition).
+	latencyEntry := goMetricEntry("rtdb_query_duration_seconds")
 	for _, quantile := range []struct {
 		label string
 		value float64
 	}{{"0.5", stats.Query.P50Ms}, {"0.95", stats.Query.P95Ms}, {"0.99", stats.Query.P99Ms}} {
-		body.WriteString("# HELP rtdb_query_duration_seconds Query latency in seconds.\n")
-		body.WriteString("# TYPE rtdb_query_duration_seconds summary\n")
+		body.WriteString("# HELP rtdb_query_duration_seconds " + latencyEntry.goHelpText() + "\n")
+		body.WriteString("# TYPE rtdb_query_duration_seconds " + latencyEntry.goTypeText() + "\n")
 		body.WriteString("rtdb_query_duration_seconds{quantile=\"" + quantile.label + "\"} " +
 			formatPromValue(quantile.value/1000) + "\n")
 	}
-	sample("rtdb_query_duration_max_seconds", "Longest query this session.", "gauge", stats.Query.MaxMs/1000)
+	sample("rtdb_query_duration_max_seconds", stats.Query.MaxMs/1000)
 
 	// Compat families (only when the adapter is enabled).
 	if s.compat != nil {
 		compatStats := s.compatStatsSnapshot()
-		sample("rtdb_compat_influx_requests_total", "Compat surface requests.", "counter", compatStats.Requests)
-		sample("rtdb_compat_influx_write_points_total", "Points accepted through the compat write pipeline.", "counter", compatStats.WritePoints)
-		sample("rtdb_compat_influx_write_duplicates_total", "Duplicates through the compat write pipeline.", "counter", compatStats.Duplicates)
-		sample("rtdb_compat_influx_truncated_points_total", "Same-millisecond points merged by the compat pipeline.", "counter", compatStats.TruncatedPoints)
-		sample("rtdb_compat_influx_rejected_lines_total", "Compat line protocol lines rejected.", "counter", compatStats.RejectedLines)
-		sample("rtdb_compat_influx_tags_folded_total", "Tag pairs folded into metric names.", "counter", compatStats.TagsFolded)
-		sample("rtdb_compat_influx_tags_dropped_total", "Tag pairs dropped by tagFolding=ignore.", "counter", compatStats.TagsDropped)
-		sample("rtdb_compat_influx_influxql_queries_total", "InfluxQL queries executed.", "counter", compatStats.InfluxQLQueries)
-		sample("rtdb_compat_influx_unmapped_metrics_total", "Metrics invisible to InfluxQL (unfold failed).", "counter", compatStats.UnmappedMetrics)
+		sample("rtdb_compat_influx_requests_total", compatStats.Requests)
+		sample("rtdb_compat_influx_write_points_total", compatStats.WritePoints)
+		sample("rtdb_compat_influx_write_duplicates_total", compatStats.Duplicates)
+		sample("rtdb_compat_influx_truncated_points_total", compatStats.TruncatedPoints)
+		sample("rtdb_compat_influx_rejected_lines_total", compatStats.RejectedLines)
+		sample("rtdb_compat_influx_tags_folded_total", compatStats.TagsFolded)
+		sample("rtdb_compat_influx_tags_dropped_total", compatStats.TagsDropped)
+		sample("rtdb_compat_influx_influxql_queries_total", compatStats.InfluxQLQueries)
+		sample("rtdb_compat_influx_unmapped_metrics_total", compatStats.UnmappedMetrics)
 		cardinality := 0
 		if compatStats.CardinalityWarn {
 			cardinality = 1
 		}
-		sample("rtdb_compat_influx_cardinality_warn", "Cardinality warning flag (currently always 0).", "gauge", cardinality)
+		sample("rtdb_compat_influx_cardinality_warn", cardinality)
 	}
 
 	writer.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

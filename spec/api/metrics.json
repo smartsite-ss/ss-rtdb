@@ -1,0 +1,460 @@
+{
+  "specVersion": "1.0.0",
+  "metrics": [
+    {
+      "name": "rtdb_uptime_seconds",
+      "type": "gauge",
+      "help": "Seconds elapsed since the engine was opened.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Engine uptime in seconds."
+    },
+    {
+      "name": "rtdb_databases",
+      "type": "gauge",
+      "help": "Number of databases under the data root.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
+      "name": "rtdb_metrics",
+      "type": "gauge",
+      "help": "Number of metrics across all databases.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
+      "name": "rtdb_write_points_per_second",
+      "type": "gauge",
+      "help": "Session-average accepted points per second.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Session average accepted points per second."
+    },
+    {
+      "name": "rtdb_write_buffered_points",
+      "type": "gauge",
+      "help": "Points accepted but not yet sealed into a block.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Points accepted but not yet encoded into a block."
+    },
+    {
+      "name": "rtdb_write_duplicate_points_total",
+      "type": "counter",
+      "help": "Duplicate points silently discarded this session.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Duplicate points discarded this session."
+    },
+    {
+      "name": "rtdb_write_quality_dropped_total",
+      "type": "counter",
+      "help": "Points discarded by the quality store policy this session (quality.onReject=drop).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Points dropped by the quality store policy."
+    },
+    {
+      "name": "rtdb_write_tags_ignored_total",
+      "type": "counter",
+      "help": "Line Protocol tag fragments ignored this session.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Tag-like fields dropped by the native line parser."
+    },
+    {
+      "name": "rtdb_wal_pending_bytes",
+      "type": "gauge",
+      "help": "Unreleased WAL bytes.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "WAL bytes not yet fsynced into segments."
+    },
+    {
+      "name": "rtdb_wal_outstanding_batches",
+      "type": "gauge",
+      "help": "Outstanding WAL batches.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "WAL batches awaiting the durability safe point."
+    },
+    {
+      "name": "rtdb_wal_pending_points",
+      "type": "gauge",
+      "help": "Points in outstanding WAL batches.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "WAL points awaiting the durability safe point."
+    },
+    {
+      "name": "rtdb_wal_last_fsync_timestamp_seconds",
+      "type": "gauge",
+      "help": "Epoch seconds of the last WAL group fsync (0 = none).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Timestamp of the last WAL fsync."
+    },
+    {
+      "name": "rtdb_segments_open_files",
+      "type": "gauge",
+      "help": "Live segment file handle count.",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_segments_bytes_today",
+      "type": "gauge",
+      "help": "Bytes occupied by the current day directories across all databases.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Bytes written into today's segments."
+    },
+    {
+      "name": "rtdb_process_cpu_percent",
+      "type": "gauge",
+      "help": "Process CPU usage since the previous sample, percent of one core.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Process CPU usage (platform sampler pending)."
+    },
+    {
+      "name": "rtdb_process_cpu_system_percent",
+      "type": "gauge",
+      "help": "Process CPU usage since the previous sample, percent of the whole machine ([0,100]).",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_process_cpu_user_seconds_total",
+      "type": "counter",
+      "help": "Cumulative process user CPU time since the engine was opened.",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_process_cpu_system_seconds_total",
+      "type": "counter",
+      "help": "Cumulative process kernel CPU time since the engine was opened.",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_process_resident_memory_bytes",
+      "type": "gauge",
+      "help": "Resident set size (bytes).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Process resident memory."
+    },
+    {
+      "name": "rtdb_process_memory_usage_percent",
+      "type": "gauge",
+      "help": "RSS as a percentage of host total memory ([0,100]).",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_process_heap_total_bytes",
+      "type": "gauge",
+      "help": "Node heap total (bytes).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Total heap reserved by the runtime."
+    },
+    {
+      "name": "rtdb_process_heap_usage_percent",
+      "type": "gauge",
+      "help": "Heap used / heap total ([0,100]).",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_cache_blocks",
+      "type": "gauge",
+      "help": "Decoded block cache entries.",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_cache_block_hit_rate",
+      "type": "gauge",
+      "help": "Decoded block cache hit rate this session ([0,1]).",
+      "labels": [],
+      "runtimes": [
+        "node"
+      ],
+      "goNote": "not collected by the Go runtime yet"
+    },
+    {
+      "name": "rtdb_process_heap_used_bytes",
+      "type": "gauge",
+      "help": "Node heap used (bytes).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Heap bytes currently in use."
+    },
+    {
+      "name": "rtdb_process_external_bytes",
+      "type": "gauge",
+      "help": "Node external memory including ArrayBuffers (bytes).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Non-heap memory outside the Go heap."
+    },
+    {
+      "name": "rtdb_gc_count_total",
+      "type": "counter",
+      "help": "GC cycles observed since the engine was opened.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Number of GC cycles this session."
+    },
+    {
+      "name": "rtdb_gc_pause_total_seconds",
+      "type": "counter",
+      "help": "Cumulative GC pause since the engine was opened.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Total GC pause time in seconds."
+    },
+    {
+      "name": "rtdb_gc_pause_max_seconds",
+      "type": "gauge",
+      "help": "Longest single GC pause since the engine was opened.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Longest GC pause in seconds."
+    },
+    {
+      "name": "rtdb_query_count_total",
+      "type": "counter",
+      "help": "Successful queries executed since the engine was opened.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Successful query calls this session."
+    },
+    {
+      "name": "rtdb_query_duration_seconds",
+      "type": "gauge",
+      "help": "Query latency quantile over the recent sample window.",
+      "labels": [
+        "quantile"
+      ],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Query latency in seconds.",
+      "goType": "summary"
+    },
+    {
+      "name": "rtdb_query_duration_max_seconds",
+      "type": "gauge",
+      "help": "Longest observed query latency over the recent sample window.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Longest query this session."
+    },
+    {
+      "name": "rtdb_compat_influx_requests_total",
+      "type": "counter",
+      "help": "InfluxDB compatibility requests handled.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Compat surface requests."
+    },
+    {
+      "name": "rtdb_compat_influx_write_points_total",
+      "type": "counter",
+      "help": "Points accepted through InfluxDB write endpoints.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Points accepted through the compat write pipeline."
+    },
+    {
+      "name": "rtdb_compat_influx_write_duplicates_total",
+      "type": "counter",
+      "help": "InfluxDB write points discarded as duplicates.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Duplicates through the compat write pipeline."
+    },
+    {
+      "name": "rtdb_compat_influx_truncated_points_total",
+      "type": "counter",
+      "help": "Points merged because of ns-to-ms truncation.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Same-millisecond points merged by the compat pipeline."
+    },
+    {
+      "name": "rtdb_compat_influx_rejected_lines_total",
+      "type": "counter",
+      "help": "Line Protocol lines rejected in partial-write mode.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Compat line protocol lines rejected."
+    },
+    {
+      "name": "rtdb_compat_influx_tags_folded_total",
+      "type": "counter",
+      "help": "Tag fragments folded into metric names.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Tag pairs folded into metric names."
+    },
+    {
+      "name": "rtdb_compat_influx_tags_dropped_total",
+      "type": "counter",
+      "help": "Tag fragments dropped (tagFolding=ignore).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Tag pairs dropped by tagFolding=ignore."
+    },
+    {
+      "name": "rtdb_compat_influx_influxql_queries_total",
+      "type": "counter",
+      "help": "InfluxQL subset queries executed.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "InfluxQL queries executed."
+    },
+    {
+      "name": "rtdb_compat_influx_unmapped_metrics_total",
+      "type": "counter",
+      "help": "Metric names skipped because they cannot be unfolded.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Metrics invisible to InfluxQL (unfold failed)."
+    },
+    {
+      "name": "rtdb_compat_influx_cardinality_warn",
+      "type": "gauge",
+      "help": "1 when folded metric cardinality crossed the warn threshold.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Cardinality warning flag (currently always 0)."
+    }
+  ]
+}

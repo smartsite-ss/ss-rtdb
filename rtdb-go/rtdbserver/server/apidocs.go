@@ -5,7 +5,7 @@
 
 // Built-in API reference: GET /api/docs (self-contained HTML page) and GET /api/docs/openapi.json
 // (OpenAPI 3.1 document), both generated from the endpoint metadata embedded below. The metadata is
-// the canonical rtdb-node packages/server src/api-docs.json document, and this file ports the Node
+// the canonical spec/api/api-docs.json document, and this file ports the Node
 // renderers so the Go runtime serves exactly the same contract description. Design points mirror the
 // Node module:
 //   - the page is one self-contained HTML document (inline CSS + a tiny filter script): no CDN, so
@@ -116,8 +116,8 @@ type apiDocUnsupported struct {
 /* ---------- Shared metadata ---------- */
 
 // apiDocsJSON is the canonical endpoint metadata shared with the Node runtime. It is generated in
-// rtdb-node packages/server src/api-docs.json and copied here verbatim by `npm run sync:api-docs`;
-// `npm run check:api-docs` fails when the two copies drift apart.
+// spec/api/api-docs.json and copied here verbatim by `npm run sync:api-contracts`;
+// `npm run check:api-contracts` fails when the copies drift apart.
 //
 //go:embed apidocs.json
 var apiDocsJSON []byte

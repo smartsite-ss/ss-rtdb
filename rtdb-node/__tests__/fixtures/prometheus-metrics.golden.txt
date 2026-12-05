@@ -1,0 +1,128 @@
+# HELP rtdb_uptime_seconds Seconds elapsed since the engine was opened.
+# TYPE rtdb_uptime_seconds gauge
+rtdb_uptime_seconds 12.345
+# HELP rtdb_databases Number of databases under the data root.
+# TYPE rtdb_databases gauge
+rtdb_databases 3
+# HELP rtdb_metrics Number of metrics across all databases.
+# TYPE rtdb_metrics gauge
+rtdb_metrics 42
+# HELP rtdb_write_points_per_second Session-average accepted points per second.
+# TYPE rtdb_write_points_per_second gauge
+rtdb_write_points_per_second 81.5
+# HELP rtdb_write_buffered_points Points accepted but not yet sealed into a block.
+# TYPE rtdb_write_buffered_points gauge
+rtdb_write_buffered_points 7
+# HELP rtdb_write_duplicate_points_total Duplicate points silently discarded this session.
+# TYPE rtdb_write_duplicate_points_total counter
+rtdb_write_duplicate_points_total 5
+# HELP rtdb_write_quality_dropped_total Points discarded by the quality store policy this session (quality.onReject=drop).
+# TYPE rtdb_write_quality_dropped_total counter
+rtdb_write_quality_dropped_total 2
+# HELP rtdb_write_tags_ignored_total Line Protocol tag fragments ignored this session.
+# TYPE rtdb_write_tags_ignored_total counter
+rtdb_write_tags_ignored_total 4
+# HELP rtdb_wal_pending_bytes Unreleased WAL bytes.
+# TYPE rtdb_wal_pending_bytes gauge
+rtdb_wal_pending_bytes 4096
+# HELP rtdb_wal_outstanding_batches Outstanding WAL batches.
+# TYPE rtdb_wal_outstanding_batches gauge
+rtdb_wal_outstanding_batches 2
+# HELP rtdb_wal_pending_points Points in outstanding WAL batches.
+# TYPE rtdb_wal_pending_points gauge
+rtdb_wal_pending_points 11
+# HELP rtdb_wal_last_fsync_timestamp_seconds Epoch seconds of the last WAL group fsync (0 = none).
+# TYPE rtdb_wal_last_fsync_timestamp_seconds gauge
+rtdb_wal_last_fsync_timestamp_seconds 1700000000.123
+# HELP rtdb_segments_open_files Live segment file handle count.
+# TYPE rtdb_segments_open_files gauge
+rtdb_segments_open_files 9
+# HELP rtdb_segments_bytes_today Bytes occupied by the current day directories across all databases.
+# TYPE rtdb_segments_bytes_today gauge
+rtdb_segments_bytes_today 1048576
+# HELP rtdb_process_cpu_percent Process CPU usage since the previous sample, percent of one core.
+# TYPE rtdb_process_cpu_percent gauge
+rtdb_process_cpu_percent 12.5
+# HELP rtdb_process_cpu_system_percent Process CPU usage since the previous sample, percent of the whole machine ([0,100]).
+# TYPE rtdb_process_cpu_system_percent gauge
+rtdb_process_cpu_system_percent 3.25
+# HELP rtdb_process_cpu_user_seconds_total Cumulative process user CPU time since the engine was opened.
+# TYPE rtdb_process_cpu_user_seconds_total counter
+rtdb_process_cpu_user_seconds_total 1
+# HELP rtdb_process_cpu_system_seconds_total Cumulative process kernel CPU time since the engine was opened.
+# TYPE rtdb_process_cpu_system_seconds_total counter
+rtdb_process_cpu_system_seconds_total 0.25
+# HELP rtdb_process_resident_memory_bytes Resident set size (bytes).
+# TYPE rtdb_process_resident_memory_bytes gauge
+rtdb_process_resident_memory_bytes 67108864
+# HELP rtdb_process_memory_usage_percent RSS as a percentage of host total memory ([0,100]).
+# TYPE rtdb_process_memory_usage_percent gauge
+rtdb_process_memory_usage_percent 0.39
+# HELP rtdb_process_heap_total_bytes Node heap total (bytes).
+# TYPE rtdb_process_heap_total_bytes gauge
+rtdb_process_heap_total_bytes 33554432
+# HELP rtdb_process_heap_usage_percent Heap used / heap total ([0,100]).
+# TYPE rtdb_process_heap_usage_percent gauge
+rtdb_process_heap_usage_percent 50
+# HELP rtdb_cache_blocks Decoded block cache entries.
+# TYPE rtdb_cache_blocks gauge
+rtdb_cache_blocks 6
+# HELP rtdb_cache_block_hit_rate Decoded block cache hit rate this session ([0,1]).
+# TYPE rtdb_cache_block_hit_rate gauge
+rtdb_cache_block_hit_rate 0.75
+# HELP rtdb_process_heap_used_bytes Node heap used (bytes).
+# TYPE rtdb_process_heap_used_bytes gauge
+rtdb_process_heap_used_bytes 16777216
+# HELP rtdb_process_external_bytes Node external memory including ArrayBuffers (bytes).
+# TYPE rtdb_process_external_bytes gauge
+rtdb_process_external_bytes 4194304
+# HELP rtdb_gc_count_total GC cycles observed since the engine was opened.
+# TYPE rtdb_gc_count_total counter
+rtdb_gc_count_total 3
+# HELP rtdb_gc_pause_total_seconds Cumulative GC pause since the engine was opened.
+# TYPE rtdb_gc_pause_total_seconds counter
+rtdb_gc_pause_total_seconds 0.015
+# HELP rtdb_gc_pause_max_seconds Longest single GC pause since the engine was opened.
+# TYPE rtdb_gc_pause_max_seconds gauge
+rtdb_gc_pause_max_seconds 0.008
+# HELP rtdb_query_count_total Successful queries executed since the engine was opened.
+# TYPE rtdb_query_count_total counter
+rtdb_query_count_total 2
+# HELP rtdb_query_duration_seconds Query latency quantile over the recent sample window.
+# TYPE rtdb_query_duration_seconds gauge
+rtdb_query_duration_seconds{quantile="0.5"} 0.0015
+rtdb_query_duration_seconds{quantile="0.95"} 0.00425
+rtdb_query_duration_seconds{quantile="0.99"} 0.009
+# HELP rtdb_query_duration_max_seconds Longest observed query latency over the recent sample window.
+# TYPE rtdb_query_duration_max_seconds gauge
+rtdb_query_duration_max_seconds 0.012
+# HELP rtdb_compat_influx_requests_total InfluxDB compatibility requests handled.
+# TYPE rtdb_compat_influx_requests_total counter
+rtdb_compat_influx_requests_total 5
+# HELP rtdb_compat_influx_write_points_total Points accepted through InfluxDB write endpoints.
+# TYPE rtdb_compat_influx_write_points_total counter
+rtdb_compat_influx_write_points_total 100
+# HELP rtdb_compat_influx_write_duplicates_total InfluxDB write points discarded as duplicates.
+# TYPE rtdb_compat_influx_write_duplicates_total counter
+rtdb_compat_influx_write_duplicates_total 2
+# HELP rtdb_compat_influx_truncated_points_total Points merged because of ns-to-ms truncation.
+# TYPE rtdb_compat_influx_truncated_points_total counter
+rtdb_compat_influx_truncated_points_total 1
+# HELP rtdb_compat_influx_rejected_lines_total Line Protocol lines rejected in partial-write mode.
+# TYPE rtdb_compat_influx_rejected_lines_total counter
+rtdb_compat_influx_rejected_lines_total 0
+# HELP rtdb_compat_influx_tags_folded_total Tag fragments folded into metric names.
+# TYPE rtdb_compat_influx_tags_folded_total counter
+rtdb_compat_influx_tags_folded_total 3
+# HELP rtdb_compat_influx_tags_dropped_total Tag fragments dropped (tagFolding=ignore).
+# TYPE rtdb_compat_influx_tags_dropped_total counter
+rtdb_compat_influx_tags_dropped_total 1
+# HELP rtdb_compat_influx_influxql_queries_total InfluxQL subset queries executed.
+# TYPE rtdb_compat_influx_influxql_queries_total counter
+rtdb_compat_influx_influxql_queries_total 2
+# HELP rtdb_compat_influx_unmapped_metrics_total Metric names skipped because they cannot be unfolded.
+# TYPE rtdb_compat_influx_unmapped_metrics_total counter
+rtdb_compat_influx_unmapped_metrics_total 0
+# HELP rtdb_compat_influx_cardinality_warn 1 when folded metric cardinality crossed the warn threshold.
+# TYPE rtdb_compat_influx_cardinality_warn gauge
+rtdb_compat_influx_cardinality_warn 1

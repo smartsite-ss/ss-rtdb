@@ -34,7 +34,7 @@
 | 依赖策略校验（运行时闭包无第三方） | `npm run check:deps` |
 | 生成跨运行时黄金样本（`spec/fixtures/`） | `npm run spec:fixtures`（固定输入 + 固定时钟，重复生成逐字节一致） |
 | 跨运行时门禁（Go 写 → Node 读） | `npm run check:go-fixtures`（读 `rtdb-go` 的 `testdata/go-written.json` 段、`rtdbcore/wal/testdata/go-written.json` 与 `go-hash.json` 口令哈希）；Go 侧 `cd rtdb-go && go test ./...`，黄金文件用 `RTDB_GO_UPDATE_GOLDEN=1 go test ./...` 重生成 |
-| API 文档元数据同步 / 校验 | `npm run sync:api-docs`（canonical `packages/server/src/api-docs.json` 复制到 `rtdb-go/rtdbserver/server/apidocs.json`）与 `npm run check:api-docs`（逐字节断言两端一致；Go 侧另有同名校验测试） |
+| API 契约元数据同步 / 校验 | **只改** `spec/api/api-docs.json` 与 `spec/api/metrics.json`（唯一 canonical）→ `npm run sync:api-contracts` 生成两侧副本（Node `packages/server/src/*.json`、Go `rtdb-go/rtdbserver/server/{apidocs,metrics}.json`）→ `npm run check:api-contracts` 逐字节校验三份一致；副本为生成产物，禁止手改。`api-docs.json` 含 2 families / 11 groups / 38 endpoints / 8 条 501；`metrics.json` 含 42 项指标（34 项双运行时、8 项 Node 独有，带 `goNote`）。Go 侧另有同名校验测试，文件缺失时跳过 |
 | 构建可发布产物（仅 core、client-node） | `npm run build` |
 | 基准 | `npm run bench` |
 | 吞吐回归门禁（退化 >15% 失败） | `npm run bench:regression`（`-- --update-baseline` 重录基线） |
@@ -85,7 +85,7 @@ ss-rtdb/
 │   │       ├── client-smart-site/ # Smart Site 实时数据模拟客户端
 │   │       └── conf/         # rtdb-server.json / client-smart-site.json
 │   ├── __tests__/            # node:test 套件（*.test.ts）+ benchmark/
-│   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts、sync-api-docs-json.ts
+│   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts、sync-api-contracts.ts
 ├── rtdb-web/                 # Web 控制台 —— 独立 npm 工程（自带 package.json、锁文件与构建）
 │   ├── src/                  # Vue 3 + Vite 源码（只消费公开 REST API）
 │   ├── tests/                # 控制台工具函数的 node:test 套件（csv / format / time range / xls）
@@ -103,6 +103,7 @@ ss-rtdb/
 │   ├── push-remote.bat       #   双远端推送：先推 origin（GitHub），再推 gitee（main → master）
 │   ├── lib\                  #   共享子脚本：check-env.bat / push.bat / upload.bat
 │   └── sea\build-sea.mjs     #   SEA 实现：esbuild bundle + --experimental-sea-config + postject
+├── spec/api/                 # 跨运行时共享契约 JSON 的唯一 canonical 位置：api-docs.json / metrics.json（同步为两侧本地副本）
 ├── release/                  # 发布产物（build-release.bat 生成，**不入库**）
 └── docs-o/                   # en/ 原始英文文档，zh/ 中文译本（逐页对应）
 ```
@@ -279,8 +280,9 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
 5. 新增 `rtdbctl` 子命令：在 `packages/cli/src/commands.ts` 的 `COMMANDS` 与 `USAGE_TEXT`
    中注册，并明确选择在线（HTTP）或离线（本地 dataDir）传输方式。
 6. 更新 `docs-o/en/` 与 `docs-o/zh/` 对应页面（见 §7）。
-7. 提交前运行：`npm run typecheck && npm test && npm run check:deps`；
+7. 提交前运行：`npm run typecheck && npm test && npm run check:deps && npm run check:api-contracts`；
    涉及写入路径、编码器、段格式或调度时加 `npm run bench:regression`。
+   改动 `spec/api/**` 后必须先 `npm run sync:api-contracts` 再跑 `check:api-contracts`（副本随源码一起提交）。
    改动 `rtdb-web/` 时另行在其目录下执行 `npm run typecheck && npm test`。
 8. 发布前：`npm run build`，并在 `rtdb-web/` 下 `npm run build`，并确认 Apache-2.0 文件头检查无输出。
 
@@ -362,3 +364,6 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | `bin/` 脚本按功能拆分：新增 `bin\lib\check-env.bat`（node / go / git / scp / ssh 统一检查）、`bin\lib\push.bat`（双远端推送实现）、`bin\lib\upload.bat`（SCP 上传）；`push-remote.bat` 改为薄包装，`publish-rtdb.bat` 改用共享检查；新增 `upload-rtdb.bat`（构建 + 上传 + 可选 SSH 重启）；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 发布包凭据统一为 `admin` / `admin`：`publish-rtdb-gen.mjs` 改写打包后的 `conf/rtdb-server.json` 的 `auth.bootstrapUsername/bootstrapPassword` 并生成 `SIGN-IN.txt`；Go 运行时 `rtdbctl serve` 补齐引导管理员（与 Node `ensureBootstrapAdmin` 对齐）及空 `auth.usersFile/tokensFile` 回退到 `{dataDir}/rtdb-users.json`、`rtdb-tokens.json`；新增两项 Go 单测，`go test ./...` 全绿 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | `/api/docs` 元数据改为跨运行时共享 JSON：canonical `rtdb-node/packages/server/src/api-docs.json`（2 families / 11 groups / 38 endpoints / 8 条 501），Node 以 `import … with { type: 'json' }` 加载、Go 用 `//go:embed` 加载同一份副本；新增 `npm run sync:api-docs` / `npm run check:api-docs` 与 Go 侧字节一致性测试；两运行时 HTML 逐字节一致、OpenAPI 深度等价 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 错误码与指标目录改为跨运行时共享：新增 `__tests__/contract.errors.test.ts` 对照 `spec/http/errors.json` 校验 Node 核心/服务层错误码与 HTTP 状态（Go 侧同步扩展 `StatusOf` 断言）；新增 canonical `packages/server/src/metrics.json`（42 项，34 项双运行时共享、8 项 Node 独有）与 `npm run sync:api-metrics` / `npm run check:api-metrics`，Node/Go 的 `/metrics` 名称、HELP、TYPE 均由目录驱动，输出与改造前一致 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | API 契约 JSON 收敛到唯一 canonical 目录 `spec/api/`（`api-docs.json` / `metrics.json`）：新增 `rtdb-node/scripts/sync-api-contracts.ts` 统一生成 Node 包源码副本与 Go `//go:embed` 副本，`npm run sync:api-docs` / `sync:api-metrics` 四个脚本合并为 `sync:api-contracts` / `check:api-contracts`，删除 `sync-api-docs-json.ts` / `sync-api-metrics-json.ts`；Go 侧一致性测试改为对照 `spec/api/*.json`；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 细化 §2「API 契约元数据同步 / 校验」说明：明确 `spec/api/**` 为唯一可改位置、副本为生成产物禁止手改、`sync → check` 的先后顺序与两端副本路径；§8 提交前检查加入 `npm run check:api-contracts`，并要求改动 `spec/api/**` 后先同步再校验 | DeepSeek-V4.1-Flash |

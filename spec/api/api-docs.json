@@ -1,0 +1,1281 @@
+{
+  "families": [
+    {
+      "id": "native",
+      "title": "ss-rtdb native API",
+      "routes": "/api/v1/* · /metrics · /healthz · /health · /api/docs",
+      "description": "The product contract: four query primitives, idempotent writes, RBAC through the user/token directory. Stable across InfluxDB compatibility changes."
+    },
+    {
+      "id": "influx",
+      "title": "InfluxDB compatibility",
+      "routes": "/write · /api/v2/* · /api/v3/* · /query · /ping",
+      "description": "A side adapter for InfluxDB clients and Grafana InfluxQL panels: Line Protocol writes with tag/field folding, plus an InfluxQL read-only subset. Everything lands in the same engine and the same auth ledger."
+    }
+  ],
+  "groups": [
+    {
+      "id": "observability",
+      "family": "native",
+      "title": "Probes and metrics",
+      "description": "Public endpoints for load balancers, Prometheus and connectivity checks."
+    },
+    {
+      "id": "catalog",
+      "family": "native",
+      "title": "Databases and metrics",
+      "description": "Read the catalog: databases, on-disk footprint, retention override and metric summaries."
+    },
+    {
+      "id": "write",
+      "family": "native",
+      "title": "Write",
+      "description": "Ingest points. Writes are idempotent on `(metric, timestamp)` and never overwrite existing data."
+    },
+    {
+      "id": "query",
+      "family": "native",
+      "title": "Query primitives",
+      "description": "The four query primitives (`range`, `last`, `count`, `aggregate`) plus `at` for value lookup."
+    },
+    {
+      "id": "maintenance",
+      "family": "native",
+      "title": "Retention and backup",
+      "description": "Per-database retention overrides and whole-database backups on the server host."
+    },
+    {
+      "id": "auth",
+      "family": "native",
+      "title": "Sign-in and sessions",
+      "description": "Exchange a user name and password for an API token; inspect or revoke the current token."
+    },
+    {
+      "id": "admin",
+      "family": "native",
+      "title": "Users and API tokens",
+      "description": "Administrative endpoints; always protected while authentication is enabled."
+    },
+    {
+      "id": "influx-write",
+      "family": "influx",
+      "title": "Line Protocol writes",
+      "description": "The same bulk-ingest pipeline behind three generations of write endpoints. Compatible with Telegraf, Vector and the official InfluxDB client libraries."
+    },
+    {
+      "id": "influx-query",
+      "family": "influx",
+      "title": "InfluxQL queries",
+      "description": "A read-only subset over the four native primitives, enough for Grafana InfluxQL dashboards and legacy scripts."
+    },
+    {
+      "id": "influx-probes",
+      "family": "influx",
+      "title": "Connectivity probes",
+      "description": "Endpoints InfluxDB clients and Grafana ping before they write or query."
+    },
+    {
+      "id": "console",
+      "family": "native",
+      "title": "Console and docs",
+      "description": "Static console hosting and this reference."
+    }
+  ],
+  "endpoints": [
+    {
+      "group": "observability",
+      "method": "GET",
+      "path": "/api/v1/status",
+      "summary": "Runtime metrics and counters (uptime, write rate, WAL, process CPU / memory usage, cache, query latency, compat counters).",
+      "scope": "none",
+      "success": {
+        "status": 200,
+        "description": "JSON status snapshot."
+      },
+      "notes": [
+        "Always public, even when `auth.enabled` is true."
+      ]
+    },
+    {
+      "group": "observability",
+      "method": "GET",
+      "path": "/metrics",
+      "summary": "Prometheus text exposition of the same counters as `/api/v1/status`.",
+      "scope": "none",
+      "success": {
+        "status": 200,
+        "description": "`text/plain` exposition format."
+      },
+      "notes": [
+        "Always public."
+      ]
+    },
+    {
+      "group": "observability",
+      "method": "GET",
+      "path": "/healthz",
+      "summary": "Liveness probe.",
+      "scope": "none",
+      "success": {
+        "status": 200,
+        "description": "`{\"status\":\"ok\"}`."
+      },
+      "notes": [
+        "Always public."
+      ]
+    },
+    {
+      "group": "observability",
+      "method": "GET",
+      "path": "/health",
+      "summary": "InfluxDB-shaped health probe used by Grafana and Telegraf connectivity checks.",
+      "scope": "none",
+      "success": {
+        "status": 200,
+        "description": "`{\"name\":\"ss-rtdb\",\"status\":\"pass\",\"version\":…,\"checks\":[]}`."
+      },
+      "notes": [
+        "Always public; returns `503` while the engine is not ready."
+      ]
+    },
+    {
+      "group": "influx-probes",
+      "method": "GET",
+      "path": "/ping",
+      "summary": "InfluxDB-compatible ping.",
+      "scope": "none",
+      "success": {
+        "status": 204,
+        "description": "Headers `X-Influxdb-Version`, `X-Rtdb-Version`, `X-Rtdb-Compat`."
+      }
+    },
+    {
+      "group": "catalog",
+      "method": "GET",
+      "path": "/api/v1/databases",
+      "summary": "List databases.",
+      "scope": "query",
+      "success": {
+        "status": 200,
+        "description": "`{\"databases\":[\"plant_a\",\"plant_b\"]}`."
+      }
+    },
+    {
+      "group": "catalog",
+      "method": "GET",
+      "path": "/api/v1/databases/{db}",
+      "summary": "On-disk footprint, per-day breakdown and the retention override of one database.",
+      "scope": "query",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "`database`, `directory`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[]`."
+      },
+      "notes": [
+        "A pure filesystem snapshot: no data-root lock is taken, so it is safe while the instance is writing."
+      ]
+    },
+    {
+      "group": "catalog",
+      "method": "GET",
+      "path": "/api/v1/metrics/{db}",
+      "summary": "List the metrics of a database with their first/last timestamp and locked value type.",
+      "scope": "query",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "`{\"metrics\":[{\"metricName\":…,\"firstTs\":…,\"lastTs\":…,\"valueType\":1}]}`."
+      },
+      "notes": [
+        "`valueType` is `1`=f64, `2`=i64, `3`=bool, `4`=string; `null` until a block is committed."
+      ]
+    },
+    {
+      "group": "write",
+      "method": "POST",
+      "path": "/api/v1/write",
+      "summary": "Write points as a JSON array or as Line Protocol.",
+      "scope": "write",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "Target database; created on first write."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "application/json",
+          "text/plain"
+        ],
+        "fields": [
+          {
+            "name": "metricName",
+            "type": "string",
+            "required": true,
+            "description": "Metric identity, ≤512 UTF-8 bytes."
+          },
+          {
+            "name": "timestamp | t",
+            "type": "integer",
+            "required": true,
+            "description": "Millisecond epoch."
+          },
+          {
+            "name": "value | v",
+            "type": "any",
+            "required": true,
+            "description": "Point value."
+          },
+          {
+            "name": "vt",
+            "type": "integer",
+            "required": false,
+            "description": "Type marker: `1` f64, `2` i64, `3` bool, `4` string."
+          },
+          {
+            "name": "quality | q",
+            "type": "integer",
+            "required": false,
+            "description": "Quality flag; only `0` is accepted in v0.1.0."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"accepted\":N,\"duplicates\":N}`."
+      },
+      "notes": [
+        "Line Protocol tags are parsed and then ignored by the native parser; the compatibility `/write` folds them instead.",
+        "Any invalid line rejects the whole batch (`400 E_INVALID_POINT`, `details` carries line numbers).",
+        "`413 E_BATCH_TOO_LARGE` over `write.maxBatch` points or `http.maxBodyBytes`; `429 E_RATE_LIMITED` under backpressure."
+      ]
+    },
+    {
+      "group": "query",
+      "method": "POST",
+      "path": "/api/v1/query/range",
+      "summary": "Raw points inside an inclusive time range.",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "metricName",
+            "type": "string",
+            "required": true,
+            "description": "Metric name."
+          },
+          {
+            "name": "start",
+            "type": "integer",
+            "required": true,
+            "description": "Inclusive start, ms epoch."
+          },
+          {
+            "name": "end",
+            "type": "integer",
+            "required": true,
+            "description": "Inclusive end, ms epoch."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "required": false,
+            "description": "Defaults to `query.defaultLimit` (100000)."
+          },
+          {
+            "name": "order",
+            "type": "string",
+            "required": false,
+            "description": "`asc` (default) or `desc`."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"series\":{\"metricName\":…,\"points\":[…],\"received\":{\"min\":…,\"max\":…}}}`."
+      }
+    },
+    {
+      "group": "query",
+      "method": "POST",
+      "path": "/api/v1/query/last",
+      "summary": "Latest point at or before a timestamp.",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "metricName",
+            "type": "string",
+            "required": true,
+            "description": "Metric name."
+          },
+          {
+            "name": "before",
+            "type": "integer",
+            "required": false,
+            "description": "Upper bound, ms epoch; default = latest overall."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"point\":{\"t\":…,\"v\":…,\"vt\":…}}` (`point` is `null` when empty)."
+      }
+    },
+    {
+      "group": "query",
+      "method": "POST",
+      "path": "/api/v1/query/last-batch",
+      "summary": "Latest point at or before a timestamp for many metrics in one round trip.",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "metricNames",
+            "type": "string[]",
+            "required": true,
+            "description": "Metric names, 1…1000; the response echoes this order."
+          },
+          {
+            "name": "before",
+            "type": "integer",
+            "required": false,
+            "description": "Upper bound, ms epoch; default = latest overall."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"points\":[{\"metricName\":…,\"point\":{\"t\":…,\"v\":…,\"vt\":…}|null},…]}` — unknown or empty metrics yield `null`."
+      }
+    },
+    {
+      "group": "query",
+      "method": "POST",
+      "path": "/api/v1/query/count",
+      "summary": "Point count of a range (index estimate or exact decode).",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "metricName",
+            "type": "string",
+            "required": true,
+            "description": "Metric name."
+          },
+          {
+            "name": "start",
+            "type": "integer",
+            "required": true,
+            "description": "Inclusive start, ms epoch."
+          },
+          {
+            "name": "end",
+            "type": "integer",
+            "required": true,
+            "description": "Inclusive end, ms epoch."
+          },
+          {
+            "name": "exact",
+            "type": "boolean",
+            "required": false,
+            "description": "`false` (default) sums block counts; `true` decodes and counts precisely."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"count\":N}`."
+      }
+    },
+    {
+      "group": "query",
+      "method": "POST",
+      "path": "/api/v1/query/aggregate",
+      "summary": "Windowed aggregation over a time range.",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "metricName",
+            "type": "string",
+            "required": true,
+            "description": "Metric name."
+          },
+          {
+            "name": "start",
+            "type": "integer",
+            "required": true,
+            "description": "Inclusive start, ms epoch."
+          },
+          {
+            "name": "end",
+            "type": "integer",
+            "required": true,
+            "description": "Inclusive end, ms epoch."
+          },
+          {
+            "name": "type",
+            "type": "string",
+            "required": true,
+            "description": "`avg` | `sum` | `min` | `max` | `count` | `last`."
+          },
+          {
+            "name": "windowMs",
+            "type": "integer",
+            "required": true,
+            "description": "Window width in milliseconds."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"windows\":[{\"start\":…,\"end\":…,\"v\":…,\"vt\":…,\"count\":…}]}`."
+      },
+      "notes": [
+        "`avg` is time-weighted (industrial convention); compute `sum / count` client-side for an equal-weight mean.",
+        "A window with no coverage returns `v: null` and `count: 0`; more than 100000 windows → `400 E_INVALID_RANGE`."
+      ]
+    },
+    {
+      "group": "query",
+      "method": "POST",
+      "path": "/api/v1/query/at",
+      "summary": "Point-in-time lookup with step or linear interpolation.",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "metricName",
+            "type": "string",
+            "required": true,
+            "description": "Metric name."
+          },
+          {
+            "name": "timestamps",
+            "type": "integer[]",
+            "required": true,
+            "description": "Millisecond epochs, any order; at most 10000 per call."
+          },
+          {
+            "name": "mode",
+            "type": "string",
+            "required": false,
+            "description": "`step` (default, previous-value hold) or `linear` (f64/i64 only)."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"points\":[{\"t\":…,\"v\":…,\"vt\":…,\"state\":\"exact|interpolated|extrapolated|no-data\"}]}`."
+      }
+    },
+    {
+      "group": "maintenance",
+      "method": "PUT",
+      "path": "/api/v1/retention/{db}",
+      "summary": "Set the per-database retention override.",
+      "scope": "write",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "days",
+            "type": "integer",
+            "required": true,
+            "description": "Retention in days; `0` keeps data forever."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"ok\":true}`."
+      }
+    },
+    {
+      "group": "maintenance",
+      "method": "POST",
+      "path": "/api/v1/backup/{db}",
+      "summary": "Trigger a whole-database or day-range backup on the server host.",
+      "scope": "write",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "targetDir",
+            "type": "string",
+            "required": true,
+            "description": "Destination directory on the server filesystem."
+          },
+          {
+            "name": "startDay",
+            "type": "string",
+            "required": false,
+            "description": "First day to copy (`yyyy-MM-dd` or `yyyyMMdd`, inclusive, server local time). Omit for the earliest day."
+          },
+          {
+            "name": "endDay",
+            "type": "string",
+            "required": false,
+            "description": "Last day to copy (`yyyy-MM-dd` or `yyyyMMdd`, inclusive). Omit for the latest day."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"files\":N,\"totalBytes\":N,\"database\":…,\"targetDirectory\":…,\"partial\":false,\"range\":null,\"days\":null}`; a range backup returns `partial:true` plus `range{startDay,endDay,dayCount,startTimestamp,endTimestamp}` and `days[]`."
+      },
+      "notes": [
+        "Omitting both `startDay` and `endDay` copies the whole database (restore replaces the database).",
+        "A range backup copies whole day directories and writes `manifest.json`; restoring it **merges** those days into the database and never deletes days outside the range.",
+        "No day directory inside the range → `400 E_INVALID_RANGE`; `startDay` after `endDay` → `400 E_INVALID_RANGE`."
+      ]
+    },
+    {
+      "group": "auth",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "summary": "Exchange a user name and password for an API token.",
+      "scope": "none",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "username",
+            "type": "string",
+            "required": true,
+            "description": "User name from the user directory."
+          },
+          {
+            "name": "password",
+            "type": "string",
+            "required": true,
+            "description": "Password."
+          },
+          {
+            "name": "ttlMs",
+            "type": "integer",
+            "required": false,
+            "description": "Token lifetime in ms; omitted = no expiry."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"token\":\"<64 hex>\",\"expiresAt\":…,\"user\":{\"username\":…,\"role\":…}}`."
+      },
+      "notes": [
+        "Issuing a new token revokes the same user's previous `console login` tokens (single-session semantics).",
+        "Unknown user and wrong password both return `401 E_AUTH` (no user enumeration)."
+      ]
+    },
+    {
+      "group": "auth",
+      "method": "GET",
+      "path": "/api/v1/auth/session",
+      "summary": "Identity, credential source and granted scopes of the presented credential.",
+      "scope": "any",
+      "success": {
+        "status": 200,
+        "description": "`{\"user\":{…},\"source\":\"token|config|basic\",\"scopes\":[\"query\",\"write\",\"admin\"]}`."
+      }
+    },
+    {
+      "group": "auth",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "summary": "Revoke the API token used by the request.",
+      "scope": "any",
+      "success": {
+        "status": 200,
+        "description": "`{\"ok\":true,\"revoked\":true}`; static/config credentials report `revoked:false`."
+      }
+    },
+    {
+      "group": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/users",
+      "summary": "List users (passwords are never returned).",
+      "scope": "admin",
+      "success": {
+        "status": 200,
+        "description": "`{\"users\":[{\"username\":…,\"role\":…,\"enabled\":…,\"createdAt\":…}]}`."
+      }
+    },
+    {
+      "group": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/users",
+      "summary": "Create a user.",
+      "scope": "admin",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "username",
+            "type": "string",
+            "required": true,
+            "description": "`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`."
+          },
+          {
+            "name": "password",
+            "type": "string",
+            "required": true,
+            "description": "Stored as a scrypt hash."
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "required": false,
+            "description": "`admin` | `write` | `readonly`."
+          },
+          {
+            "name": "enabled",
+            "type": "boolean",
+            "required": false,
+            "description": "Defaults to `true`."
+          }
+        ]
+      },
+      "success": {
+        "status": 201,
+        "description": "`{\"user\":{…}}`."
+      }
+    },
+    {
+      "group": "admin",
+      "method": "PUT",
+      "path": "/api/v1/admin/users/{username}",
+      "summary": "Update the role, password or enabled state of a user.",
+      "scope": "admin",
+      "parameters": [
+        {
+          "name": "username",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "User name."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "password",
+            "type": "string",
+            "required": false,
+            "description": "New password."
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "required": false,
+            "description": "`admin` | `write` | `readonly`."
+          },
+          {
+            "name": "enabled",
+            "type": "boolean",
+            "required": false,
+            "description": "Enable or disable the account."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"user\":{…}}`."
+      }
+    },
+    {
+      "group": "admin",
+      "method": "DELETE",
+      "path": "/api/v1/admin/users/{username}",
+      "summary": "Delete a user.",
+      "scope": "admin",
+      "parameters": [
+        {
+          "name": "username",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "User name."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "`{\"ok\":true}`."
+      }
+    },
+    {
+      "group": "admin",
+      "method": "GET",
+      "path": "/api/v1/admin/tokens",
+      "summary": "List API tokens with runtime usage statistics.",
+      "scope": "admin",
+      "success": {
+        "status": 200,
+        "description": "`{\"tokens\":[…],\"configToken\":{…}}`; each entry carries `lastUsedAt`, `lastDatabase`, `pointsPerSec`, `bytesPerSec`."
+      }
+    },
+    {
+      "group": "admin",
+      "method": "POST",
+      "path": "/api/v1/admin/tokens",
+      "summary": "Issue an API token (the plaintext is returned once).",
+      "scope": "admin",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "user",
+            "type": "string",
+            "required": false,
+            "description": "Owner user name; defaults to the caller."
+          },
+          {
+            "name": "role",
+            "type": "string",
+            "required": false,
+            "description": "`admin` | `write` | `readonly`; defaults to the owner role."
+          },
+          {
+            "name": "label",
+            "type": "string",
+            "required": false,
+            "description": "Free-form label shown by the console."
+          },
+          {
+            "name": "ttlMs",
+            "type": "integer",
+            "required": false,
+            "description": "Lifetime in ms; omitted = no expiry."
+          }
+        ]
+      },
+      "success": {
+        "status": 201,
+        "description": "`{\"token\":\"<64 hex>\",\"tokenRecord\":{…}}`."
+      }
+    },
+    {
+      "group": "admin",
+      "method": "DELETE",
+      "path": "/api/v1/admin/tokens/{tokenId}",
+      "summary": "Revoke an API token.",
+      "scope": "admin",
+      "parameters": [
+        {
+          "name": "tokenId",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Token id (not the plaintext)."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "`{\"ok\":true}`."
+      }
+    },
+    {
+      "group": "influx-write",
+      "method": "POST",
+      "path": "/write",
+      "summary": "InfluxDB 1.x Line Protocol write.",
+      "scope": "write",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "Target database."
+        },
+        {
+          "name": "precision",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "`ns` (default) | `us` | `ms` | `s` | `m` | `h`."
+        },
+        {
+          "name": "u",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Basic-auth user; only with `allowQueryCredentials`."
+        },
+        {
+          "name": "p",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Basic-auth password; only with `allowQueryCredentials`."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "text/plain"
+        ]
+      },
+      "success": {
+        "status": 204,
+        "description": "Counters in `X-Rtdb-Accepted` / `X-Rtdb-Duplicates` / `X-Rtdb-Truncated-Points`."
+      }
+    },
+    {
+      "group": "influx-write",
+      "method": "POST",
+      "path": "/api/v2/write",
+      "summary": "InfluxDB 2.x Line Protocol write (tags and fields folded into the metric name).",
+      "scope": "write",
+      "parameters": [
+        {
+          "name": "org",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "Recorded only; `compat.influx.defaultOrg` may supply it."
+        },
+        {
+          "name": "bucket",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "Mapped to a database; the resolved name is echoed in `X-Rtdb-Database`."
+        },
+        {
+          "name": "precision",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "`ns` (default) | `us` | `ms` | `s`."
+        },
+        {
+          "name": "Authorization",
+          "in": "header",
+          "type": "string",
+          "required": false,
+          "description": "`Token <t>`, `Bearer <t>` or `Basic <b64>`."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "text/plain"
+        ]
+      },
+      "success": {
+        "status": 204,
+        "description": "Same counters; `X-Rtdb-Database` carries the resolved database."
+      },
+      "notes": [
+        "Tag keys are sorted and folded as `measurement|field|key=value`; `fieldFolding=metric` emits one metric per field.",
+        "Bucket names are normalized deterministically (invalid characters → `_`, ≤63 chars); no bucket registry exists."
+      ]
+    },
+    {
+      "group": "influx-write",
+      "method": "POST",
+      "path": "/api/v3/write_lp",
+      "summary": "InfluxDB 3 Core Line Protocol write.",
+      "scope": "write",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "Target database."
+        },
+        {
+          "name": "precision",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Short (`ns`…`h`) or full (`nanosecond`…) names."
+        },
+        {
+          "name": "no_sync",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Accepted but ignored (`X-Rtdb-NoSync: ignored`) unless `rejectNoSync`."
+        },
+        {
+          "name": "accept_partial",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "`true` → skip bad lines and answer `200` with `rejected[]`."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "text/plain"
+        ]
+      },
+      "success": {
+        "status": 204,
+        "description": "`204` atomic; `200 {\"accepted\":N,\"rejected\":[…]}` with `accept_partial=true`."
+      }
+    },
+    {
+      "group": "influx-query",
+      "method": "GET",
+      "path": "/query",
+      "summary": "InfluxQL read-only subset (v1 shape).",
+      "scope": "query",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "Database name."
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "InfluxQL statement (`SELECT …` / `SHOW …`)."
+        },
+        {
+          "name": "epoch",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "`ns|u|ms|s|m|h`; default RFC3339 timestamps."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "`{\"results\":[{\"statement_id\":0,\"series\":[…]}]}`; statement errors keep HTTP 200."
+      },
+      "notes": [
+        "Registered only while `compat.influx.influxql=read-only`; otherwise `501` with a hint."
+      ]
+    },
+    {
+      "group": "influx-query",
+      "method": "POST",
+      "path": "/query",
+      "summary": "InfluxQL read-only subset via a form or JSON body.",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/x-www-form-urlencoded",
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "q",
+            "type": "string",
+            "required": true,
+            "description": "InfluxQL statement."
+          },
+          {
+            "name": "epoch",
+            "type": "string",
+            "required": false,
+            "description": "Timestamp format."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "Same shape as `GET /query`."
+      }
+    },
+    {
+      "group": "influx-query",
+      "method": "GET",
+      "path": "/api/v3/query_influxql",
+      "summary": "InfluxQL read-only subset (InfluxDB 3 path).",
+      "scope": "query",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "Database name."
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": true,
+          "description": "InfluxQL statement."
+        },
+        {
+          "name": "format",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "`json` only; `csv`/`parquet` → `501`."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "Same `{\"results\":[…]}` shape as v1."
+      }
+    },
+    {
+      "group": "influx-query",
+      "method": "POST",
+      "path": "/api/v3/query_influxql",
+      "summary": "InfluxQL read-only subset (InfluxDB 3 path, JSON or form body).",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/x-www-form-urlencoded",
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "q",
+            "type": "string",
+            "required": true,
+            "description": "InfluxQL statement."
+          },
+          {
+            "name": "format",
+            "type": "string",
+            "required": false,
+            "description": "`json` only."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "Same `{\"results\":[…]}` shape as v1."
+      }
+    },
+    {
+      "group": "console",
+      "method": "GET",
+      "path": "/api/docs",
+      "summary": "This API reference page (self-contained HTML, public).",
+      "scope": "none",
+      "success": {
+        "status": 200,
+        "description": "`text/html`."
+      }
+    },
+    {
+      "group": "console",
+      "method": "GET",
+      "path": "/api/docs/openapi.json",
+      "summary": "OpenAPI 3.1 document generated from the same endpoint table.",
+      "scope": "none",
+      "success": {
+        "status": 200,
+        "description": "`application/json` OpenAPI 3.1 object."
+      }
+    },
+    {
+      "group": "console",
+      "method": "GET",
+      "path": "/admin/",
+      "summary": "Static web console (`admin.enabled`).",
+      "scope": "none",
+      "success": {
+        "status": 200,
+        "description": "`text/html` bundle."
+      },
+      "console": true,
+      "openApi": false
+    },
+    {
+      "group": "console",
+      "method": "GET",
+      "path": "/",
+      "summary": "Redirect to `/admin/`; returns `404` when `admin.enabled=false`.",
+      "scope": "none",
+      "success": {
+        "status": 302,
+        "description": "`Location: /admin/`."
+      },
+      "console": true,
+      "openApi": false
+    }
+  ],
+  "unsupported": [
+    {
+      "paths": [
+        "/api/v2/query"
+      ],
+      "message": "Flux is not supported",
+      "hint": "Use /query (InfluxQL subset) or the native /api/v1/query/* endpoints"
+    },
+    {
+      "paths": [
+        "/api/v3/query_sql"
+      ],
+      "message": "SQL is not supported",
+      "hint": "Use /api/v3/query_influxql (InfluxQL subset) or the native /api/v1/query/* endpoints"
+    },
+    {
+      "paths": [
+        "/api/v2/buckets",
+        "/api/v2/buckets/{id}"
+      ],
+      "message": "Bucket management is not supported",
+      "hint": "List databases with GET /api/v1/databases, set retention with PUT /api/v1/retention/:db, and write with bucket=<name>"
+    },
+    {
+      "paths": [
+        "/api/v3/configure/*"
+      ],
+      "message": "InfluxDB 3 configure APIs are not supported",
+      "hint": "Manage databases with /api/v1/databases and write with /api/v3/write_lp"
+    },
+    {
+      "paths": [
+        "/api/v2/setup"
+      ],
+      "message": "The setup API is not supported",
+      "hint": "Create the first administrator with rtdbctl or the bootstrap settings (auth.bootstrapUsername)"
+    },
+    {
+      "paths": [
+        "/api/v2/signin",
+        "/api/v2/signout",
+        "/api/v2/me"
+      ],
+      "message": "Sign-in/session APIs are not supported",
+      "hint": "Use POST /api/v1/auth/login or a Bearer/Token credential"
+    },
+    {
+      "paths": [
+        "/api/v2/tasks",
+        "/api/v2/tasks/{id}"
+      ],
+      "message": "Tasks are not supported",
+      "hint": "Query from the client or use /api/v1/query/* on a schedule"
+    },
+    {
+      "paths": [
+        "/api/v2/orgs",
+        "/api/v2/authorizations"
+      ],
+      "message": "Organizations and authorizations are not supported",
+      "hint": "ss-rtdb is single-tenant; use /api/v1/admin/users and /api/v1/admin/tokens"
+    }
+  ]
+}
