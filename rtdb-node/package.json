@@ -23,6 +23,8 @@
     "check:deps": "node scripts/check-runtime-dependencies.ts",
     "spec:fixtures": "node scripts/gen-spec-fixtures.ts",
     "check:go-fixtures": "node scripts/check-go-fixtures.ts",
+    "sync:api-docs": "node scripts/sync-api-docs-json.ts",
+    "check:api-docs": "node scripts/sync-api-docs-json.ts --check",
     "check:conformance": "node ../conformance/run.mjs",
     "bench:regression": "node scripts/check-throughput-regression.ts"
   },

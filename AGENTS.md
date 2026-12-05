@@ -34,6 +34,7 @@
 | 依赖策略校验（运行时闭包无第三方） | `npm run check:deps` |
 | 生成跨运行时黄金样本（`spec/fixtures/`） | `npm run spec:fixtures`（固定输入 + 固定时钟，重复生成逐字节一致） |
 | 跨运行时门禁（Go 写 → Node 读） | `npm run check:go-fixtures`（读 `rtdb-go` 的 `testdata/go-written.json` 段、`rtdbcore/wal/testdata/go-written.json` 与 `go-hash.json` 口令哈希）；Go 侧 `cd rtdb-go && go test ./...`，黄金文件用 `RTDB_GO_UPDATE_GOLDEN=1 go test ./...` 重生成 |
+| API 文档元数据同步 / 校验 | `npm run sync:api-docs`（canonical `packages/server/src/api-docs.json` 复制到 `rtdb-go/rtdbserver/server/apidocs.json`）与 `npm run check:api-docs`（逐字节断言两端一致；Go 侧另有同名校验测试） |
 | 构建可发布产物（仅 core、client-node） | `npm run build` |
 | 基准 | `npm run bench` |
 | 吞吐回归门禁（退化 >15% 失败） | `npm run bench:regression`（`-- --update-baseline` 重录基线） |
@@ -84,7 +85,7 @@ ss-rtdb/
 │   │       ├── client-smart-site/ # Smart Site 实时数据模拟客户端
 │   │       └── conf/         # rtdb-server.json / client-smart-site.json
 │   ├── __tests__/            # node:test 套件（*.test.ts）+ benchmark/
-│   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts
+│   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts、sync-api-docs-json.ts
 ├── rtdb-web/                 # Web 控制台 —— 独立 npm 工程（自带 package.json、锁文件与构建）
 │   ├── src/                  # Vue 3 + Vite 源码（只消费公开 REST API）
 │   ├── tests/                # 控制台工具函数的 node:test 套件（csv / format / time range / xls）
@@ -360,3 +361,4 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | G2 全量落地（Go 运行时）：`rtdb-go` 新增 `rtdbserver/{config,protocol,server,observability,static}`、`rtdbserver/compat`、`client`（Go SDK）与 `internal/cli` + `cmd/rtdbctl`（`rtdbctl` 13 项子命令，退出码 0/1/2、`--json`、离线命令走数据根锁）；仓库根新增 `conformance/`（5 个格式用例 + 双端运行器 `node conformance/run.mjs`，Node 半边 `rtdb-node/__tests__/conformance.format.test.ts`）；接口矩阵升至 v2.1（Go ✅ 109 / 🟡 3 / ⬜ 2 / ➖ 7） | GLM-5.3-Flash |
 | 2026-12-05 | `bin/` 脚本按功能拆分：新增 `bin\lib\check-env.bat`（node / go / git / scp / ssh 统一检查）、`bin\lib\push.bat`（双远端推送实现）、`bin\lib\upload.bat`（SCP 上传）；`push-remote.bat` 改为薄包装，`publish-rtdb.bat` 改用共享检查；新增 `upload-rtdb.bat`（构建 + 上传 + 可选 SSH 重启）；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 发布包凭据统一为 `admin` / `admin`：`publish-rtdb-gen.mjs` 改写打包后的 `conf/rtdb-server.json` 的 `auth.bootstrapUsername/bootstrapPassword` 并生成 `SIGN-IN.txt`；Go 运行时 `rtdbctl serve` 补齐引导管理员（与 Node `ensureBootstrapAdmin` 对齐）及空 `auth.usersFile/tokensFile` 回退到 `{dataDir}/rtdb-users.json`、`rtdb-tokens.json`；新增两项 Go 单测，`go test ./...` 全绿 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | `/api/docs` 元数据改为跨运行时共享 JSON：canonical `rtdb-node/packages/server/src/api-docs.json`（2 families / 11 groups / 38 endpoints / 8 条 501），Node 以 `import … with { type: 'json' }` 加载、Go 用 `//go:embed` 加载同一份副本；新增 `npm run sync:api-docs` / `npm run check:api-docs` 与 Go 侧字节一致性测试；两运行时 HTML 逐字节一致、OpenAPI 深度等价 | DeepSeek-V4.1-Flash |

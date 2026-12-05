@@ -185,12 +185,13 @@ node conformance/run.mjs
   `stats`（计数/WAL/缓存/内存/查询分位；CPU/GC 观测未做）、`retention`（策略文件/过期计划/USTAR+gzip 归档/
   目录复制合并/体积统计）、`RunRetention` / `Backup` / `Restore`（`backup.go`）。
 - **G2 已完成**：HTTP 服务（`rtdbserver/{config,protocol,server,observability,static}`：原生全路由、鉴权、
-  CORS、静态托管、Prometheus、`/api/docs` 极简列表）、Influx 兼容面（`rtdbserver/compat`：三代写端点 +
+  CORS、静态托管、Prometheus、`/api/docs` 完整参考页与 `/api/docs/openapi.json` OpenAPI 3.1 文档，
+  与 Node 运行时逐字节一致）、Influx 兼容面（`rtdbserver/compat`：三代写端点 +
   InfluxQL 只读子集 + 501 拒绝集）、Go SDK（`client/`，SDKN-01..12 对等 + `StatusRaw` 透传）、
   CLI（`internal/cli` + `cmd/rtdbctl`，13 项子命令、退出码 0/1/2、`--json` 线格式、离线命令数据根锁）、
   一致性骨架（仓库根 `conformance/`：5 个格式用例 + 双端运行器 `node conformance/run.mjs`）。
 - **G1c 剩余**：组提交、编码池、`stats` 的 CPU/GC 字段（当前记文档化偏差）。
-- **G2 遗留**：`/api/docs/openapi.json` 嵌入产物（OBS-06）、SDKG-06 的 Node/Python × 两服务端 SDK 矩阵扩展。
+- **G2 遗留**：SDKG-06 的 Node/Python × 两服务端 SDK 矩阵扩展。
 - **G3/G4**：跨运行时切换加固、交叉编译、性能门禁 CI、发布包、单文件构建、`FMT-12` 回填侧车（M2）。
 
 实现顺序与验收门禁见《rtdb-go 详细设计》§18。
@@ -202,6 +203,7 @@ node conformance/run.mjs
 | v0.1.0 | 2026-12-05 | 首版：`rtdbcore/codec`（varint、位流、DoD、Gorilla、i64 delta、bool RLE、字符串字典、raw/zlib 解包）与 `rtdbcore/format`（段头/块头/Footer/索引区/块解码、WAL 解析）落地；7 个测试用例全部通过 `spec/fixtures` 黄金样本（含字节级编码对拍、块 CRC 反例、WAL 半行） | DeepSeek-V4.1-Flash |
 | v0.2.0 | 2026-12-05 | G1a 写入侧与认证原语落地：`codec.EncodeValuesAuto`（与 Node 同序选择）、`format.Encode*`（Header/BlockHeader/Footer/索引区）、`store.WriteSegments`（滚动、tmp+fsync+rename、拒绝覆盖）与 `BuildSegmentBytes`；`rtdbserver/auth` 实现 RFC 7914 scrypt 与 `scrypt$N$r$p$salt$hash` 验证。新增 `testdata/go-written.json`、`testdata/go-hash.json` 与 Node 侧门禁 `npm run check:go-fixtures`；段写入对 `segment/basic.json` 的 4 个确定性块逐字节复现，scrypt 通过 RFC 三组向量与 `files/users.json` 交叉验证 | DeepSeek-V4.1-Flash |
 | v0.3.0 | 2026-12-05 | G1a 收尾：`rtdbcore/wal`（追加、批次台账、安全点截断、接管批次 0、半行修复、跨午夜双文件）、`rtdbcore/lock`（O_EXCL + 平台存活判定 + 陈旧锁回收）、`rtdbcore/recovery`（段体检 / 半块截断 / `.idx` 重建 / WAL 重放）、`rtdbcore/options.go`（默认值 + 10 项钳位 + 枚举校验）、`rtdbcore/errors`（21 个错误码，与 spec 对账）与 `internal/atomicfile`；新增 WAL 黄金样本与 Node 侧 WAL 解析门禁。测试覆盖锁竞争、跨午夜、安全点、半行、末块 CRC、参考段恢复与钳位对账 | DeepSeek-V4.1-Flash |
+| v0.4.0 | 2026-12-05 | `/api/docs` 与 Node 运行时对齐：新增 `rtdbserver/server/apidocs.go`，完整移植家族/分组/端点表、配置相关可见性过滤（`compat.influx.enabled`、`admin.enabled`）、自包含 HTML（同一套 CSS 与过滤脚本）与 OpenAPI 3.1 文档（`/api/docs/openapi.json`）；两运行时页面逐字节一致、JSON 深度等价。新增 6 个 Go 测试 | DeepSeek-V4.1-Flash |
 | v0.3.1 | 2026-12-05 | 状态与 §5 措辞校正：标为「G1a 存储与运维原语完成」，并把引擎装配（`Open/Close`、`writeBatch`、库/指标元数据、类型导出与错误码→HTTP 映射）明确归入 G1b 首步，与《rtdb-go 详细设计 v1.4》§18 覆盖矩阵一致；代码与测试无变化 | DeepSeek-V4.1-Flash |
 | v0.4.0 | 2026-12-05 | G1b 首步「引擎装配」落地：`rtdbcore/types`（值类型 / 点 / 查询结果 / 上限常量）、`aliases.go`、`engine.go`（`Open/Close/WriteBatch/ListDatabases/ListMetrics/HasMetric/SetRetention`）、`writer.go`（整批校验 + 类型锁定 + 双水位背压 + 批内去重 + 按日成块 + 稳定排序）、`store` 追加式段写入器 `Appender` 与块索引扫描 `ScanBlockRefs`、`format.ParseBlockHeaderPrefix`、`errors.HTTPStatus/StatusOf`；`Options.WALEnabled` 改为 `WALDisabled`（零值=启用）。新增 store/engine/types/errors/format 测试，含「追加式写入与整段写入逐字节一致」；§3 补验证项、§4 补写路径决策、§5 记录 G1b 剩余 | DeepSeek-V4.1-Flash |
 | v0.5.0 | 2026-12-05 | G1b 查询与运维层收尾落地：`rtdbcore/index/memory.go`（块索引快照 + 字节预算解码 LRU）、`rtdbcore/query.go`（`QueryRange/QueryLast/QueryLastMany/QueryCount/QueryAggregate/QueryAt`）、`rtdbcore/stats.go`（`DatabaseStats`/`Stats`）、`rtdbcore/backup.go`（`RunRetention`/`Backup`/`Restore`）、`rtdbcore/retention`（`retention.json`/`quality.json`、过期计划、USTAR+gzip 归档、目录复制/合并、体积统计）、`wal.Log.ReleaseDay` 与 `store.Appender.ActiveDay`；`quality.json` 覆盖接入写路径。新增 21 个查询/运维测试与 Node 写段 → Go 查询逐点对账门禁；状态行与 §5 更新为「G1a + G1b 完成」 | GLM-5.3-Flash |
