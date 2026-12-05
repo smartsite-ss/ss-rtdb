@@ -195,11 +195,12 @@ ss-rtdb/
 │       ├── core/                # @ss/rtdb-core      — 引擎，零运行时依赖
 │       ├── server/              # @ss/rtdb-server    — 形态 B 的 HTTP 服务（rtdb-server）
 │       ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│       └── demo/                # 演示与测试客户端（npm 工作区）+ 统一配置
-│           ├── client-node/     # @ss/rtdb-client    — Node.js SDK
-│           ├── client-python/   # ss-rtdb-client     — Python SDK（仅标准库）
-│           ├── client-smart-site/ # Smart Site 实时数据模拟客户端
-│           └── conf/            # rtdb-server.json / client-smart-site.json
+│       └── client-node/         # @ss/rtdb-client    — Node.js SDK
+├── demo/                        # 跨运行时演示资产（非 npm 工作区）
+│   ├── client-python/           # ss-rtdb-client     — Python SDK（仅标准库）
+│   ├── client-smart-site/       # Smart Site 实时数据模拟客户端
+│   ├── conf/                    # rtdb-server.json / client-smart-site.json
+│   └── data/                    # 运行期数据（已 gitignore）
 ├── rtdb-web/                    # Web 控制台 —— 独立 npm 工程（自带锁文件与构建）
 │   ├── src/                     # Vue 3 + Vite 源码（只消费公开 REST API）
 │   └── tests/                   # 控制台工具函数的 node:test 套件
@@ -411,11 +412,12 @@ ss-rtdb/
 │       ├── core/                # @ss/rtdb-core      — engine, zero runtime dependencies
 │       ├── server/              # @ss/rtdb-server    — the form-B HTTP service (rtdb-server)
 │       ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│       └── demo/                # demo and test clients (npm workspace) + shared config
-│           ├── client-node/     # @ss/rtdb-client    — Node.js SDK
-│           ├── client-python/   # ss-rtdb-client     — Python SDK (standard library only)
-│           ├── client-smart-site/ # Smart Site real-time data simulation client
-│           └── conf/            # rtdb-server.json / client-smart-site.json
+│       └── client-node/         # @ss/rtdb-client    — Node.js SDK
+├── demo/                        # cross-runtime demo assets (not npm workspaces)
+│   ├── client-python/           # ss-rtdb-client     — Python SDK (standard library only)
+│   ├── client-smart-site/       # Smart Site real-time data simulation client
+│   ├── conf/                    # rtdb-server.json / client-smart-site.json
+│   └── data/                    # runtime data (gitignored)
 ├── rtdb-web/                    # Web console — independent npm project (own lockfile and build)
 │   ├── src/                     # Vue 3 + Vite sources (consumes the public REST API only)
 │   └── tests/                   # node:test suites for the console helpers
@@ -494,3 +496,4 @@ For technical exchange, commercial cooperation or custom development, use any ch
 | 2026-11-14 | Added a full product introduction to the first screen: a pain-point vs. solution table (licensing, deployment weight, idempotent retries, crash safety, query surface, backup/archive, console) and a "fits / does not fit" list, mirrored as `### Product introduction` in the English section | DeepSeek-V4.1-Flash |
 | 2026-11-14 | Moved the simple English introduction into a standalone [PRODUCT.md](./PRODUCT.md) and linked it from both the Chinese and the English product sections | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while the Node SDK stays at `rtdb-node/packages/client-node`; both repository-layout diagrams updated | DeepSeek-V4.1-Flash |

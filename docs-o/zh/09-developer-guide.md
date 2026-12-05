@@ -28,13 +28,14 @@ ss-rtdb/
 │   │   │   └── src/{server,config,auth,users,tokens,line-protocol,json-codec,metrics,logger}.ts
 │   │   ├── cli/                      # @ss/rtdb-cli —— rtdbctl
 │   │   │   └── src/{cli,args,commands,local,output}.ts
-│   │   └── demo/                     # 演示与测试客户端（npm 工作区）+ 统一配置
-│   │       ├── client-node/          # @ss/rtdb-client —— Node SDK（纯 HTTP）
-│   │       ├── client-python/        # ss-rtdb-client —— Python SDK（仅标准库）
-│   │       ├── client-smart-site/    # Smart Site 实时数据模拟客户端
-│   │       └── conf/                 # rtdb-server.json / client-smart-site.json
+│   │   └── client-node/              # @ss/rtdb-client —— Node SDK（纯 HTTP）
 │   ├── __tests__/                    # node:test 测试套件 + 基准
 │   └── scripts/{check-runtime-dependencies,check-throughput-regression}.ts
+├── demo/                             # 跨运行时演示资产（非 npm 工作区）
+│   ├── client-python/                # ss-rtdb-client —— Python SDK（仅标准库）
+│   ├── client-smart-site/            # Smart Site 实时数据模拟客户端
+│   ├── conf/                         # rtdb-server.json / client-smart-site.json
+│   └── data/                         # 运行期数据目录（已 gitignore）
 ├── rtdb-web/                         # Web 控制台 —— 独立 npm 工程（自带 package.json + 锁文件）
 │   ├── src/                          # Vue 3 + Vite 源码（只消费公开 REST API）
 │   ├── tests/                        # 控制台工具函数的 node:test 套件（csv / format / time range / xls）
@@ -191,7 +192,7 @@ npm test
 npm run check:deps
 npm run bench:regression
 npm run build                       # core、client-node、admin
-grep -rl --include='*.ts' -L 'SPDX-License-Identifier: Apache-2.0' packages/*/src packages/demo/*/src   # 必须无输出
+grep -rl --include='*.ts' -L 'SPDX-License-Identifier: Apache-2.0' packages/*/src ../demo/client-smart-site/src   # 必须无输出
 ```
 
 然后打标签并发布各包（`@ss/rtdb-core`、`@ss/rtdb-client`、`@ss/rtdb-server`、`@ss/rtdb-cli`）
@@ -210,3 +211,4 @@ Apache License 2.0。贡献按同一许可证接受；请保持文件头完整�
 | 2026-10-17 | 创建中文译本（新增页面，对应英文 09-developer-guide.md） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §4 基准表新增 B7（跨时间跨度查询性能矩阵，1/5/10/20/30/50/100 天） | GLM-5.3-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，`client-node` 留在 `rtdb-node/packages/client-node`；§1 目录树与文件头自检路径同步 | DeepSeek-V4.1-Flash |

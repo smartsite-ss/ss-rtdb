@@ -51,7 +51,7 @@
 | 远程冒烟测试（对已发布实例写入并校验模拟数据） | `bin\start-demo-server.bat remote [host[:port] 或 URL]`（默认 `https://smartsite.top:8081`、库 `smart_site_remote`，默认 1 批 44 点 + `--verify`；位置参数可写 `smartsite.top:8081`，自动补 `https://`，裸 IP 会证书校验失败；`RTDB_REMOTE_URL` / `RTDB_REMOTE_DB` 覆盖；令牌 `--token` → `RTDB_TOKEN` → `bin\rtdb.remote.token` → `RTDB_DEMO_USER`/`RTDB_DEMO_PASSWORD` 登录后铸造 `role=write` 的 `demo-remote` 令牌并缓存，避免 `console login` 单会话语义导致长跑 401） |
 | 控制台开发服务器 | 在 `rtdb-web/` 下执行 `npm run dev`（Vite） |
 | 构建 / 校验 Web 控制台（在 `rtdb-web/`） | `npm run build`（vue-tsc + vite build，产物 `rtdb-web/dist/`）、`npm run typecheck`、`npm test` |
-| Python SDK 测试 | `cd packages/demo/client-python` 后 `python -m pytest tests/` |
+| Python SDK 测试 | `cd demo/client-python` 后 `python -m pytest tests/` |
 
 注意：`server` 与 `cli` 包**没有 `build` 脚本**（直接运行 `.ts`）；`rtdb-node` 的 `npm run build`
 只构建 `core`、`client-node`，Web 控制台在独立工程 `rtdb-web/` 内构建。仓库没有 linter / formatter，
@@ -79,13 +79,14 @@ ss-rtdb/
 │   │   ├── core/             # @ss/rtdb-core     引擎，零依赖（dependencies: {}）
 │   │   ├── server/           # @ss/rtdb-server   HTTP 外壳，依赖 core；bin: rtdb-server
 │   │   ├── cli/              # @ss/rtdb-cli      bin: rtdbctl，依赖 client-node/core/server
-│   │   └── demo/             # 演示与测试客户端（npm 工作区）+ conf/ 统一配置
-│   │       ├── client-node/  # @ss/rtdb-client   纯 HTTP SDK，零依赖
-│   │       ├── client-python/# ss-rtdb-client    Python SDK，仅标准库
-│   │       ├── client-smart-site/ # Smart Site 实时数据模拟客户端
-│   │       └── conf/         # rtdb-server.json / client-smart-site.json
+│   │   └── client-node/      # @ss/rtdb-client   纯 HTTP SDK，零依赖（rtdbctl 直接导入其源码）
 │   ├── __tests__/            # node:test 套件（*.test.ts）+ benchmark/
 │   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts、sync-api-contracts.ts
+├── demo/                     # 跨运行时演示资产（**非 npm 工作区**，仅仓库内使用，不进入发布包）
+│   ├── client-python/        # ss-rtdb-client     Python SDK，仅标准库
+│   ├── client-smart-site/    # Smart Site 实时数据模拟客户端（含 conf/ 统一配置）
+│   ├── conf/                 # rtdb-server.json / client-smart-site.json
+│   └── data/                 # 运行期数据目录（已 gitignore）
 ├── rtdb-web/                 # Web 控制台 —— 独立 npm 工程（自带 package.json、锁文件与构建）
 │   ├── src/                  # Vue 3 + Vite 源码（只消费公开 REST API）
 │   ├── tests/                # 控制台工具函数的 node:test 套件（csv / format / time range / xls）
@@ -128,7 +129,8 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
 3. **相对导入必须带 `.ts` 扩展名**（`import { X } from './engine.ts'`），
    因为启用了 `allowImportingTsExtensions` + `rewriteRelativeImportExtensions`。
 4. **类型导入用 `import type { … }`**（`verbatimModuleSyntax`）。
-5. **所有代码文件必须以 Apache-2.0 文件头开始（强制，无例外）** —— 覆盖 `rtdb-node/**` 与 `rtdb-web/**` 下的
+5. **所有代码文件必须以 Apache-2.0 文件头开始（强制，无例外）** —— 覆盖 `rtdb-node/**`、`rtdb-web/**`
+   与仓库根 `demo/**` 下的
    `.ts` / `.js` / `.mjs` / `.cjs` / `.vue` / `.css` / `.html` / `.py` / `.toml`，
    测试（`__tests__/**`、`rtdb-web/tests/**`）、基准、脚本（`scripts/**`）与构建配置同样适用。新建文件的第一步
    就是写入这 4 行（注释语法按语言调整）：
@@ -148,7 +150,7 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
 
      ```bash
      cd rtdb-node && grep -rl --include='*.ts' --include='*.vue' --include='*.py' \
-       -L 'SPDX-License-Identifier: Apache-2.0' packages/*/src packages/demo/*/src __tests__ scripts
+       -L 'SPDX-License-Identifier: Apache-2.0' packages/*/src ../demo/client-smart-site/src __tests__ scripts
      cd ../rtdb-web && grep -rl --include='*.ts' --include='*.vue' \
        -L 'SPDX-License-Identifier: Apache-2.0' src tests
      ```
@@ -323,7 +325,7 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 - 无需鉴权的观测端点：`GET /healthz`、`GET /api/v1/status`、`GET /metrics`（Prometheus）。
 - Web 控制台在 `/admin/`（结尾斜杠必需；根路径 `/` 会 302 跳转过去），需先在 `rtdb-web/` 下
   执行 `npm run build`（产物 `rtdb-web/dist/`），否则返回 404。
-- 已忽略的本地产物：`node_modules/`、`dist/`、`tsbuildinfo`、`*.log`、`rtdb-data/`、`*.token`、
+- 已忽略的本地产物：`node_modules/`、`dist/`、`tsbuildinfo`、`*.log`、`rtdb-data/`、`demo/data/`、`*.token`、
   `coverage/`、`bench-out/`、Python 缓存目录、`docs-e/`、`release/`、`bin/.sea-tools/`。
 
 ---
@@ -367,3 +369,4 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | 错误码与指标目录改为跨运行时共享：新增 `__tests__/contract.errors.test.ts` 对照 `spec/http/errors.json` 校验 Node 核心/服务层错误码与 HTTP 状态（Go 侧同步扩展 `StatusOf` 断言）；新增 canonical `packages/server/src/metrics.json`（42 项，34 项双运行时共享、8 项 Node 独有）与 `npm run sync:api-metrics` / `npm run check:api-metrics`，Node/Go 的 `/metrics` 名称、HELP、TYPE 均由目录驱动，输出与改造前一致 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | API 契约 JSON 收敛到唯一 canonical 目录 `spec/api/`（`api-docs.json` / `metrics.json`）：新增 `rtdb-node/scripts/sync-api-contracts.ts` 统一生成 Node 包源码副本与 Go `//go:embed` 副本，`npm run sync:api-docs` / `sync:api-metrics` 四个脚本合并为 `sync:api-contracts` / `check:api-contracts`，删除 `sync-api-docs-json.ts` / `sync-api-metrics-json.ts`；Go 侧一致性测试改为对照 `spec/api/*.json`；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 细化 §2「API 契约元数据同步 / 校验」说明：明确 `spec/api/**` 为唯一可改位置、副本为生成产物禁止手改、`sync → check` 的先后顺序与两端副本路径；§8 提交前检查加入 `npm run check:api-contracts`，并要求改动 `spec/api/**` 后先同步再校验 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，Node SDK 留在 `rtdb-node/packages/client-node`（`rtdbctl` 源码级导入）；`workspaces` 收窄为 `packages/*`，`data` 改为 `demo/data`；§2 Python SDK 路径、§3 布局、§4 文件头自检、§10 忽略清单与两个 `bin` 演示脚本同步 | DeepSeek-V4.1-Flash |

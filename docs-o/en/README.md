@@ -134,14 +134,15 @@ ss-rtdb/
 │   │   ├── core/                # @ss/rtdb-core      — engine, zero dependencies
 │   │   ├── server/              # @ss/rtdb-server    — Form B HTTP service (rtdb-server)
 │   │   ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│   │   └── demo/                # demo / test clients (npm workspaces) + shared config
-│   │       ├── client-node/     # @ss/rtdb-client    — Node.js SDK
-│   │       ├── client-python/   # ss-rtdb-client     — Python SDK (stdlib only)
-│   │       ├── client-smart-site/ # Smart Site real-time data simulator
-│   │       └── conf/            # rtdb-server.json / client-smart-site.json
+│   │   └── client-node/         # @ss/rtdb-client    — Node.js SDK (HTTP only)
 │   ├── __tests__/               # unit / integration tests
 │   ├── scripts/                 # dependency audit, throughput regression gate
 │   └── package.json             # workspace root scripts
+├── demo/                        # cross-runtime demo assets (not npm workspaces)
+│   ├── client-python/           # ss-rtdb-client     — Python SDK (stdlib only)
+│   ├── client-smart-site/       # Smart Site real-time data simulator
+│   ├── conf/                    # rtdb-server.json / client-smart-site.json
+│   └── data/                    # runtime data (gitignored)
 ├── rtdb-web/                    # Web console — independent npm project (own lockfile + build)
 │   ├── src/                     # Vue 3 + Vite sources (consumes the public REST API only)
 │   ├── tests/                   # node:test suites for the console helpers
@@ -189,3 +190,4 @@ Apache License 2.0. Every source file carries the standard Apache-2.0 header; se
 | 2026-10-17 | Quick start: documented console sign-in (default administrator `admin` / `ss-rtdb`) and the `POST /api/v1/auth/login` example | DeepSeek-V4.1-Flash |
 | 2026-10-17 | Documentation index: added 11 — Storage format & write path (detailed design) | GLM-5.3-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while `client-node` stays at `rtdb-node/packages/client-node`; §4 repository layout updated | DeepSeek-V4.1-Flash |

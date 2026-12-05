@@ -131,14 +131,15 @@ ss-rtdb/
 │   │   ├── core/                # @ss/rtdb-core      — 引擎，零依赖
 │   │   ├── server/              # @ss/rtdb-server    — 形态 B 的 HTTP 服务（rtdb-server）
 │   │   ├── cli/                 # @ss/rtdb-cli       — rtdbctl
-│   │   └── demo/                # 演示与测试客户端（npm 工作区）+ 统一配置
-│   │       ├── client-node/     # @ss/rtdb-client    — Node.js SDK
-│   │       ├── client-python/   # ss-rtdb-client     — Python SDK（仅标准库）
-│   │       ├── client-smart-site/ # Smart Site 实时数据模拟客户端
-│   │       └── conf/            # rtdb-server.json / client-smart-site.json
+│   │   └── client-node/         # @ss/rtdb-client    — Node.js SDK（纯 HTTP）
 │   ├── __tests__/               # 单元 / 集成测试
 │   ├── scripts/                 # 依赖审计、吞吐回归门禁
 │   └── package.json             # 工作区根脚本
+├── demo/                        # 跨运行时演示资产（非 npm 工作区）
+│   ├── client-python/           # ss-rtdb-client     — Python SDK（仅标准库）
+│   ├── client-smart-site/       # Smart Site 实时数据模拟客户端
+│   ├── conf/                    # rtdb-server.json / client-smart-site.json
+│   └── data/                    # 运行期数据（已 gitignore）
 ├── rtdb-web/                    # Web 控制台 —— 独立 npm 工程（自带锁文件与构建）
 │   ├── src/                     # Vue 3 + Vite 源码（只消费公开 REST API）
 │   ├── tests/                   # 控制台工具函数的 node:test 套件
@@ -188,3 +189,4 @@ Apache License 2.0。每个源文件都带有标准 Apache-2.0 文件头；提�
 | 2026-10-17 | 快速上手补充控制台登录（首启默认管理员 `admin` / `ss-rtdb`）与 `POST /api/v1/auth/login` 示例 | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 文档索引新增 11 — 存储格式与写入路径（细化设计） | GLM-5.3-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，`client-node` 留在 `rtdb-node/packages/client-node`；§4 仓库结构同步 | DeepSeek-V4.1-Flash |

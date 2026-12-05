@@ -4,8 +4,8 @@
 指标与点，向 `rtdb-server` 持续写入实时数据。它用于本地联调、写入路径压测、查询与聚合验收，
 也可以作为「外部采集系统如何接入 rtdb」的参考实现。
 
-- 目录：`rtdb-node/packages/demo/client-smart-site/`（每个测试客户端一个目录，与 `client-node`、
-  `client-python` 同级）。
+- 目录：`demo/client-smart-site/`（仓库根目录下的跨运行时演示工程，与 `demo/client-python`、
+  `rtdb-node/packages/client-node` 并列）。
 - 依赖：**零第三方依赖**，仅使用 Node 内置模块；要求 Node ≥ 24（源码直接运行）。
 - 组件：`catalog.ts`（设备 / 标签目录）、`generator.ts`（确定性信号生成器）、`client.ts`
   （极简 HTTP 客户端）、`main.ts`（CLI）。
@@ -99,12 +99,12 @@ npm run demo:smart-site -- --points-per-tick 5000 --total-points 100000
 `npm run` 需要 `--` 分隔脚本名与参数；也可以直接调用 Node：
 
 ```bash
-node packages/demo/client-smart-site/src/main.ts --once --verify
+node demo/client-smart-site/src/main.ts --once --verify
 ```
 
 ### 3.1 配置统一管理（`demo/conf/`）
 
-`demo` 下所有服务端与连接配置集中在 `rtdb-node/packages/demo/conf/`：
+`demo` 下所有服务端与连接配置集中在仓库根目录的 `demo/conf/`：
 
 | 文件 | 用途 |
 | ---- | ---- |
@@ -116,15 +116,17 @@ node packages/demo/client-smart-site/src/main.ts --once --verify
   内置默认值 < 配置文件 < 环境变量（`RTDB_PORT`、`RTDB_DATA_DIR` 等）< 显式参数。
 - **客户端**：默认自动加载 `client-smart-site.json`；优先级为 内置默认值 < 配置文件 < 命令行参数。
   `--config <path>` 指定其他文件，`--no-config` 跳过配置文件。
-- 配置文件中的相对路径按 **`rtdb-node\` 目录**解析（两个包装脚本都会先切换到该目录）；
-  运行期数据位于 `rtdb-node\packages\demo\data\`（已 gitignore）。
+- 配置文件中的相对路径按 **仓库根目录** 解析（`bin\` 下的两个包装脚本都会先切换到该目录）；
+  运行期数据位于 `demo\data\`（已 gitignore）。
+- 客户端配置里的 `tokenFile` 若为相对路径，则按 **配置文件所在目录** 解析（即 `demo\conf\`），
+  因此从仓库根目录或 `rtdb-node\` 运行结果一致。
 - 客户端配置采用严格校验：未知键或类型错误会直接报错，避免拼写错误被静默忽略。
 
 ### 3.2 参数
 
 | 参数 | 默认值 | 说明 |
 | ---- | ------ | ---- |
-| `--config <path>` | `packages/demo/conf/client-smart-site.json` | 指定客户端配置文件 |
+| `--config <path>` | `demo/conf/client-smart-site.json` | 指定客户端配置文件 |
 | `--no-config` | 关 | 跳过配置文件，仅使用内置默认值 |
 | `--url <url>` | `http://127.0.0.1:6180` | rtdb-server 基地址 |
 | `--token <token>` | 空 | Bearer 令牌（优先级最高） |
@@ -375,7 +377,7 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | 现象 | 原因 | 处理 |
 | ---- | ---- | ---- |
 | `401 E_AUTH` | 服务端开启鉴权但客户端没有令牌，或令牌与服务端不匹配 | 传 `--token` / `RTDB_TOKEN` / `--token-file` |
-| `401 E_AUTH` 且写成了 `--token rtdb.token` | `--token` 收的是令牌**值**，不是文件路径（会原样作为 Bearer 发出，并**压过**配置里的 `tokenFile`） | 改用 `--token-file rtdb.token`，或用 `--token <64 位令牌值>`；同名令牌文件不等于同一个令牌——demo 服务器用 `packages\demo\conf\rtdb.token`，SEA 发布包（`release\sea\rtdb-server.exe`）用 `release\sea\rtdb.token` |
+| `401 E_AUTH` 且写成了 `--token rtdb.token` | `--token` 收的是令牌**值**，不是文件路径（会原样作为 Bearer 发出，并**压过**配置里的 `tokenFile`） | 改用 `--token-file rtdb.token`，或用 `--token <64 位令牌值>`；同名令牌文件不等于同一个令牌——demo 服务器用 `demo\conf\rtdb.token`，SEA 发布包（`release\sea\rtdb-server.exe`）用 `release\sea\rtdb.token` |
 | `--url` 连接失败 | 服务未启动或端口不同 | 先启动 `rtdb-server`，再确认端口 |
 | `E_TYPE_MISMATCH` | 目标库中同名指标已用其他类型写入 | 换 `--db`，或清理该库后重跑 |
 | `400 E_INVALID_POINT ... Illegal quality flag` | `q` 不是整数 `0..255` | 使用合法 u8 质量位，或省略 `q` |
@@ -411,3 +413,4 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | 2026-10-18 | §3.5 `remote` 支持位置参数目标地址 `host[:port]`（自动补 `https://`）或完整 URL，即 `remote smartsite.top:8081 --duration 60`；补充“裸 IP 因证书域名不匹配会校验失败、应写域名”的说明 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §3.5 `remote` 的令牌策略改为“登录后铸造 `role=write` 无过期的 `demo-remote` 令牌并缓存到 `bin\rtdb.remote.token`”：`console login` 令牌是单会话语义，长跑期间任何 admin 登录都会把它吊销并导致中途 `401 E_AUTH`（实测 60 s 跑至第 50 s 崩溃）；同时把重试等待从 `timeout` 改为 `ping`（stdin 重定向时 `timeout` 直接退出） | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，`client-node` 留在 `rtdb-node/packages/client-node`；`data` 目录改为 `demo/data`，包装脚本改从仓库根运行，客户端 `tokenFile` 相对路径按配置文件目录解析；本页路径同步 | DeepSeek-V4.1-Flash |

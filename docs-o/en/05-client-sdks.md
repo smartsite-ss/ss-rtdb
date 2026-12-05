@@ -5,8 +5,8 @@ different process, container or host from the database, and they have **zero run
 
 | SDK | Package | Language | Notes |
 | --- | ------- | -------- | ----- |
-| `@ss/rtdb-client` | `packages/demo/client-node` | TypeScript / JavaScript (Node ≥ 24) | Full surface incl. admin (users & tokens) |
-| `ss-rtdb-client` | `packages/demo/client-python` | Python ≥ 3.9 | Data plane + `status` + Line Protocol helper |
+| `@ss/rtdb-client` | `packages/client-node` | TypeScript / JavaScript (Node ≥ 24) | Full surface incl. admin (users & tokens) |
+| `ss-rtdb-client` | `demo/client-python` | Python ≥ 3.9 | Data plane + `status` + Line Protocol helper |
 
 The two SDKs are contract-identical for the six data methods; the three deliberate runtime differences
 are listed in §2.6.
@@ -43,7 +43,7 @@ npm install @ss/rtdb-client
 Or, inside this repository, import the workspace source directly (path relative to `rtdb-node/`):
 
 ```ts
-import { RtdbClient } from './packages/demo/client-node/src/index.ts';
+import { RtdbClient } from './packages/client-node/src/index.ts';
 ```
 
 ### 1.2 Construct
@@ -181,8 +181,8 @@ try {
 ### 2.1 Install
 
 ```bash
-pip install ./packages/demo/client-python     # from a checkout
-pip install -e ./packages/demo/client-python  # editable / development
+pip install ./demo/client-python     # from a checkout
+pip install -e ./demo/client-python  # editable / development
 ```
 
 Stdlib only (`urllib`), Python ≥ 3.9, zero runtime dependencies.
@@ -315,3 +315,4 @@ Same retry policy as the Node SDK: only `429` and transport failures are retried
 | 2026-10-18 | §1.5 documents the new `cpu` / `memory` fields of `StatusReport` | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §1.4 documents sending/receiving the u8 `quality` flag and the storage policy; `StatusReport.write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); the workspace-source import example is now relative to `rtdb-node/` | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: the Node SDK stays at `rtdb-node/packages/client-node` while the Python SDK moved to the repository-level `demo/client-python`; the SDK directory table, source-import example and `pip install` paths were updated | DeepSeek-V4.1-Flash |

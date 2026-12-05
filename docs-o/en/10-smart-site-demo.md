@@ -5,8 +5,8 @@ into rtdb metrics and points and streams them into `rtdb-server`. It is meant fo
 work, write-path load testing and query/aggregate acceptance, and doubles as a reference for how an
 external acquisition system can write into rtdb.
 
-- Location: `rtdb-node/packages/demo/client-smart-site/` (one directory per test client, alongside
-  `client-node` and `client-python`).
+- Location: `demo/client-smart-site/` (the cross-runtime demo project at the repository root,
+  alongside `demo/client-python` and `rtdb-node/packages/client-node`).
 - Dependencies: **zero third-party modules** — Node built-ins only; Node ≥ 24 (sources run directly).
 - Components: `catalog.ts` (device / tag catalog), `generator.ts` (deterministic signal generator),
   `client.ts` (minimal HTTP client), `main.ts` (CLI).
@@ -106,12 +106,12 @@ npm run demo:smart-site -- --points-per-tick 5000 --total-points 100000
 `npm run` needs `--` to separate the script name from its arguments; alternatively call Node directly:
 
 ```bash
-node packages/demo/client-smart-site/src/main.ts --once --verify
+node demo/client-smart-site/src/main.ts --once --verify
 ```
 
 ### 3.1 Centralized configuration (`demo/conf/`)
 
-All server and connection settings used by the demo live in `rtdb-node/packages/demo/conf/`:
+All server and connection settings used by the demo live in `demo/conf/` at the repository root:
 
 | File | Purpose |
 | ---- | ------- |
@@ -123,8 +123,10 @@ All server and connection settings used by the demo live in `rtdb-node/packages/
   built-in defaults < config file < environment variables (`RTDB_PORT`, `RTDB_DATA_DIR`, …) < explicit arguments.
 - **Client**: `client-smart-site.json` is loaded automatically; precedence is built-in defaults <
   config file < command-line arguments. Use `--config <path>` for another file or `--no-config` to skip it.
-- Relative paths inside the files resolve against the `rtdb-node\` directory (both wrappers
-  switch there first); runtime data goes to `rtdb-node\packages\demo\data\` (gitignored).
+- Relative paths inside the files resolve against the **repository root** (both wrappers switch
+  there first); runtime data goes to `demo\data\` (gitignored).
+- A relative `tokenFile` in the client config resolves against the **config file directory**
+  (`demo\conf\`), so running from the repository root and from `rtdb-node\` behaves the same.
 - The client validates its config strictly: unknown keys or wrong types fail immediately instead of
   being silently ignored.
 
@@ -132,7 +134,7 @@ All server and connection settings used by the demo live in `rtdb-node/packages/
 
 | Option | Default | Description |
 | ------ | ------- | ----------- |
-| `--config <path>` | `packages/demo/conf/client-smart-site.json` | Use a specific client config file |
+| `--config <path>` | `demo/conf/client-smart-site.json` | Use a specific client config file |
 | `--no-config` | off | Skip the config file and use built-in defaults |
 | `--url <url>` | `http://127.0.0.1:6180` | rtdb-server base URL |
 | `--token <token>` | empty | Bearer token (highest priority) |
@@ -397,7 +399,7 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | Symptom | Cause | Fix |
 | ------- | ----- | --- |
 | `401 E_AUTH` | Authentication is enabled but no token was supplied, or the token does not match the server | Pass `--token` / `RTDB_TOKEN` / `--token-file` |
-| `401 E_AUTH` after `--token rtdb.token` | `--token` takes the token **value**, not a file path (it is sent as the bearer token as-is and **overrides** the config `tokenFile`) | Use `--token-file rtdb.token`, or `--token <64-char value>`; identical file names do not mean identical tokens — the demo server uses `packages\demo\conf\rtdb.token`, the SEA release (`release\sea\rtdb-server.exe`) uses `release\sea\rtdb.token` |
+| `401 E_AUTH` after `--token rtdb.token` | `--token` takes the token **value**, not a file path (it is sent as the bearer token as-is and **overrides** the config `tokenFile`) | Use `--token-file rtdb.token`, or `--token <64-char value>`; identical file names do not mean identical tokens — the demo server uses `demo\conf\rtdb.token`, the SEA release (`release\sea\rtdb-server.exe`) uses `release\sea\rtdb.token` |
 | `--url` connection failure | Server not running or a different port | Start `rtdb-server` and check the port |
 | `E_TYPE_MISMATCH` | The metric already exists with another value type | Use another `--db`, or clear that database and rerun |
 | `400 E_INVALID_POINT ... Illegal quality flag` | `q` is not an integer `0..255` | Send a valid u8 flag, or omit `q` |
@@ -433,3 +435,4 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | 2026-10-18 | §3.5: `remote` now accepts a positional target (`host[:port]` with an implicit `https://`, or a full URL), e.g. `remote smartsite.top:8081 --duration 60`; documented that a bare IP fails certificate validation because 8081 serves the `smartsite.top` certificate | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §3.5: `remote` now mints a `role=write`, non-expiring `demo-remote` token after signing in and caches it in `bin\rtdb.remote.token`. The `console login` token is single-session and was revoked by any concurrent admin sign-in, which aborted a 60 s run at ~50 s with `401 E_AUTH` (observed). Retry delay now uses `ping` instead of `timeout`, which aborts when stdin is redirected | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while `client-node` stays at `rtdb-node/packages/client-node`; runtime data moved to `demo/data`, the wrappers run from the repository root, a relative client `tokenFile` resolves against the config file directory, and this page's paths were updated | DeepSeek-V4.1-Flash |

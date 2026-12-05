@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"smartsite.top/ss-rtdb/rtdb-go/client"
+	"smartsite.top/ss-rtdb/rtdb-go/client-go"
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/config"
 )

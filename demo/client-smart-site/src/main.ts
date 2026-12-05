@@ -6,25 +6,26 @@
 /**
  * Smart Site demo client: streams Smart Site shaped real-time data into rtdb-server.
  *
- * Run it from the workspace root (`src/`):
- *   node packages/demo/client-smart-site/src/main.ts --once --verify
- *   node packages/demo/client-smart-site/src/main.ts --interval 1000 --duration 60 --verify
- *   node packages/demo/client-smart-site/src/main.ts --dry-run     # print one batch, send nothing
- *   node packages/demo/client-smart-site/src/main.ts --list        # print the device/tag catalog
+ * Run it from the repository root:
+ *   node demo/client-smart-site/src/main.ts --once --verify
+ *   node demo/client-smart-site/src/main.ts --interval 1000 --duration 60 --verify
+ *   node demo/client-smart-site/src/main.ts --dry-run     # print one batch, send nothing
+ *   node demo/client-smart-site/src/main.ts --list        # print the device/tag catalog
  *
  * Performance runs (`--points-per-tick` / `--rate` / `--total-points`) decouple the batch size from the
  * 44-tag catalog so a single client can saturate the write path:
- *   node packages/demo/client-smart-site/src/main.ts --rate 20000 --duration 30
- *   node packages/demo/client-smart-site/src/main.ts --points-per-tick 5000 --total-points 100000
+ *   node demo/client-smart-site/src/main.ts --rate 20000 --duration 30
+ *   node demo/client-smart-site/src/main.ts --points-per-tick 5000 --total-points 100000
  *
  * Variable-count runs (`--metrics`) scale the catalog itself: 10000 metrics replicate the 44 tags 228 times
  * (`hvac-chiller.supply-temp#2`, ...), each with its own signal stream, which both widens the per-batch
  * capacity (`metrics x interval`) and exercises the server with many metrics:
- *   node packages/demo/client-smart-site/src/main.ts --metrics 10000 --rate 200000 --duration 60
+ *   node demo/client-smart-site/src/main.ts --metrics 10000 --rate 200000 --duration 60
  *
  * Defaults (server URL, token file, database, generation parameters) come from
- * `packages/demo/conf/client-smart-site.json`; command-line arguments always win, and
- * `--no-config` skips the file entirely.
+ * `demo/conf/client-smart-site.json`; command-line arguments always win, and
+ * `--no-config` skips the file entirely. A relative `tokenFile` in the config file is resolved
+ * against the config file directory.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -147,7 +148,11 @@ function parseArgs(argv: readonly string[]): CliOptions {
   const selection = findConfigSelection(argv);
   if (selection.filePath !== null) {
     if (existsSync(selection.filePath)) {
-      applyDemoClientConfig(options, readDemoClientConfig(selection.filePath));
+      const config = readDemoClientConfig(selection.filePath);
+      applyDemoClientConfig(options, config);
+      // A relative tokenFile from the config file is anchored to the config file directory, so the
+      // demo works from the repository root and from rtdb-node/ alike.
+      if (config.tokenFile !== undefined) options.tokenFile = resolve(dirname(selection.filePath), config.tokenFile);
       options.configPath = selection.filePath;
     } else if (selection.required) {
       throw new Error(`Config file not found: ${selection.filePath}`);
@@ -313,11 +318,11 @@ function printUsage(): void {
     [
       'Smart Site demo client — stream Smart Site shaped real-time data into rtdb-server.',
       '',
-      'Usage: node packages/demo/client-smart-site/src/main.ts [options]',
+      'Usage: node demo/client-smart-site/src/main.ts [options]',
       '',
       'Options:',
       `  --url <url>            rtdb-server base URL (default ${DEFAULT_URL})`,
-      '  --config <path>        Demo config file (default packages/demo/conf/client-smart-site.json)',
+      '  --config <path>        Demo config file (default demo/conf/client-smart-site.json)',
       '  --no-config            Ignore the demo config file and use built-in defaults',
       '  --token <token>        Bearer token (default: RTDB_TOKEN, then rtdb.token)',
       '  --token-file <path>    Explicit token file (read when --token is absent)',
@@ -341,12 +346,12 @@ function printUsage(): void {
       '  --help                 Show this help',
       '',
       'Examples:',
-      '  node packages/demo/client-smart-site/src/main.ts --once --verify',
-      '  node packages/demo/client-smart-site/src/main.ts --duration 60 --verify',
-      '  node packages/demo/client-smart-site/src/main.ts --devices hvac-chiller,sewage-in --interval 500',
-      '  node packages/demo/client-smart-site/src/main.ts --rate 20000 --duration 30',
-      '  node packages/demo/client-smart-site/src/main.ts --points-per-tick 5000 --total-points 100000',
-      '  node packages/demo/client-smart-site/src/main.ts --metrics 10000 --rate 200000 --duration 60',
+      '  node demo/client-smart-site/src/main.ts --once --verify',
+      '  node demo/client-smart-site/src/main.ts --duration 60 --verify',
+      '  node demo/client-smart-site/src/main.ts --devices hvac-chiller,sewage-in --interval 500',
+      '  node demo/client-smart-site/src/main.ts --rate 20000 --duration 30',
+      '  node demo/client-smart-site/src/main.ts --points-per-tick 5000 --total-points 100000',
+      '  node demo/client-smart-site/src/main.ts --metrics 10000 --rate 200000 --duration 60',
     ].join('\n'),
   );
 }

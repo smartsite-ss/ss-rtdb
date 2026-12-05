@@ -49,7 +49,7 @@ required for:
 | Package | Output | Needed for |
 | ------- | ------ | ---------- |
 | `@ss/rtdb-core` | `packages/core/dist/` | publishing / consuming the engine from another package |
-| `@ss/rtdb-client` | `packages/demo/client-node/dist/` | publishing / consuming the Node SDK |
+| `@ss/rtdb-client` | `packages/client-node/dist/` | publishing / consuming the Node SDK |
 | `rtdb-web` (Web console) | `rtdb-web/dist/` | the Web console served at `/admin` |
 
 ```bash
@@ -113,7 +113,7 @@ npm install @ss/rtdb-core
 
 ```bash
 npm install @ss/rtdb-client        # Node
-pip install ./packages/demo/client-python   # Python, or copy the ss_rtdb_client/ package
+pip install ./demo/client-python            # Python, or copy the ss_rtdb_client/ package
 ```
 
 Both SDKs are pure HTTP and never touch the data directory, so they can live in a completely separate
@@ -124,7 +124,7 @@ process, container or host.
 The Python SDK is **stdlib-only** (no `requests`, no `numpy`) and works on CPython ≥ 3.9.
 
 ```bash
-cd packages/demo/client-python
+cd demo/client-python
 pip install -e .                                  # editable install
 python -c "import ss_rtdb_client; print(ss_rtdb_client.__version__)"   # -> 0.1.0
 ```
@@ -146,3 +146,4 @@ has no runtime dependencies).
 | 2026-10-17 | Revision-history section introduced (earlier revisions of this page predate the log) | DeepSeek-V4.1-Flash |
 | 2026-10-17 | Corrected client SDK paths to `packages/demo/client-node` and `packages/demo/client-python` (artifact table, `pip install`, `cd`) | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: the Node SDK stays at `rtdb-node/packages/client-node` while the Python SDK moved to the repository-level `demo/client-python`; §4 artifact table, §7 `pip install` and §8 `cd` updated | DeepSeek-V4.1-Flash |

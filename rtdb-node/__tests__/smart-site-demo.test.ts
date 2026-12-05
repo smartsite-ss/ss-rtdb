@@ -30,7 +30,7 @@ import {
   decodeWireWindowValue,
   encodeWritePoint,
   readDemoClientConfig,
-} from '../packages/demo/client-smart-site/src/index.ts';
+} from '../../demo/client-smart-site/src/index.ts';
 import { loadServerConfig, validateServerConfig } from '../packages/server/src/config.ts';
 import { Logger } from '../packages/server/src/logger.ts';
 import { RtdbServer } from '../packages/server/src/server.ts';
@@ -446,20 +446,20 @@ describe('demo: 对 rtdb-server 的端到端写入与查询', () => {
 
 describe('demo: demo/conf 配置统一管理', () => {
   it('conf 下的服务器配置与客户端配置可加载并通过校验', () => {
-    const serverConfigPath = fileURLToPath(new URL('../packages/demo/conf/rtdb-server.json', import.meta.url));
+    const serverConfigPath = fileURLToPath(new URL('../../demo/conf/rtdb-server.json', import.meta.url));
     const serverConfig = loadServerConfig({ configFilePath: serverConfigPath, env: {} });
     validateServerConfig(serverConfig);
     assert.equal(serverConfig.port, 6180);
     assert.equal(serverConfig.host, '127.0.0.1');
-    assert.equal(serverConfig.dataDir, 'packages/demo/data');
+    assert.equal(serverConfig.dataDir, 'demo/data');
     assert.equal(serverConfig.auth.enabled, true);
-    assert.equal(serverConfig.auth.tokenFile, 'packages/demo/conf/rtdb.token');
+    assert.equal(serverConfig.auth.tokenFile, 'demo/conf/rtdb.token');
     assert.equal(serverConfig.admin.staticDir, '');
 
     const clientConfig = readDemoClientConfig(DEFAULT_DEMO_CLIENT_CONFIG_PATH);
     assert.equal(clientConfig.url, 'http://127.0.0.1:6180');
     assert.equal(clientConfig.database, 'smartfactory_demo');
-    assert.equal(clientConfig.tokenFile, 'packages/demo/conf/rtdb.token');
+    assert.equal(clientConfig.tokenFile, 'rtdb.token');
     assert.equal(clientConfig.intervalMs, 1000);
   });
 

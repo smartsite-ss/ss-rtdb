@@ -5,9 +5,9 @@
 
 """End-to-end acceptance tests against a **real** ``rtdb-server`` process.
 
-The server is started with ``node packages/server/src/main.ts`` on a free TCP port with a temp
-data directory (``RTDB_AUTH_ENABLED=false``). Readiness is polled through ``GET /healthz`` with a
-generous timeout, because a heavy benchmark may be running on the machine concurrently.
+The server is started with ``node rtdb-node/packages/server/src/main.ts`` on a free TCP port with
+a temp data directory (``RTDB_AUTH_ENABLED=false``). Readiness is polled through ``GET /healthz``
+with a generous timeout, because a heavy benchmark may be running on the machine concurrently.
 
 Acceptance criteria:
     a. write -> query point-by-point equality across all four value types (i64 comes back as an
@@ -139,11 +139,9 @@ class EndToEndTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        # tests/ -> client-python -> demo -> packages -> <repository root = src/>
+        # tests/ -> client-python -> demo -> <repository root>
         repository_root = os.path.dirname(
-            os.path.dirname(
-                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            )
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         )
         cls.data_directory = tempfile.mkdtemp(prefix="ss-rtdb-client-python-")
         cls.port = pick_free_port()
@@ -158,7 +156,7 @@ class EndToEndTests(unittest.TestCase):
                 "RTDB_LOG_LEVEL": "error",
             }
         )
-        command = ["node", os.path.join("packages", "server", "src", "main.ts")]
+        command = ["node", os.path.join("rtdb-node", "packages", "server", "src", "main.ts")]
         try:
             cls.process = subprocess.Popen(
                 command,

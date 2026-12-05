@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true,
-    "rootDir": "."
+    "noEmit": true
   },
   "include": ["packages/*/src/**/*.ts", "__tests__/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules"]

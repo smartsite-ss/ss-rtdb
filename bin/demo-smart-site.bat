@@ -5,7 +5,7 @@ REM SPDX-License-Identifier: Apache-2.0
 REM https://smartsite.top/
 REM Contact: zkxxa@qq.com, zcwebms@gmail.com
 REM
-REM Smart Site demo client wrapper (packages/demo/client-smart-site).
+REM Smart Site demo client wrapper (demo/client-smart-site).
 REM
 REM Usage:
 REM   bin\demo-smart-site.bat list                     Print the device/tag catalog
@@ -31,14 +31,14 @@ REM   Rehearse the same batch size without writing (prints one wire batch):
 REM   bin\demo-smart-site.bat dry --points-per-tick 5000
 REM   
 REM Notes:
-REM   - The script always runs from the repository "rtdb-node" directory, so relative
-REM     paths such as ..\release\sea\rtdb.token resolve from there.
+REM   - The script always runs from the repository root, so relative paths such as
+REM     ..\release\sea\rtdb.token resolve from there (release\ is a sibling of demo\).
 REM   - Without an explicit --token / --token-file the client reads RTDB_TOKEN,
-REM     then rtdb-node\rtdb.token, then rtdb.token next to the running executable.
+REM     then the repository-root rtdb.token, then rtdb.token next to the running executable.
 
 set "SCRIPT_DIR=%~dp0"
-set "SRC_DIR=%SCRIPT_DIR%..\rtdb-node"
-set "CLIENT=packages\demo\client-smart-site\src\main.ts"
+set "REPO_ROOT=%SCRIPT_DIR%.."
+set "CLIENT=demo\client-smart-site\src\main.ts"
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -46,8 +46,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist "%SRC_DIR%\%CLIENT%" (
-  echo [ERROR] Demo client not found: "%SRC_DIR%\%CLIENT%"
+if not exist "%REPO_ROOT%\%CLIENT%" (
+  echo [ERROR] Demo client not found: "%REPO_ROOT%\%CLIENT%"
   exit /b 1
 )
 
@@ -77,9 +77,9 @@ shift
 goto collect_loop
 
 :dispatch
-pushd "%SRC_DIR%" >nul
+pushd "%REPO_ROOT%" >nul
 if errorlevel 1 (
-  echo [ERROR] Cannot enter "%SRC_DIR%"
+  echo [ERROR] Cannot enter "%REPO_ROOT%"
   exit /b 1
 )
 

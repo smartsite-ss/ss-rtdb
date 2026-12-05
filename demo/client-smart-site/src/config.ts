@@ -4,7 +4,7 @@
 // Contact: zkxxa@qq.com, zcwebms@gmail.com
 
 /**
- * Shared demo configuration under `packages/demo/conf/`.
+ * Shared demo configuration under `demo/conf/`.
  *
  * The Smart Site demo client reads `client-smart-site.json` from that directory by default so the
  * server URL, token file, database and generation defaults live in exactly one place. Precedence:
@@ -16,7 +16,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-/** Fields accepted in `packages/demo/conf/client-smart-site.json` (all optional) */
+/** Fields accepted in `demo/conf/client-smart-site.json` (all optional) */
 export interface DemoClientConfig {
   url?: string;
   database?: string;
@@ -54,7 +54,7 @@ export interface DemoClientConfigTarget {
   timeoutMs: number;
 }
 
-/** Default config path: `<repo>/src/packages/demo/conf/client-smart-site.json` */
+/** Default config path: `<repo>/demo/conf/client-smart-site.json` */
 export const DEFAULT_DEMO_CLIENT_CONFIG_PATH = fileURLToPath(
   new URL('../../conf/client-smart-site.json', import.meta.url),
 );

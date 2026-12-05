@@ -7,8 +7,8 @@ dist/
 rtdb-data/
 *.token
 
-# Demo 运行期数据（bin\start-demo-server.bat，配置见 packages/demo/conf）
-rtdb-node/packages/demo/data/
+# Demo runtime data (bin\start-demo-server.bat; config lives in demo/conf)
+demo/data/
 
 # 基准与临时产物
 coverage/
@@ -27,7 +27,7 @@ bin/.sea-tools/
 bin/*.token
 bin/*.log
 
-# Python SDK 产物（packages/client-python）
+# Python SDK artifacts (demo/client-python)
 __pycache__/
 *.pyc
 *.egg-info/

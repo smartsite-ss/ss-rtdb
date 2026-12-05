@@ -265,6 +265,9 @@ if not "!PKG_NO_WEB!"=="1" if not "!PKG_NO_BUILD!"=="1" (
 )
 
 REM ------------------------------------------------------------------ assemble: node backend
+REM The repository-level demo\ directory (Node SDK samples, Python SDK, Smart Site simulator) is
+REM repo-only and is NOT copied into the package: its relative imports and conf paths assume the
+REM source tree. Only rtdb-node (which now contains packages\client-node) is packaged.
 if "!PKG_WANT_NODE!"=="1" (
     echo [INFO] copying Node workspace sources ...
     robocopy "%ROOT%\rtdb-node" "!TARGET!\backends\node\rtdb-node" /E /XD node_modules __tests__ coverage bench-out .git /XF *.tsbuildinfo *.log >nul

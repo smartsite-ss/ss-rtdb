@@ -8,9 +8,9 @@ REM
 REM Start rtdb-server with the shared demo configuration, or run the demo client in
 REM performance mode against a server that is ALREADY running.
 REM
-REM Config: rtdb-node\packages\demo\conf\rtdb-server.json
-REM Data:   rtdb-node\packages\demo\data (created on first start, gitignored)
-REM Token:  rtdb-node\packages\demo\conf\rtdb.token (created on first start, gitignored)
+REM Config: demo\conf\rtdb-server.json
+REM Data:   demo\data (created on first start, gitignored)
+REM Token:  demo\conf\rtdb.token (created on first start, gitignored)
 REM
 REM Environment variables (RTDB_PORT, RTDB_DATA_DIR, RTDB_AUTH_ENABLED, ...) still
 REM override values from the config file.
@@ -69,10 +69,10 @@ REM "vars" runs the ladder 1000 / 3000 / 6000 / 10000 and keeps every point in
 REM its own database so the results stay comparable.
 
 set "SCRIPT_DIR=%~dp0"
-set "SRC_DIR=%SCRIPT_DIR%..\rtdb-node"
-set "CONFIG_FILE=%SRC_DIR%\packages\demo\conf\rtdb-server.json"
-set "SERVER_ENTRY=packages\server\src\main.ts"
-set "CLIENT_ENTRY=packages\demo\client-smart-site\src\main.ts"
+set "REPO_ROOT=%SCRIPT_DIR%.."
+set "CONFIG_FILE=%REPO_ROOT%\demo\conf\rtdb-server.json"
+set "SERVER_ENTRY=rtdb-node\packages\server\src\main.ts"
+set "CLIENT_ENTRY=demo\client-smart-site\src\main.ts"
 
 set "PORT=6180"
 if defined RTDB_PORT set "PORT=%RTDB_PORT%"
@@ -141,22 +141,22 @@ if not exist "%CONFIG_FILE%" (
   echo [ERROR] Demo server config not found: "%CONFIG_FILE%"
   exit /b 1
 )
-if not exist "%SRC_DIR%\%SERVER_ENTRY%" (
-  echo [ERROR] rtdb-server entry not found: "%SRC_DIR%\%SERVER_ENTRY%"
+if not exist "%REPO_ROOT%\%SERVER_ENTRY%" (
+  echo [ERROR] rtdb-server entry not found: "%REPO_ROOT%\%SERVER_ENTRY%"
   exit /b 1
 )
 goto enter_src
 
 :check_bench_files
-if not exist "%SRC_DIR%\%CLIENT_ENTRY%" (
-  echo [ERROR] Demo client entry not found: "%SRC_DIR%\%CLIENT_ENTRY%"
+if not exist "%REPO_ROOT%\%CLIENT_ENTRY%" (
+  echo [ERROR] Demo client entry not found: "%REPO_ROOT%\%CLIENT_ENTRY%"
   exit /b 1
 )
 
 :enter_src
-pushd "%SRC_DIR%" >nul
+pushd "%REPO_ROOT%" >nul
 if errorlevel 1 (
-  echo [ERROR] Cannot enter "%SRC_DIR%"
+  echo [ERROR] Cannot enter "%REPO_ROOT%"
   exit /b 1
 )
 
@@ -173,8 +173,8 @@ goto server_foreground
 :server_foreground
 echo [demo] mode   : server (this window)
 echo [demo] config : %RTDB_CONFIG%
-echo [demo] data   : %SRC_DIR%\packages\demo\data
-echo [demo] token  : %SRC_DIR%\packages\demo\conf\rtdb.token
+echo [demo] data   : %REPO_ROOT%\demo\data
+echo [demo] token  : %REPO_ROOT%\demo\conf\rtdb.token
 echo [demo] console: http://127.0.0.1:%PORT%/admin/  (RTDB_PORT overrides the port)
 echo.
 
@@ -320,7 +320,7 @@ echo.
 
 REM The server creates the token file on its own start; the client resolves its token
 REM once before the first request, so wait for the file instead of racing against it.
-set "TOKEN_FILE=%SRC_DIR%\packages\demo\conf\rtdb.token"
+set "TOKEN_FILE=%REPO_ROOT%\demo\conf\rtdb.token"
 set /a WAIT=0
 :wait_token
 if exist "%TOKEN_FILE%" goto run_client
@@ -404,7 +404,7 @@ echo.
 echo Notes:
 echo   - bench never starts a server: start it first in another window or as a service.
 echo   - bench sends "rate * interval / 1000" points per batch; the interval comes
-echo     from packages\demo\conf\client-smart-site.json (default 1000 ms).
+echo     from demo\conf\client-smart-site.json (default 1000 ms).
 echo   - extra options are forwarded to the demo client unchanged: --db, --interval,
 echo     --points-per-tick, --total-points, --metrics, --devices, --verify, ...
 echo   - "--metrics <n>" scales the simulated variable count: the 44-tag catalog is

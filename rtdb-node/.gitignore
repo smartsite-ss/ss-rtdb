@@ -11,7 +11,7 @@ rtdb-data/
 coverage/
 bench-out/
 
-# Python SDK 产物（packages/client-python）
+# Python SDK artifacts (demo/client-python)
 __pycache__/
 *.pyc
 *.egg-info/

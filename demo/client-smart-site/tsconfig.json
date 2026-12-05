@@ -1,8 +1,9 @@
 {
-  "extends": "../../../tsconfig.base.json",
+  "extends": "../../rtdb-node/tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "rootDir": "."
+    "rootDir": ".",
+    "typeRoots": ["../../rtdb-node/node_modules/@types"]
   },
   "include": ["src/**/*.ts"]
 }

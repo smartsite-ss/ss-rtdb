@@ -11,8 +11,8 @@
  * `@ss/rtdb-admin` is build-time only (Vue3 + Vite): its Vite/Rollup/esbuild
  * toolchain lives in `devDependencies` and its output is static assets served
  * by rtdb-server, so it never reaches a production `node_modules`.
- * `packages/demo/client-python` is a Python package (stdlib only, no npm install); the demo clients
- * live under `packages/demo/*` (also npm workspaces) and must stay dependency-free as well.
+ * `demo/client-python` (repository root) is a Python package (stdlib only, no npm install) and
+ * `demo/client-smart-site` is not an npm workspace either; both must stay dependency-free as well.
  *
  * Assertions:
  *   1. the runtime closure declares zero third-party dependency (every
@@ -89,8 +89,9 @@ function readJsonIfExists(filePath: string): PackageManifest | null {
 }
 
 /**
- * 列出工作区包（`packages/*` 与 `packages/demo/*`，按包名排序保证输出稳定）。
- * 与根 `package.json` 的 `workspaces` 保持一致：`demo` 目录本身没有 manifest 时继续下钻一层。
+ * List the workspace packages (`packages/*`, sorted by name for stable output).
+ * Keeps pace with the root `package.json` `workspaces` field; the repository-level `demo/`
+ * directory is not an npm workspace and is therefore not visited.
  */
 function listWorkspacePackages(): WorkspacePackage[] {
   const packages: WorkspacePackage[] = [];

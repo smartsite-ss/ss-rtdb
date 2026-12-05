@@ -28,13 +28,14 @@ ss-rtdb/
 │   │   │   └── src/{server,config,auth,users,tokens,line-protocol,json-codec,metrics,logger}.ts
 │   │   ├── cli/                      # @ss/rtdb-cli — rtdbctl
 │   │   │   └── src/{cli,args,commands,local,output}.ts
-│   │   └── demo/                     # demo / test clients (npm workspaces) + shared config
-│   │       ├── client-node/          # @ss/rtdb-client — Node SDK (HTTP only)
-│   │       ├── client-python/        # ss-rtdb-client — Python SDK (stdlib only)
-│   │       ├── client-smart-site/    # Smart Site real-time data simulator
-│   │       └── conf/                 # rtdb-server.json / client-smart-site.json
+│   │   └── client-node/              # @ss/rtdb-client — Node SDK (HTTP only)
 │   ├── __tests__/                    # node:test suites + benchmarks
 │   └── scripts/{check-runtime-dependencies,check-throughput-regression}.ts
+├── demo/                             # cross-runtime demo assets (not npm workspaces)
+│   ├── client-python/                # ss-rtdb-client — Python SDK (stdlib only)
+│   ├── client-smart-site/            # Smart Site real-time data simulator
+│   ├── conf/                         # rtdb-server.json / client-smart-site.json
+│   └── data/                         # runtime data directory (gitignored)
 ├── rtdb-web/                         # Web console — independent npm project (own package.json + lockfile)
 │   ├── src/                          # Vue 3 + Vite sources (consumes the public REST API only)
 │   ├── tests/                        # node:test suites for console helpers (csv / format / time range / xls)
@@ -191,7 +192,7 @@ npm test
 npm run check:deps
 npm run bench:regression
 npm run build                       # core, client-node, admin
-grep -rl --include='*.ts' -L 'SPDX-License-Identifier: Apache-2.0' packages/*/src packages/demo/*/src   # must print nothing
+grep -rl --include='*.ts' -L 'SPDX-License-Identifier: Apache-2.0' packages/*/src ../demo/client-smart-site/src   # must print nothing
 ```
 
 Then tag and publish the packages (`@ss/rtdb-core`, `@ss/rtdb-client`, `@ss/rtdb-server`,
@@ -210,3 +211,4 @@ Apache License 2.0. Contributions are accepted under the same license; keep the 
 | 2026-10-17 | Revision-history section introduced (earlier revisions of this page predate the log) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §4 benchmark table adds B7 (cross-span query performance matrix, 1/5/10/20/30/50/100 days) | GLM-5.3-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while `client-node` stays at `rtdb-node/packages/client-node`; §1 directory tree and the license-header self-check path updated | DeepSeek-V4.1-Flash |

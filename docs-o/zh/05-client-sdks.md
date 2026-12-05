@@ -5,8 +5,8 @@
 
 | SDK | 包 | 语言 | 说明 |
 | --- | -- | ---- | ---- |
-| `@ss/rtdb-client` | `packages/demo/client-node` | TypeScript / JavaScript（Node ≥ 24） | 完整能力，含管理面（用户与令牌） |
-| `ss-rtdb-client` | `packages/demo/client-python` | Python ≥ 3.9 | 数据面 + `status` + 行协议辅助方法 |
+| `@ss/rtdb-client` | `packages/client-node` | TypeScript / JavaScript（Node ≥ 24） | 完整能力，含管理面（用户与令牌） |
+| `ss-rtdb-client` | `demo/client-python` | Python ≥ 3.9 | 数据面 + `status` + 行协议辅助方法 |
 
 两个 SDK 在六个数据方法上契约完全一致；三处有意保留的运行时差异见 §2.6。
 
@@ -42,7 +42,7 @@ npm install @ss/rtdb-client
 在本仓库内也可以直接导入工作区源码（路径相对 `rtdb-node/`）：
 
 ```ts
-import { RtdbClient } from './packages/demo/client-node/src/index.ts';
+import { RtdbClient } from './packages/client-node/src/index.ts';
 ```
 
 ### 1.2 构造
@@ -177,8 +177,8 @@ try {
 ### 2.1 安装
 
 ```bash
-pip install ./packages/demo/client-python     # 从检出目录安装
-pip install -e ./packages/demo/client-python  # 可编辑 / 开发模式
+pip install ./demo/client-python     # 从检出目录安装
+pip install -e ./demo/client-python  # 可编辑 / 开发模式
 ```
 
 仅依赖标准库（`urllib`），Python ≥ 3.9，零运行时依赖。
@@ -312,3 +312,4 @@ except RtdbClientError as error:
 | 2026-10-18 | §1.5 补充 `StatusReport` 的 `cpu` / `memory` 字段 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §1.4 补充 `quality` u8 质量位的收发与落盘策略说明；`StatusReport.write` 增加 `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；工作区源码导入示例改为相对 `rtdb-node/` | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：Node SDK 留在 `rtdb-node/packages/client-node`，Python SDK 迁至仓库根 `demo/client-python`；SDK 目录表、源码导入示例与 `pip install` 路径同步 | DeepSeek-V4.1-Flash |
