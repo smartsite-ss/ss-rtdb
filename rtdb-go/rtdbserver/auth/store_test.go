@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // fixtureDir points at the cross-runtime golden documents (spec/fixtures/files).

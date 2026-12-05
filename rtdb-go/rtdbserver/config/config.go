@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // Config is the effective server configuration. Field order mirrors the schema sections.

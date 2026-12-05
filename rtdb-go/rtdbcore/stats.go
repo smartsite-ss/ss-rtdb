@@ -12,10 +12,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/retention"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/store"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/retention"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 )
 
 // queryLatencySampleWindow is the number of most recent query latencies kept for the percentiles.

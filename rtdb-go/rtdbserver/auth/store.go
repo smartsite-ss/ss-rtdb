@@ -19,8 +19,8 @@ import (
 	"sort"
 	"time"
 
-	internalatomicfile "github.com/smartsite-ss/ss-rtdb/rtdb-go/internal/atomicfile"
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	internalatomicfile "smartsite.top/ss-rtdb/rtdb-go/internal/atomicfile"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // Role constants (mirrors users.ts USER_ROLE; no enum).

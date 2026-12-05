@@ -23,6 +23,10 @@ release/
 # SEA 构建工具依赖（bin\build-sea.bat 首次运行时自动安装，不入库）
 bin/.sea-tools/
 
+# bin/ 目录只忽略运行期生成物，脚本本身（*.bat / lib\ / *.mjs）必须入库
+bin/*.token
+bin/*.log
+
 # Python SDK 产物（packages/client-python）
 __pycache__/
 *.pyc

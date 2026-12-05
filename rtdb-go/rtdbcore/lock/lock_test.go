@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 func TestAcquireAndRelease(t *testing.T) {

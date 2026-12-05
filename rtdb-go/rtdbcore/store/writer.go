@@ -16,8 +16,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/codec"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/codec"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 )
 
 // DefaultSegmentMaxBytes is the soft segment roll threshold (config storage.segment.maxBytes).

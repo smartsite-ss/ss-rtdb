@@ -20,10 +20,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/auth"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/protocol"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/protocol"
 )
 
 var (

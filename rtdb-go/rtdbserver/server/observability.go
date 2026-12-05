@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/compat"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/compat"
 )
 
 // handleStatus implements GET /api/v1/status (exempt from authentication).

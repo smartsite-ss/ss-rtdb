@@ -16,7 +16,7 @@
 
 ```
 rtdb-go/
-├── go.mod                      # module github.com/smartsite-ss/ss-rtdb/rtdb-go（无 require）
+├── go.mod                      # module smartsite.top/ss-rtdb/rtdb-go（无 require）
 ├── internal/
 │   └── atomicfile/             # tmp + fsync + rename（含目录 fsync，Windows 上尽力而为）
 ├── rtdbcore/

@@ -21,11 +21,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore"
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/wal"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/auth"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/wal"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
 )
 
 // repoRoot is the repository root (this package lives in <root>/rtdb-go/conformance).

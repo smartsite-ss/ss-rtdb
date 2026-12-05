@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/codec"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/store"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/codec"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
 )
 
 const baseTimestamp int64 = 1796428800000

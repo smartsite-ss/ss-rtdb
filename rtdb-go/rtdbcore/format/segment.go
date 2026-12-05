@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"hash/crc32"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/codec"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/codec"
 )
 
 // ErrNotASegment reports a file whose magic does not match.

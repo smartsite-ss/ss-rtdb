@@ -18,9 +18,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/internal/atomicfile"
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/internal/atomicfile"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 )
 
 // AdoptedBatchID is the batch id of WAL content found on open; the caller completes it like any other

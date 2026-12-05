@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"net/http"
 
-	protocol "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/protocol"
+	protocol "smartsite.top/ss-rtdb/rtdb-go/rtdbserver/protocol"
 )
 
 // maxAgeSeconds is the CORS preflight cache (§3.3).

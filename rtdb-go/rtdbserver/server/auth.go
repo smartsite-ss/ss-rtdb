@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/auth"
-	protocol "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/protocol"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
+	protocol "smartsite.top/ss-rtdb/rtdb-go/rtdbserver/protocol"
 )
 
 // Scope constants (order matters for /api/v1/auth/session: query, write, admin).

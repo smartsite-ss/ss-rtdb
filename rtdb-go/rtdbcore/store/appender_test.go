@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/codec"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/codec"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 )
 
 func testDayTimestamp() int64 {

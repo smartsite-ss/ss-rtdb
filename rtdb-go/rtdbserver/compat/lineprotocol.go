@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 )
 
 // CompatIssue is one invalid line (1-based line number + message).

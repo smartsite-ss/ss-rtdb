@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/auth"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/config"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/config"
 )
 
 // newTestServer opens a throwaway engine plus stores and returns the test handler.

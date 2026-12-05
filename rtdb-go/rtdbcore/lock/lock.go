@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // FileName is the lock file name under the data root.

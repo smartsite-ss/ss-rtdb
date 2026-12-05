@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/auth"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/compat"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/config"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/compat"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/config"
 )
 
 // serverVersion matches the product version reported by /health and /api/v1/status.

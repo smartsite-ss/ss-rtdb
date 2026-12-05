@@ -18,6 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/config"
 )
 
 // runCapture runs one invocation and returns exit code with captured stdout/stderr.
@@ -355,5 +358,50 @@ func TestDefaultURLFromConfig(t *testing.T) {
 	code, _, stderr := runCapture(t, map[string]string{"RTDB_URL": server.URL}, "metrics", "demo")
 	if code == 2 {
 		t.Fatalf("--url must come from RTDB_URL, got usage error: %q", stderr)
+	}
+}
+
+func TestEnsureBootstrapAdmin(t *testing.T) {
+	// `serve` must create the bootstrap administrator on an empty user store (Node parity).
+	usersPath := filepath.Join(t.TempDir(), "rtdb-users.json")
+	cfg := config.Config{
+		AuthEnabled:       true,
+		AuthBootstrapUser: "admin",
+		AuthBootstrapPass: "admin",
+		AuthUsersFile:     usersPath,
+	}
+	users := auth.NewUserStore(usersPath)
+	if err := users.Load(); err != nil {
+		t.Fatalf("load empty store: %v", err)
+	}
+	created, err := ensureBootstrapAdmin(cfg, users)
+	if err != nil {
+		t.Fatalf("ensureBootstrapAdmin failed: %v", err)
+	}
+	if created != "admin" || users.Count() != 1 {
+		t.Fatalf("bootstrap admin: created=%q count=%d", created, users.Count())
+	}
+	record, ok := users.Get("admin")
+	if !ok || record.Role != auth.RoleAdmin {
+		t.Fatalf("bootstrap admin record: ok=%v role=%q", ok, record.Role)
+	}
+	// A non-empty store is never touched, and disabled auth or empty values skip the bootstrap.
+	if second, err := ensureBootstrapAdmin(cfg, users); err != nil || second != "" {
+		t.Fatalf("second call must be a no-op: created=%q err=%v", second, err)
+	}
+	disabled := cfg
+	disabled.AuthEnabled = false
+	if created, err := ensureBootstrapAdmin(disabled, auth.NewUserStore(filepath.Join(t.TempDir(), "other.json"))); err != nil || created != "" {
+		t.Fatalf("disabled auth must skip: created=%q err=%v", created, err)
+	}
+}
+
+func TestResolveAuthStorePath(t *testing.T) {
+	// Empty auth.usersFile / auth.tokensFile fall back to <dataDir>/<default name> (Node parity).
+	if got, want := resolveAuthStorePath("", "/data", "rtdb-users.json"), filepath.Join("/data", "rtdb-users.json"); got != want {
+		t.Fatalf("default store path: got %q want %q", got, want)
+	}
+	if got := resolveAuthStorePath("/etc/custom.json", "/data", "rtdb-users.json"); got != "/etc/custom.json" {
+		t.Fatalf("configured store path must win: got %q", got)
 	}
 }

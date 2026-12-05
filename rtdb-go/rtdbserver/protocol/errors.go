@@ -13,7 +13,7 @@ import (
 	"errors"
 	"fmt"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // Error carries an error code, a message and optional per-line / per-index details. It is the Go

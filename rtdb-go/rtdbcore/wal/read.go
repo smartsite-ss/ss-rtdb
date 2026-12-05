@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"strconv"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // Entry is one parsed WAL line. Value follows the codec convention: float64, int64, bool or string.

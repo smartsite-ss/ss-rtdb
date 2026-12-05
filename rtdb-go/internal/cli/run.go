@@ -17,9 +17,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/client"
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/config"
+	"smartsite.top/ss-rtdb/rtdb-go/client"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/config"
 )
 
 // CLIVersion is the `rtdbctl --version` string.

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // File extensions of the data files (kept local so this package does not import `store`).

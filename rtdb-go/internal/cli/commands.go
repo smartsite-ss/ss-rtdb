@@ -17,17 +17,18 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/client"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/retention"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/auth"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/config"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/server"
+	"smartsite.top/ss-rtdb/rtdb-go/client"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/retention"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/config"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/server"
 )
 
 // Environment carries everything one subcommand needs.
@@ -122,6 +123,33 @@ func listenOn(address string) (net.Listener, error) {
 
 /* ---------- serve ---------- */
 
+// ensureBootstrapAdmin mirrors the Node runtime (`ensureBootstrapAdmin` in server.ts): when
+// authentication is enabled and the user store is still empty, create the configured bootstrap
+// administrator. It returns the created user name, or "" when nothing was created.
+func ensureBootstrapAdmin(cfg config.Config, users *auth.UserStore) (string, error) {
+	if !cfg.AuthEnabled || users.Count() > 0 {
+		return "", nil
+	}
+	username := strings.TrimSpace(cfg.AuthBootstrapUser)
+	password := cfg.AuthBootstrapPass
+	if username == "" || password == "" {
+		return "", nil
+	}
+	if _, err := users.Create(auth.CreateUserInput{Username: username, Password: password, Role: auth.RoleAdmin}); err != nil {
+		return "", err
+	}
+	return username, nil
+}
+
+// resolveAuthStorePath mirrors the Node runtime: an empty auth.usersFile / auth.tokensFile means
+// `<dataDir>/<defaultName>` (config.ts documents both fields as "empty = dataDir/...").
+func resolveAuthStorePath(configured string, dataDir string, defaultName string) string {
+	if configured != "" {
+		return configured
+	}
+	return filepath.Join(dataDir, defaultName)
+}
+
 func serveCommand(environment *Environment) (int, error) {
 	cfg := environment.Config
 	ctx, cancel := context.WithCancel(environment.Context())
@@ -130,12 +158,20 @@ func serveCommand(environment *Environment) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	users := auth.NewUserStore(cfg.AuthUsersFile)
+	users := auth.NewUserStore(resolveAuthStorePath(cfg.AuthUsersFile, cfg.DataDir, "rtdb-users.json"))
 	if err := users.Load(); err != nil {
 		_ = engine.Close(ctx)
 		return 1, err
 	}
-	tokens := auth.NewTokenStore(cfg.AuthTokensFile)
+	createdAdmin, bootstrapErr := ensureBootstrapAdmin(cfg, users)
+	if bootstrapErr != nil {
+		_ = engine.Close(ctx)
+		return 1, bootstrapErr
+	}
+	if createdAdmin != "" {
+		environment.Out(fmt.Sprintf("rtdbctl serve: created the bootstrap administrator %q (change its password after signing in)", createdAdmin))
+	}
+	tokens := auth.NewTokenStore(resolveAuthStorePath(cfg.AuthTokensFile, cfg.DataDir, "rtdb-tokens.json"))
 	if err := tokens.Load(); err != nil {
 		_ = engine.Close(ctx)
 		return 1, err

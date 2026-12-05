@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // archiveEntryNameMaxBytes is the USTAR name limit; longer names would need a PAX header.

@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 )
 
 // aggregateFunctions is the supported function set (others → 501).

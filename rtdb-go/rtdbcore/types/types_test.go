@@ -9,7 +9,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/codec"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/codec"
 )
 
 // TestValueTypeParity keeps the public value type codes identical to the on-disk block header codes.

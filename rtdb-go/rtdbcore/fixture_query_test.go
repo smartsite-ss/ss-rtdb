@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 )
 
 // basicSegmentFixture is the subset of `spec/fixtures/segment/basic.json` this test consumes: a

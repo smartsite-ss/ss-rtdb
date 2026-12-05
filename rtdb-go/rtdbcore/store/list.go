@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // SegmentDescriptor identifies one segment file of a database. It is the handle query and

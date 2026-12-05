@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 )
 
 // BlockRef is one block discovered by an index scan: enough to build metric summaries and, later,

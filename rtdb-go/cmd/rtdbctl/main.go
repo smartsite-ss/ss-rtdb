@@ -10,7 +10,7 @@ package main
 import (
 	"os"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/internal/cli"
+	"smartsite.top/ss-rtdb/rtdb-go/internal/cli"
 )
 
 func main() {

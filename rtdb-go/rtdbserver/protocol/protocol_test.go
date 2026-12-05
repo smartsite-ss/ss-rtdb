@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 )
 
 func TestEncodeValue(t *testing.T) {

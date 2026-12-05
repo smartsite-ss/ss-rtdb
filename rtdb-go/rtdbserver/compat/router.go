@@ -24,10 +24,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore"
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/auth"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbserver/config"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/config"
 )
 
 // compatServerVersion mirrors the server version header value.

@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 // CopyDirectoryReplacing clears the target and copies the source directory wholesale (backup and

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
 const baseTimestamp int64 = 1796428800000

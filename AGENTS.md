@@ -41,6 +41,8 @@
 | 启动服务（仓库或发布包，推荐） | `bin\start-server.bat` |
 | 生成发布包（输出到 `release\ss-rtdb-<version>\`） | `bin\build-release.bat`（可指定版本：`bin\build-release.bat 0.2.0`） |
 | 生成单文件 exe（Node SEA，输出 `release\sea\rtdb-server.exe`） | `bin\build-sea.bat` |
+| 构建跨后端发布包（Node / Go，可输出 zip + sha256） | `bin\publish-rtdb.bat [--backend=node/go/node,go] [--target-os=win/linux] [--arch=amd64/arm64] [--tag=v0.2.0] [--zip]`（选项见脚本文件头；发布包默认引导管理员 `admin` / `admin`，写入 `SIGN-IN.txt`） |
+| 构建并上传发布包到服务器（SCP，可选 SSH 重启） | `bin\upload-rtdb.bat --host=<host> --user=<user> --dest=<dir> --tag=v0.2.0`（可加 `--backend=go --target-os=linux --restart`；`RTDB_DEPLOY_*` 环境变量可作默认值） |
 | 使用 CLI / rtdbctl 包装脚本 | `node packages/cli/src/main.ts status`、`npx rtdbctl status`、`bin\rtdbctl.bat status` |
 | 运行 Smart Site 模拟客户端（写入实时数据） | `npm run demo:smart-site -- --once --verify`；Windows 包装：`bin\demo-smart-site.bat list` / `bin\demo-smart-site.bat stream 60`（见文档 10） |
 | 启动演示服务器（读取 `demo/conf` 统一配置） | `bin\start-demo-server.bat`（端口被占用时 `set RTDB_PORT=6190`） |
@@ -95,7 +97,10 @@ ss-rtdb/
 │   ├── rtdbctl.bat           #   rtdbctl 包装脚本
 │   ├── demo-smart-site.bat   #   Smart Site 模拟客户端包装（list/dry/once/stream/run）
 │   ├── start-demo-server.bat #   启动演示服务器；bench/vars 再起压测客户端，remote 做远程冒烟
+│   ├── publish-rtdb.bat      #   构建 Node / Go 发布包（zip + sha256），选项见文件头
+│   ├── upload-rtdb.bat       #   构建发布包并通过 SCP 上传到服务器（--restart 走 SSH 重启）
 │   ├── push-remote.bat       #   双远端推送：先推 origin（GitHub），再推 gitee（main → master）
+│   ├── lib\                  #   共享子脚本：check-env.bat / push.bat / upload.bat
 │   └── sea\build-sea.mjs     #   SEA 实现：esbuild bundle + --experimental-sea-config + postject
 ├── release/                  # 发布产物（build-release.bat 生成，**不入库**）
 └── docs-o/                   # en/ 原始英文文档，zh/ 中文译本（逐页对应）
@@ -353,3 +358,5 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | G1b 首步「引擎装配」：`rtdb-go/rtdbcore` 新增 `types/`、`engine.go`、`writer.go`、`aliases.go`，`store` 增加追加式段写入器（`Appender`）与块索引扫描（`ScanBlockRefs`），`format` 增加 `ParseBlockHeaderPrefix`，`errors` 增加 `HTTPStatus/StatusOf`；矩阵 `LIB-01..04/11..14/24/25` 转 ✅（Go ✅16 / 待开发 98）；`Options.WALEnabled` 改为 `WALDisabled`（零值=启用） | DeepSeek-V4.1-Flash |
 | 2026-12-05 | G1b 查询与运维层收尾（Go 运行时）：`rtdb-go` 新增 `rtdbcore/{index/memory.go,query.go,stats.go,backup.go,retention/*}`，落地查询四原语 + `queryAt`（块索引快照 + 解码 LRU + 合并游标 + 流式聚合）、`DatabaseStats`/`Stats`/`RunRetention`/`Backup`/`Restore` 与 `retention.json`/`quality.json`/USTAR+gzip 归档；新增 Node 写段 → Go 查询逐点对账门禁（消费 `spec/fixtures/segment/basic.json`）；接口矩阵升至 v2.0（Go ✅ 33 / ⬜ 81），`go test ./...` 与 `npm run check:go-fixtures` 全绿 | GLM-5.3-Flash |
 | 2026-12-05 | G2 全量落地（Go 运行时）：`rtdb-go` 新增 `rtdbserver/{config,protocol,server,observability,static}`、`rtdbserver/compat`、`client`（Go SDK）与 `internal/cli` + `cmd/rtdbctl`（`rtdbctl` 13 项子命令，退出码 0/1/2、`--json`、离线命令走数据根锁）；仓库根新增 `conformance/`（5 个格式用例 + 双端运行器 `node conformance/run.mjs`，Node 半边 `rtdb-node/__tests__/conformance.format.test.ts`）；接口矩阵升至 v2.1（Go ✅ 109 / 🟡 3 / ⬜ 2 / ➖ 7） | GLM-5.3-Flash |
+| 2026-12-05 | `bin/` 脚本按功能拆分：新增 `bin\lib\check-env.bat`（node / go / git / scp / ssh 统一检查）、`bin\lib\push.bat`（双远端推送实现）、`bin\lib\upload.bat`（SCP 上传）；`push-remote.bat` 改为薄包装，`publish-rtdb.bat` 改用共享检查；新增 `upload-rtdb.bat`（构建 + 上传 + 可选 SSH 重启）；§2 命令表与 §3 布局同步 | DeepSeek-V4.1-Flash |
+| 2026-12-05 | 发布包凭据统一为 `admin` / `admin`：`publish-rtdb-gen.mjs` 改写打包后的 `conf/rtdb-server.json` 的 `auth.bootstrapUsername/bootstrapPassword` 并生成 `SIGN-IN.txt`；Go 运行时 `rtdbctl serve` 补齐引导管理员（与 Node `ensureBootstrapAdmin` 对齐）及空 `auth.usersFile/tokensFile` 回退到 `{dataDir}/rtdb-users.json`、`rtdb-tokens.json`；新增两项 Go 单测，`go test ./...` 全绿 | DeepSeek-V4.1-Flash |

@@ -10,8 +10,8 @@ import (
 	"math"
 	"testing"
 
-	rtdberrors "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/errors"
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 )
 
 // writeFloatSeries writes `count` f64 points starting at `base` with a one-ms step.

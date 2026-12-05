@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/codec"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/codec"
 )
 
 const fixtureDirectory = "../../../spec/fixtures"

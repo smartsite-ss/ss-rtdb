@@ -6,7 +6,7 @@
 package store
 
 import (
-	"github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 )
 
 // EncodedBlock is one encoded block ready to append: the bytes written to the segment, its index

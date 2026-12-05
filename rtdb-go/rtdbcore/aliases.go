@@ -5,7 +5,7 @@
 
 package rtdbcore
 
-import "github.com/smartsite-ss/ss-rtdb/rtdb-go/rtdbcore/types"
+import "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 
 // Public aliases so embedded callers can stay on the rtdbcore import (Detailed Design §4.3 / LIB-25).
 type (
