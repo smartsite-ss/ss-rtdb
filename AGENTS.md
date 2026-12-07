@@ -9,6 +9,8 @@
 > commands run in `rtdb-node/`, except the console commands, which run in `rtdb-web/`.** The runtime
 > closure (`core` / `client-node` / `server` / `cli`) must keep **zero third-party and zero native
 > dependencies**, and every behavior change must be mirrored in **both** `docs-o/en/` and `docs-o/zh/`.
+> Two backends ship the same engine and disk format: Node (`rtdb-node/`) and Go (`rtdb-go/`). Every
+> feature or bug fix must land on **both sides within the same change set** (see §4 item 13).
 
 ## 1. 项目速览
 
@@ -83,6 +85,12 @@ ss-rtdb/
 │   │   └── client-node/      # @ss/rtdb-client   纯 HTTP SDK，零依赖（rtdbctl 直接导入其源码）
 │   ├── __tests__/            # node:test 套件（*.test.ts）+ benchmark/
 │   └── scripts/              # check-runtime-dependencies.ts、check-throughput-regression.ts、sync-api-contracts.ts
+├── rtdb-go/                  # Go 后端 —— 与 Node 同引擎同磁盘格式的第二实现（独立 go module，CGO_ENABLED=0）
+│   ├── rtdbcore/             # 引擎：codec / format / store / wal / index / query / retention
+│   ├── rtdbserver/           # HTTP 外壳：config / protocol / server / observability / auth / compat
+│   ├── internal/             #   atomicfile 与 cli（rtdbctl 实现）
+│   ├── cmd/rtdbctl/          #   rtdbctl 入口
+│   └── conformance/          #   Go 侧格式一致性用例
 ├── demo/                     # 跨运行时演示资产（**非 npm 工作区**，仅仓库内使用，不进入发布包）
 │   ├── client-go/            # Go SDK：独立模块 smartsite.top/ss-rtdb/demo/client-go，仅标准库
 │   ├── client-python/        # ss-rtdb-client     Python SDK，仅标准库
@@ -230,6 +238,22 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
         | grep -v '/locales/' | grep -v 'src/i18n\.ts'
       ```
 
+13. **功能新增与缺陷修复必须 Node / Go 双后端同步（强制，无例外）**：
+    - 本仓库有两套后端实现，共用同一磁盘格式、HTTP 契约、错误码与指标目录，用户可在两者间
+      无迁移切换：Node（`rtdb-node/packages/{core,server,cli,client-node}`）与
+      Go（`rtdb-go/rtdbcore`、`rtdb-go/rtdbserver`、`rtdb-go/internal/cli`、`rtdb-go/cmd/rtdbctl`）。
+    - 任何功能或缺陷修复落到后端时，必须**同一变更周期内改两侧对应代码并保证行为一致**：
+      引擎 / 存储 / 查询 → `packages/core/src/` + `rtdb-go/rtdbcore/`；
+      协议 / HTTP / 观测 → `packages/server/src/` + `rtdb-go/rtdbserver/`；
+      CLI → `packages/cli/src/` + `rtdb-go/internal/cli`；
+      SDK → `packages/client-node/` + `demo/client-go`（Python 见第 7 条）。
+    - 两侧**测试与黄金样本同步补齐**，跨运行时一致性由 `npm run check:go-fixtures`、
+      `cd rtdb-go && go test ./...`、`node conformance/run.mjs` 三门禁共同验证（见 §8 第 7 条）。
+    - 确实无法同时交付时，必须在《接口矩阵》（`docs-e/01-架构设计/接口矩阵.md`）把未实现方标为
+      `⬜`、在代码注释标注适用范围，并保证旧行为不变；仅改一侧而既不标注也不登记，视为变更未完成。
+    - 两侧接口差异只允许出现在登记过的例外中（如 `spec/api/metrics.json` 用 `goNote` 标注的
+      Node 独有指标），**不得以「另一侧以后再说」为由长期单边实现**。
+
 ## 5. 代码约定
 
 - 编译选项（`rtdb-node/tsconfig.base.json`）：`target/lib` ES2023、`module` NodeNext、`strict`、
@@ -281,14 +305,17 @@ rtdb-web ──> 公开 REST API      （纯 HTTP；不导入任何 Node 后端�
 
 ## 8. 变更工作流（检查清单）
 
-1. 引擎行为改 `packages/core/src/`；协议 / HTTP 改 `packages/server/src/`；保持引擎无 HTTP 概念。
-2. 新的公开符号从对应包的 `index.ts` 导出。
-3. 在 `rtdb-node/__tests__/` 增加测试（新行为必须有覆盖）。
-4. 若属于数据面，同时更新 Node 与 Python SDK。
+1. 引擎行为同时改 `packages/core/src/` 与 `rtdb-go/rtdbcore/`；协议 / HTTP 同时改
+   `packages/server/src/` 与 `rtdb-go/rtdbserver/`；保持引擎无 HTTP 概念（强制口径见 §4 第 13 条）。
+2. 新的公开符号从对应包的 `index.ts` 导出（Go 侧为同包导出标识符）。
+3. 在 `rtdb-node/__tests__/` 增加测试（新行为必须有覆盖）；Go 侧在对应包内补 `*_test.go`。
+4. 若属于数据面，同时更新 Node 与 Python SDK，并同步 `demo/client-go` 的 Go SDK。
 5. 新增 `rtdbctl` 子命令：在 `packages/cli/src/commands.ts` 的 `COMMANDS` 与 `USAGE_TEXT`
-   中注册，并明确选择在线（HTTP）或离线（本地 dataDir）传输方式。
+   中注册，并同步 `rtdb-go/internal/cli`；明确选择在线（HTTP）或离线（本地 dataDir）传输方式。
 6. 更新 `docs-o/en/` 与 `docs-o/zh/` 对应页面（见 §7）。
 7. 提交前运行：`npm run typecheck && npm test && npm run check:deps && npm run check:api-contracts`；
+   同时执行 `npm run check:go-fixtures`、`cd rtdb-go && go test ./...`、`node conformance/run.mjs`
+   （任一侧未通过即不得提交）；
    涉及写入路径、编码器、段格式或调度时加 `npm run bench:regression`。
    改动 `spec/api/**` 后必须先 `npm run sync:api-contracts` 再跑 `check:api-contracts`（副本随源码一起提交）。
    改动 `rtdb-web/` 时另行在其目录下执行 `npm run typecheck && npm test`。
@@ -379,3 +406,5 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | Go SDK 迁至仓库根 `demo/client-go/` 并成为独立模块 `smartsite.top/ss-rtdb/demo/client-go`（仅标准库）：`rtdb-go/go.mod` 增加 `require` + `replace ../demo/client-go`，`internal/cli` 导入路径同步；§2 新增 Go SDK 测试命令、§3 布局与 §6 测试说明更新 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，Node SDK 留在 `rtdb-node/packages/client-node`（`rtdbctl` 源码级导入）；`workspaces` 收窄为 `packages/*`，`data` 改为 `demo/data`；§2 Python SDK 路径、§3 布局、§4 文件头自检、§10 忽略清单与两个 `bin` 演示脚本同步 | DeepSeek-V4.1-Flash |
 | 2026-12-06 | §10 同步 `auth.enabled` 默认关闭（Web 免登录）与开启鉴权时的 `admin` / `admin` 引导账号；Node/Go 内置默认值、运行期配置、schema、登录表单与 16 种语言提示一并调整 | Tencent Hunyuan Hy |
+| 2026-12-07 | 新增 §4 第 13 条「功能新增与缺陷修复必须 Node / Go 双后端同步」：给出引擎 / 协议 / CLI / SDK 两侧路径映射、门禁三重验证、单边交付时须在《接口矩阵》标 `⬜` 并注明适用范围；§8 检查清单第 1/2/3/4/5/7 条同步改为双运行时口径 | DeepSeek-V4.1-Flash |
+| 2026-12-07 | 首部英文摘要补「Node / Go 双后端同变更集交付」提示；§3 布局补 `rtdb-go/`（rtdbcore / rtdbserver / internal / cmd / conformance），与 §4 第 13 条路径映射对齐 | DeepSeek-V4.1-Flash |
