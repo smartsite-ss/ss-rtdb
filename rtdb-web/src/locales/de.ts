@@ -56,7 +56,7 @@ export const de: Record<MessageKey, string> = {
   'app.login.busy': 'Anmeldung läuft …',
   'app.login.sessionChecking': 'Sitzung wird geprüft …',
   'app.login.useExisting': 'Stattdessen ein vorhandenes Token verwenden',
-  'app.login.defaultHint': 'Beim ersten Start wird der Standardadministrator admin / ss-rtdb angelegt.',
+  'app.login.defaultHint': 'Beim ersten Start wird der Standardadministrator admin / admin angelegt.',
   'app.login.useToken': 'Token prüfen und verwenden',
   'app.login.tokenHint':
     'Andernorts ausgestellte Token können hier anstelle der Anmeldung eingefügt werden.',

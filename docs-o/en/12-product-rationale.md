@@ -15,7 +15,7 @@
 | Item | Detail |
 | ---- | ------ |
 | Console URL | <https://smartsite.top:8081/admin/> |
-| Sign-in | `admin` / `ss-rtdb` (bootstrap administrator — change the password right after login) |
+| Sign-in | `admin` / `admin` (bootstrap administrator — change the password right after login) |
 | Sample data | Database `smart_site_remote`: 44 simulated metrics (f64 / i64 / bool / string), one sample per second |
 | Unauthenticated endpoints | `/healthz`, `/api/v1/status`, `/metrics`, `/api/docs` |
 
@@ -324,7 +324,7 @@ thresholds and the items that did not pass are published alongside the results.*
 
 | Item | Address |
 | ---- | ------- |
-| **Online demo** | <https://smartsite.top:8081/admin/> (`admin` / `ss-rtdb`, TLS-only) |
+| **Online demo** | <https://smartsite.top:8081/admin/> (`admin` / `admin`, TLS-only) |
 | GitHub | <https://github.com/smartsite-ss/ss-rtdb.git> |
 | Gitee (mirror) | <https://gitee.com/stuhu/ss-rtdb.git> |
 | Website | <https://smartsite.top/> |
@@ -347,3 +347,4 @@ thresholds and the items that did not pass are published alongside the results.*
 | ---- | ------ | ----- |
 | 2026-10-30 | Migrated from `docs-e/-/04-…-why we built…md` and numbered 12: four motivations, fact table, routes and decision, risk list (D1–D7), positioning table, boundaries, retrospective trade-offs, trademark disclaimer; added the online demo URL <https://smartsite.top:8081/admin/> and project links; cross-references rewritten to docs-o pages | Hy4-preview |
 | 2026-11-07 | D3 current state rewritten to the real implementation (day-split blocks + fresh capacity segments), with the `engine.test.ts` / `write-path.test.ts` cross-day backfill regression cases | Tencent Hunyuan Hy |
+| 2026-12-06 | Online demo credentials updated to `admin` / `admin` (the bootstrap administrator when authentication is enabled on an otherwise sign-in-free instance) | Tencent Hunyuan Hy |

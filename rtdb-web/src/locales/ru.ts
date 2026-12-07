@@ -57,7 +57,7 @@ export const ru: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'Проверка сеанса…',
   'app.login.useExisting': 'Использовать существующий токен',
   'app.login.defaultHint':
-    'При первом запуске создаётся администратор по умолчанию admin / ss-rtdb.',
+    'При первом запуске создаётся администратор по умолчанию admin / admin.',
   'app.login.useToken': 'Проверить и использовать токен',
   'app.login.tokenHint':
     'Токены, выданные в другом месте, можно вставить здесь вместо входа.',

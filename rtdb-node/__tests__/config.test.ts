@@ -71,6 +71,9 @@ describe('server: 配置加载', () => {
     const defaults = inWorkingDirectory(bare, () => loadServerConfig({ env: {} }));
     assert.equal(defaults.port, SERVER_CONFIG_DEFAULTS.port);
     assert.equal(defaults.dataDir, SERVER_CONFIG_DEFAULTS.dataDir);
+    assert.equal(defaults.auth.enabled, false);
+    assert.equal(defaults.auth.bootstrapUsername, 'admin');
+    assert.equal(defaults.auth.bootstrapPassword, 'admin');
 
     const workspace = createWorkspace('runtime-explicit', { port: 6199 });
     const explicitFile = join(tempRoot, 'explicit.json');

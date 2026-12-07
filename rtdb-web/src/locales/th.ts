@@ -57,7 +57,7 @@ export const th: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'กำลังตรวจสอบเซสชัน…',
   'app.login.useExisting': 'ใช้โทเค็นที่มีอยู่แทน',
   'app.login.defaultHint':
-    'การเริ่มต้นครั้งแรกจะสร้างผู้ดูแลระบบเริ่มต้น admin / ss-rtdb',
+    'การเริ่มต้นครั้งแรกจะสร้างผู้ดูแลระบบเริ่มต้น admin / admin',
   'app.login.useToken': 'ตรวจสอบและใช้โทเค็น',
   'app.login.tokenHint':
     'โทเค็นที่ออกที่อื่นสามารถวางที่นี่แทนการลงชื่อเข้าใช้',

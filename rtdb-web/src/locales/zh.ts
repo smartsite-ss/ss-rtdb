@@ -56,7 +56,7 @@ export const zh: Record<MessageKey, string> = {
   'app.login.busy': '登录中…',
   'app.login.sessionChecking': '正在校验会话…',
   'app.login.useExisting': '改用已有令牌登录',
-  'app.login.defaultHint': '首次启动会创建默认管理员 admin / ss-rtdb。',
+  'app.login.defaultHint': '首次启动会创建默认管理员 admin / admin。',
   'app.login.useToken': '校验并使用令牌',
   'app.login.tokenHint': '在别处签发的令牌可以直接粘贴在这里，无需输入密码。',
   'app.login.tokenEmpty': '请先填写令牌。',

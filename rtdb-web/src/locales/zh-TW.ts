@@ -56,7 +56,7 @@ export const zhTW: Record<MessageKey, string> = {
   'app.login.busy': '登入中…',
   'app.login.sessionChecking': '驗證工作階段…',
   'app.login.useExisting': '改用現有權杖',
-  'app.login.defaultHint': '首次啟動會建立預設管理員 admin / ss-rtdb。',
+  'app.login.defaultHint': '首次啟動會建立預設管理員 admin / admin。',
   'app.login.useToken': '驗證並使用權杖',
   'app.login.tokenHint': '在別處簽發的權杖可貼在此處，取代登入。',
   'app.login.tokenEmpty': '請先輸入權杖。',

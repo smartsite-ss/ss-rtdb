@@ -57,7 +57,7 @@ export const tr: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'Oturum doğrulanıyor…',
   'app.login.useExisting': 'Mevcut bir belirteç kullan',
   'app.login.defaultHint':
-    'İlk başlatma varsayılan yöneticiyi oluşturur: admin / ss-rtdb.',
+    'İlk başlatma varsayılan yöneticiyi oluşturur: admin / admin.',
   'app.login.useToken': 'Belirteci doğrula ve kullan',
   'app.login.tokenHint':
     'Başka yerde verilen belirteçler oturum açmak yerine buraya yapıştırılabilir.',

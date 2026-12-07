@@ -47,7 +47,7 @@ const emit = defineEmits<{
 
 /** Pre-filled with the documented bootstrap administrator, so the first sign-in is one click */
 const username = ref('admin');
-const password = ref('ss-rtdb');
+const password = ref('admin');
 const token = ref('');
 const showPassword = ref(false);
 

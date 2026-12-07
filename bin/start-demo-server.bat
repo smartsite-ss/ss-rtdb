@@ -43,7 +43,7 @@ REM                                                    bin\rtdb.remote.token (gi
 REM                                                    a "demo-remote" API token (role=write)
 REM                                                    minted after signing in with
 REM                                                    RTDB_DEMO_USER / RTDB_DEMO_PASSWORD
-REM                                                    (default admin / ss-rtdb); the minted
+REM                                                    (default admin / admin); the minted
 REM                                                    token is cached for later runs.
 REM
 REM Examples:
@@ -254,7 +254,7 @@ if exist "%SCRIPT_DIR%rtdb.remote.token" (
 
 set "DEMO_USER=admin"
 if defined RTDB_DEMO_USER set "DEMO_USER=%RTDB_DEMO_USER%"
-set "DEMO_PASS=ss-rtdb"
+set "DEMO_PASS=admin"
 if defined RTDB_DEMO_PASSWORD set "DEMO_PASS=%RTDB_DEMO_PASSWORD%"
 set "TOKEN_TMP=%TEMP%\ss-rtdb-remote-token.txt"
 del /f /q "%TOKEN_TMP%" >nul 2>nul
@@ -419,7 +419,7 @@ echo     database smart_site_remote) and verifies the batch it wrote; the first
 echo     argument may be "host[:port]" (https assumed) or a full http(s):// URL,
 echo     and RTDB_REMOTE_URL / RTDB_REMOTE_DB also override.
 echo   - "remote" takes the token from RTDB_TOKEN, else bin\rtdb.remote.token, else it
-echo     signs in with RTDB_DEMO_USER / RTDB_DEMO_PASSWORD (default admin / ss-rtdb)
+echo     signs in with RTDB_DEMO_USER / RTDB_DEMO_PASSWORD (default admin / admin)
 echo     and mints a role=write "demo-remote" token, cached in bin\rtdb.remote.token
 echo     (a console-login token would be revoked by the next sign-in mid-run).
 echo   - the published 8081 listener uses the smartsite.top certificate, so an https

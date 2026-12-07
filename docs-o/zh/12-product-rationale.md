@@ -12,7 +12,7 @@
 | 项目 | 说明 |
 | ---- | ---- |
 | 控制台入口 | <https://smartsite.top:8081/admin/> |
-| 登录账号 | `admin` / `ss-rtdb`（首启引导管理员，登录后请立即修改密码） |
+| 登录账号 | `admin` / `admin`（首启引导管理员，登录后请立即修改密码） |
 | 示例数据 | 数据库 `smart_site_remote`：44 个模拟指标（覆盖 f64 / i64 / bool / string），1 秒采样 |
 | 免鉴权端点 | `/healthz`、`/api/v1/status`、`/metrics`、`/api/docs` |
 
@@ -285,7 +285,7 @@ WAL 先行 fsync → 段文件 fsync → 才允许释放 WAL；块解析容忍�
 
 | 项 | 地址 |
 | ---- | ---- |
-| **在线体验** | <https://smartsite.top:8081/admin/>（`admin` / `ss-rtdb`，TLS-only） |
+| **在线体验** | <https://smartsite.top:8081/admin/>（`admin` / `admin`，TLS-only） |
 | GitHub | <https://github.com/smartsite-ss/ss-rtdb.git> |
 | Gitee（镜像） | <https://gitee.com/stuhu/ss-rtdb.git> |
 | 网站 | <https://smartsite.top/> |
@@ -308,3 +308,4 @@ WAL 先行 fsync → 段文件 fsync → 才允许释放 WAL；块解析容忍�
 | ---- | ---- | -------- |
 | 2026-10-30 | 由 `docs-e/80-宣传/04-立项逻辑…md` 迁入并编号 12：四条动因、事实梳理表、路线与决策、风险清单（D1~D7）、定位表、边界、取舍小结、商标免责声明；新增在线体验入口 <https://smartsite.top:8081/admin/> 与项目地址；交叉引用改为 docs-o 内部页面 | Hy4-preview |
 | 2026-11-07 | D3 现实状态改为按数据日拆块 + 新容量段的实际实现口径，并列出 `engine.test.ts` / `write-path.test.ts` 的跨日回补回归用例 | Tencent Hunyuan Hy |
+| 2026-12-06 | 在线体验账号更新为 `admin` / `admin`（默认免登录实例开启鉴权后的引导管理员） | Tencent Hunyuan Hy |

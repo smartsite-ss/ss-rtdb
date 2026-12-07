@@ -4,6 +4,7 @@ REM SPDX-License-Identifier: Apache-2.0
 REM https://smartsite.top/
 REM Contact: zkxxa@qq.com, zcwebms@gmail.com
 REM
+REM ./publish-rtdb.bat --tag=v0.2.0 --backend=go --target-os=win  --zip
 REM ============================================================
 REM  ss-rtdb - Package Publisher (modeled after ss-v7 publish-smart-site.bat)
 REM

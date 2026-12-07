@@ -102,13 +102,13 @@ var defaults = Config{
 	QualityStore:    "all",
 	QualityOnReject: "reject",
 
-	AuthEnabled:       true,
+	AuthEnabled:       false,
 	AuthMode:          "token",
 	AuthToken:         "",
 	AuthTokenFile:     "./rtdb.token",
 	AuthUsername:      "admin",
 	AuthBootstrapUser: "admin",
-	AuthBootstrapPass: "ss-rtdb",
+	AuthBootstrapPass: "admin",
 	AuthWriteScope:    true,
 	AuthQueryScope:    true,
 

@@ -134,13 +134,13 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 无需凭据的健康检查：`/healthz`、`/api/v1/status`、`/metrics`（Prometheus）。
 Web 控制台：<http://127.0.0.1:6180/admin/>（需先在 `rtdb-web/` 下 `npm install && npm run build`，见文档 07）。
 
-控制台首次打开即为登录页：首启且用户目录为空时会自动创建默认管理员 `admin` / `ss-rtdb`
-（见文档 02 §6.4），登录后即用其换取 API 令牌；也可以直接调登录端点：
+控制台默认免登录进入（`auth.enabled = false`）；设为 `true` 才显示登录页，此时首启且用户目录为空
+会自动创建默认管理员 `admin` / `admin`（见文档 02 §6.4），登录后即用其换取 API 令牌；也可以直接调登录端点：
 
 ```bash
 curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"ss-rtdb"}'
+  -d '{"username":"admin","password":"admin"}'
 ```
 
 嵌入式用法（形态 A）：
@@ -164,7 +164,7 @@ await rtdb.close();
 | ---- | ----------- |
 | 站点入口 | <https://smartsite.top:8081/>（302 跳转控制台） |
 | Web 控制台 | <https://smartsite.top:8081/admin/> |
-| 登录账号 | `admin` / `ss-rtdb`（首启引导管理员，登录后请立即修改密码） |
+| 登录账号 | `admin` / `admin`（首启引导管理员，登录后请立即修改密码） |
 | 数据浏览 | 数据库 `smart_site_remote`：44 个模拟指标（f64 / i64 / bool / string 四类值型，1 秒采样） |
 | 免鉴权观测端点 | `/healthz`、`/api/v1/status`、`/metrics`（Prometheus） |
 | 接口文档 | `/api/docs`（OpenAPI JSON：`/api/docs/openapi.json`） |
@@ -325,8 +325,8 @@ npm start --workspace @ss/rtdb-server
 # -> rtdb-server started: http://127.0.0.1:6180 (dataDir=./rtdb-data)
 ```
 
-On the first start with authentication enabled (the default) the server generates a token and writes it
-to `./rtdb.token`:
+When authentication is explicitly enabled (`auth.enabled = true`; it is off by default) the server
+generates a token and writes it to `./rtdb.token`:
 
 ```bash
 cat rtdb.token          # Linux / macOS
@@ -348,14 +348,15 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 Credential-free health checks: `/healthz`, `/api/v1/status`, `/metrics` (Prometheus).
 Web console: <http://127.0.0.1:6180/admin/> (`npm install && npm run build` in `rtdb-web/` first, see document 07).
 
-The console opens on the sign-in page: on the first start, when the user directory is empty, the default
-administrator `admin` / `ss-rtdb` is created (see document 02 §6.4). Signing in exchanges those
-credentials for an API token; you can also call the login endpoint directly:
+The console opens without signing in by default (`auth.enabled = false`). Set that switch to `true` to
+require a sign-in; on the first start, when the user directory is empty, the default administrator
+`admin` / `admin` is created (see document 02 §6.4). Signing in exchanges those credentials for an API
+token; you can also call the login endpoint directly:
 
 ```bash
 curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"ss-rtdb"}'
+  -d '{"username":"admin","password":"admin"}'
 ```
 
 Embedded usage (form A):
@@ -380,7 +381,7 @@ without a local installation:
 | ---- | --------------- |
 | Entry point | <https://smartsite.top:8081/> (302 redirect to the console) |
 | Web console | <https://smartsite.top:8081/admin/> |
-| Credentials | `admin` / `ss-rtdb` (bootstrap administrator — change the password right after signing in) |
+| Credentials | `admin` / `admin` (bootstrap administrator — change the password right after signing in) |
 | Sample data | Database `smart_site_remote`: 44 simulated metrics (f64 / i64 / bool / string, 1 s sampling) |
 | No-auth endpoints | `/healthz`, `/api/v1/status`, `/metrics` (Prometheus) |
 | API reference | `/api/docs` (OpenAPI JSON at `/api/docs/openapi.json`) |
@@ -501,3 +502,4 @@ For technical exchange, commercial cooperation or custom development, use any ch
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while the Node SDK stays at `rtdb-node/packages/client-node`; both repository-layout diagrams updated | DeepSeek-V4.1-Flash |
 | 2026-12-05 | The Go SDK moved to `demo/client-go/` as a standalone module (`smartsite.top/ss-rtdb/demo/client-go`, standard library only); `rtdb-go` references it through `require` + `replace ../demo/client-go`, and both repository-layout diagrams were updated | DeepSeek-V4.1-Flash |
 | 2026-12-06 | Console locale set aligned with Smart Scada at 16 (adds Malay and Arabic); the console screenshot captions now say 16 UI languages | DeepSeek-V4.1-Flash |
+| 2026-12-06 | `auth.enabled` now defaults to `false` for a sign-in-free console; when authentication is enabled the bootstrap credentials are `admin` / `admin`. Quick-start, demo credentials and both README sections updated | Tencent Hunyuan Hy |

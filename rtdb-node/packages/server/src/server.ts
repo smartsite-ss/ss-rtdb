@@ -285,7 +285,7 @@ export class RtdbServer {
   /**
    * Create the bootstrap administrator when the user directory is **empty** and authentication is enabled, so a
    * fresh instance can be signed into with a user name + password right away (`auth.bootstrapUsername` /
-   * `auth.bootstrapPassword`, defaults `admin` / `ss-rtdb`). An existing directory is never touched, and an
+   * `auth.bootstrapPassword`, defaults `admin` / `admin`). An existing directory is never touched, and an
    * empty bootstrap user name or password simply disables the bootstrap.
    */
   private ensureBootstrapUser(): void {

@@ -10,8 +10,9 @@
  * console follow the operating-system preference. The choice is persisted in `localStorage`; the theme
  * actually applied is written as `data-theme` on `<html>`, where `styles.css` overrides the design tokens.
  *
- * `system` is a preference, not an attribute: it resolves to `light` or `dark` through
- * `prefers-color-scheme` and keeps tracking OS changes until the operator picks a fixed theme.
+ * Dark is the default for a fresh browser profile. `system` is a preference, not an attribute: it
+ * resolves to `light` or `dark` through `prefers-color-scheme` and keeps tracking OS changes until the
+ * operator picks a fixed theme.
  */
 
 import { ref } from 'vue';
@@ -48,9 +49,10 @@ function isAdminTheme(value: string | null): value is AdminTheme {
   return THEME_OPTIONS.some((option) => option.theme === value);
 }
 
+/** Stored preference, or `dark` on a fresh browser profile */
 function readStoredTheme(): AdminTheme {
   const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  return isAdminTheme(stored) ? stored : 'system';
+  return isAdminTheme(stored) ? stored : 'dark';
 }
 
 /** Current preference; exported as a ref so components can react to it if they need to */

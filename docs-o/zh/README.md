@@ -75,7 +75,7 @@ npm start --workspace @ss/rtdb-server
 # -> rtdb-server started: http://127.0.0.1:6180 (dataDir=./rtdb-data)
 ```
 
-首次启动且开启了鉴权（默认开启）、又未配置令牌时，服务会**自动生成令牌并写入 `./rtdb.token`**
+显式开启鉴权（`auth.enabled = true`，默认为关闭）且未配置令牌时，服务会**自动生成令牌并写入 `./rtdb.token`**
 （权限 `0600`）。读取它：
 
 ```bash
@@ -83,14 +83,15 @@ cat rtdb.token          # Linux / macOS
 type rtdb.token         # Windows cmd
 ```
 
-控制台（`/admin/`）首次打开即为登录页：首启且用户目录为空时会自动创建默认管理员
-`admin` / `ss-rtdb`（见 [02 — 配置](./02-configuration.md) §6.4），登录后即用其换取 API 令牌。
+控制台（`/admin/`）默认免登录进入（`auth.enabled = false`）；把该开关设为 `true` 才显示登录页，
+此时首启且用户目录为空会自动创建默认管理员 `admin` / `admin`
+（见 [02 — 配置](./02-configuration.md) §6.4），登录后即用其换取 API 令牌。
 也可以直接调登录端点（详见 [04 — HTTP API](./04-http-api.md) §7.3）：
 
 ```bash
 curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"ss-rtdb"}'
+  -d '{"username":"admin","password":"admin"}'
 ```
 
 写入两个点（行协议），再读回来：
@@ -189,4 +190,5 @@ Apache License 2.0。每个源文件都带有标准 Apache-2.0 文件头；提�
 | 2026-10-17 | 快速上手补充控制台登录（首启默认管理员 `admin` / `ss-rtdb`）与 `POST /api/v1/auth/login` 示例 | DeepSeek-V4.1-Flash |
 | 2026-10-17 | 文档索引新增 11 — 存储格式与写入路径（细化设计） | GLM-5.3-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-06 | 快速上手改为默认免登录（`auth.enabled = false`），开启鉴权后的默认管理员口令改为 `admin` / `admin` | Tencent Hunyuan Hy |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，`client-node` 留在 `rtdb-node/packages/client-node`；§4 仓库结构同步 | DeepSeek-V4.1-Flash |

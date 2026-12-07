@@ -56,7 +56,7 @@ export const ar: Record<MessageKey, string> = {
   'app.login.busy': 'جارٍ تسجيل الدخول…',
   'app.login.sessionChecking': 'جارٍ التحقق من الجلسة…',
   'app.login.useExisting': 'استخدام رمز موجود بدلًا من ذلك',
-  'app.login.defaultHint': 'ينشئ أول تشغيل المسؤول الافتراضي admin / ss-rtdb.',
+  'app.login.defaultHint': 'ينشئ أول تشغيل المسؤول الافتراضي admin / admin.',
   'app.login.useToken': 'التحقق من الرمز واستخدامه',
   'app.login.tokenHint': 'يمكن لصق الرموز الصادرة من مكان آخر هنا بدلًا من تسجيل الدخول.',
   'app.login.tokenEmpty': 'أدخل رمزًا أولًا.',

@@ -49,7 +49,7 @@ ss-rtdb/            （仓库根目录，或发布包的根目录）
   "quality": { "store": "all", "onReject": "reject" },
 
   "auth": {
-    "enabled": true,
+    "enabled": false,
     "mode": "token",
     "token": "",
     "tokenFile": "./rtdb.token",
@@ -57,7 +57,7 @@ ss-rtdb/            （仓库根目录，或发布包的根目录）
     "password": "",
     "passwordHash": "",
     "bootstrapUsername": "admin",
-    "bootstrapPassword": "ss-rtdb",
+    "bootstrapPassword": "admin",
     "write": true,
     "query": true,
     "usersFile": "",
@@ -107,7 +107,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `archiveBeforeDelete` | `false` | 删除过期日目录前先打包成 `tar.gz`。 |
 | `quality.store` | `all` | 质量落盘阈值：`all`（好/不确定/坏全存）\| `good-uncertain`（丢 Bad）\| `good`（只存 Good）。库级 `{database}/quality.json`（如 `{"store":"good"}`）优先。 |
 | `quality.onReject` | `reject` | 低于阈值时：`reject` 整批拒绝并返回 `400 E_QUALITY_REJECTED`；`drop` 接受请求但丢弃该点，仅计入 `write.qualityDropped`。 |
-| `auth.enabled` | `true` | 鉴权总开关。 |
+| `auth.enabled` | `false` | 鉴权总开关，默认关闭：Web 控制台据此免登录进入 `open access`；设为 `true` 才要求用户名/口令或令牌。非回环监听必须设为 `true`。 |
 | `auth.mode` | `token` | `token` \| `basic` \| `both`。 |
 | `auth.token` | `""` | 静态 Bearer 令牌。留空 → 读取/生成 `auth.tokenFile`。 |
 | `auth.tokenFile` | `./rtdb.token` | 自动生成的令牌存放位置（权限 `0600`）。 |
@@ -115,7 +115,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `auth.password` | `""` | Basic 认证口令（配置中明文；建议用 `passwordHash`）。 |
 | `auth.passwordHash` | `""` | scrypt 哈希 `scrypt$N$r$p$saltHex$hashHex`，由 `auth.hashPassword()` 生成。 |
 | `auth.bootstrapUsername` | `admin` | 首次启动（用户目录为空）时自动创建的默认管理员用户名；置空则关闭引导。 |
-| `auth.bootstrapPassword` | `ss-rtdb` | 上述默认管理员的口令（只以 scrypt 哈希落盘）；置空则关闭引导。 |
+| `auth.bootstrapPassword` | `admin` | 上述默认管理员的口令（只以 scrypt 哈希落盘）；置空则关闭引导。 |
 | `auth.write` | `true` | 写入接口要求凭据。 |
 | `auth.query` | `true` | 查询接口要求凭据。 |
 | `auth.usersFile` | `""` | 用户目录 JSON；留空 = `{dataDir}/rtdb-users.json`。 |
@@ -290,9 +290,9 @@ console.log(hashPassword('your-strong-password'));
 
 ### 6.4 首次启动的默认管理员与登录
 
-`auth.enabled = true`（默认）且用户目录（`rtdb-users.json`）**为空**时，服务启动会创建一名默认管理员：
+`auth.enabled = true`（需显式开启；默认为 `false`，Web 控制台免登录）且用户目录（`rtdb-users.json`）**为空**时，服务启动会创建一名默认管理员：
 
-- 用户名 `admin`、口令 `ss-rtdb`（可用 `auth.bootstrapUsername` / `auth.bootstrapPassword` 覆盖，置空即关闭引导）。
+- 用户名 `admin`、口令 `admin`（可用 `auth.bootstrapUsername` / `auth.bootstrapPassword` 覆盖，置空即关闭引导）。
 - 口令只以 scrypt 哈希落盘，日志会提示“已创建默认管理员”。
 - 引导**只在空目录时生效**：已有用户（或已改过口令）的实例重启不会被重置。
 
@@ -302,7 +302,7 @@ Web 控制台的 **Sign in** 表单走的就是同一条路径：
 ```bash
 curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"ss-rtdb"}'
+  -d '{"username":"admin","password":"admin"}'
 # {"token":"<64 位十六进制>","expiresAt":null,"user":{"username":"admin","role":"admin"}}
 ```
 
@@ -336,3 +336,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-10-18 | 新增 §3「兼容层（`compat.influx`）」12 个配置项说明与 12 个 `RTDB_COMPAT_INFLUX_*` 环境变量（默认开启写入兼容、InfluxQL `read-only`，并说明 tag/field 折叠、precision、跨请求不覆盖等语义） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 新增 `quality.store` / `quality.onReject` 配置项（含库级 `quality.json` 覆盖）与 `RTDB_QUALITY_STORE` / `RTDB_QUALITY_ON_REJECT` 环境变量 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-06 | `auth.enabled` 默认改为 `false`（Web 控制台免登录进入 `open access`），引导管理员口令统一为 `admin` / `admin`；同步配置示例、§3 键表、§6.4 与 Node/Go 内置默认值 | Tencent Hunyuan Hy |

@@ -77,23 +77,24 @@ npm start --workspace @ss/rtdb-server
 # -> rtdb-server started: http://127.0.0.1:6180 (dataDir=./rtdb-data)
 ```
 
-On the first start with authentication enabled (the default) and no token configured, the server
-**generates a token and writes it to `./rtdb.token`** (permissions `0600`). Read it:
+When authentication is explicitly enabled (`auth.enabled = true`, off by default) and no token is
+configured, the server **generates a token and writes it to `./rtdb.token`** (permissions `0600`). Read it:
 
 ```bash
 cat rtdb.token          # Linux / macOS
 type rtdb.token         # Windows cmd
 ```
 
-The console at `/admin/` opens on a sign-in form: a fresh instance creates the default administrator
-`admin` / `ss-rtdb` when the user directory is empty (see
-[02 — Configuration](./02-configuration.md) §6.4) and trades those credentials for an API token. The
-login endpoint can also be called directly (see [04 — HTTP API](./04-http-api.md) §7.3):
+The console at `/admin/` opens without signing in by default (`auth.enabled = false`). Set that switch to
+`true` to require a sign-in form; a fresh instance then creates the default administrator `admin` / `admin`
+when the user directory is empty (see [02 — Configuration](./02-configuration.md) §6.4) and trades those
+credentials for an API token. The login endpoint can also be called directly (see
+[04 — HTTP API](./04-http-api.md) §7.3):
 
 ```bash
 curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"ss-rtdb"}'
+  -d '{"username":"admin","password":"admin"}'
 ```
 
 Write two points (Line Protocol), then read them back:
@@ -190,4 +191,5 @@ Apache License 2.0. Every source file carries the standard Apache-2.0 header; se
 | 2026-10-17 | Quick start: documented console sign-in (default administrator `admin` / `ss-rtdb`) and the `POST /api/v1/auth/login` example | DeepSeek-V4.1-Flash |
 | 2026-10-17 | Documentation index: added 11 — Storage format & write path (detailed design) | GLM-5.3-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-06 | Quick start now describes the default sign-in-free console (`auth.enabled = false`) and the `admin` / `admin` bootstrap credentials when authentication is enabled | Tencent Hunyuan Hy |
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while `client-node` stays at `rtdb-node/packages/client-node`; §4 repository layout updated | DeepSeek-V4.1-Flash |

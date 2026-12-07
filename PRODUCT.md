@@ -46,7 +46,7 @@ SQL / JOINs / transactions, or multi-tenant isolation (today isolation is one da
 
 ## Try it
 
-- Live console: <https://smartsite.top:8081/admin/> (`admin` / `ss-rtdb`)
+- Live console: <https://smartsite.top:8081/admin/> (`admin` / `admin`)
 - Source, documentation and quick start: [README.md](./README.md)
 - Related project: [ss-scada](https://gitee.com/stuhu/ss-scada) — open-source SCADA configuration
   software and industrial data visualisation platform
@@ -56,3 +56,4 @@ SQL / JOINs / transactions, or multi-tenant isolation (today isolation is one da
 | Date | Change | Model |
 | ---- | ------ | ----- |
 | 2026-11-14 | Created the standalone English product introduction (two forms, key capabilities, fit and non-goals, where to try it) | DeepSeek-V4.1-Flash |
+| 2026-12-06 | Live console credentials updated to `admin` / `admin` | Tencent Hunyuan Hy |

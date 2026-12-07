@@ -57,7 +57,7 @@ export const vi: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'Đang xác minh phiên…',
   'app.login.useExisting': 'Dùng token hiện có',
   'app.login.defaultHint':
-    'Lần khởi động đầu tiên tạo quản trị viên mặc định admin / ss-rtdb.',
+    'Lần khởi động đầu tiên tạo quản trị viên mặc định admin / admin.',
   'app.login.useToken': 'Xác minh và dùng token',
   'app.login.tokenHint':
     'Token được cấp ở nơi khác có thể dán vào đây thay vì đăng nhập.',

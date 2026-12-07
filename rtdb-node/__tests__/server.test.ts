@@ -1145,7 +1145,7 @@ interface SessionBody {
 }
 
 describe('server: 登录与会话（auth/login）', () => {
-  it('首启空用户目录自动创建默认管理员 admin/ss-rtdb；登录换令牌后可写可查可管理，登出后令牌失效', async () => {
+  it('creates the default admin/admin on first start and revokes the token after sign-out', async () => {
     const dataDir = nextDataDir();
     const config = loadServerConfig({
       env: {},
@@ -1167,9 +1167,9 @@ describe('server: 登录与会话（auth/login）', () => {
       assert.equal(existsSync(usersFile), true);
       const usersText = readFileSync(usersFile, 'utf8');
       assert.match(usersText, /"username":\s*"admin"/);
-      assert.doesNotMatch(usersText, /ss-rtdb/);
+      assert.doesNotMatch(usersText, /"password"\s*:\s*"admin"/);
 
-      const login = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'ss-rtdb' });
+      const login = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'admin' });
       assert.equal(login.status, 200);
       const body = (await login.json()) as LoginBody;
       assert.equal(body.user.username, 'admin');
@@ -1222,11 +1222,11 @@ describe('server: 登录与会话（auth/login）', () => {
       auth: { enabled: true, mode: 'token', token: TOKEN, tokenFile: join(rootDirectory, 'single-session.token') },
     });
     try {
-      const first = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'ss-rtdb' });
+      const first = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'admin' });
       assert.equal(first.status, 200);
       const firstToken = ((await first.json()) as LoginBody).token;
 
-      const second = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'ss-rtdb' });
+      const second = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'admin' });
       assert.equal(second.status, 200);
       const secondToken = ((await second.json()) as LoginBody).token;
 
@@ -1263,7 +1263,7 @@ describe('server: 登录与会话（auth/login）', () => {
         { Authorization: `Bearer ${secondToken}` },
       );
       assert.equal(issue.status, 201);
-      const third = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'ss-rtdb' });
+      const third = await postJson(baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'admin' });
       assert.equal(third.status, 200);
       const manualSession = await fetch(`${baseUrl}/api/v1/auth/session`, {
         headers: { Authorization: `Bearer ${((await issue.json()) as { token: string }).token}` },
@@ -1283,7 +1283,7 @@ describe('server: 登录与会话（auth/login）', () => {
       assert.equal(wrong.status, 401);
       assert.equal((await readErrorBody(wrong)).error, ERROR_CODE.Auth);
 
-      const ghost = await postJson(baseUrl, '/api/v1/auth/login', { username: 'ghost', password: 'ss-rtdb' });
+      const ghost = await postJson(baseUrl, '/api/v1/auth/login', { username: 'ghost', password: 'admin' });
       assert.equal(ghost.status, 401);
       assert.equal((await readErrorBody(ghost)).error, ERROR_CODE.Auth);
 
@@ -1320,7 +1320,7 @@ describe('server: 登录与会话（auth/login）', () => {
 
     const first = await start();
     try {
-      const login = await postJson(first.baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'ss-rtdb' });
+      const login = await postJson(first.baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'admin' });
       assert.equal(login.status, 200);
       const token = ((await login.json()) as LoginBody).token;
       const changed = await putJson(
@@ -1336,7 +1336,7 @@ describe('server: 登录与会话（auth/login）', () => {
 
     const second = await start();
     try {
-      const withOld = await postJson(second.baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'ss-rtdb' });
+      const withOld = await postJson(second.baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'admin' });
       assert.equal(withOld.status, 401);
       const withNew = await postJson(second.baseUrl, '/api/v1/auth/login', { username: 'admin', password: 'n3w-password' });
       assert.equal(withNew.status, 200);

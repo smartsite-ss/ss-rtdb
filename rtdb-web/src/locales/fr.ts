@@ -57,7 +57,7 @@ export const fr: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'Vérification de la session…',
   'app.login.useExisting': 'Utiliser plutôt un jeton existant',
   'app.login.defaultHint':
-    'Le premier démarrage crée l’administrateur par défaut admin / ss-rtdb.',
+    'Le premier démarrage crée l’administrateur par défaut admin / admin.',
   'app.login.useToken': 'Vérifier et utiliser le jeton',
   'app.login.tokenHint':
     'Les jetons émis ailleurs peuvent être collés ici au lieu de vous connecter.',

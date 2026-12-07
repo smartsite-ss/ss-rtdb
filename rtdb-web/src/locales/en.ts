@@ -55,7 +55,7 @@ export const en = {
   'app.login.busy': 'Signing in…',
   'app.login.sessionChecking': 'Verifying session…',
   'app.login.useExisting': 'Use an existing token instead',
-  'app.login.defaultHint': 'First start creates the default administrator admin / ss-rtdb.',
+  'app.login.defaultHint': 'First start creates the default administrator admin / admin.',
   'app.login.useToken': 'Verify and use token',
   'app.login.tokenHint': 'Tokens issued elsewhere can be pasted here instead of signing in.',
   'app.login.tokenEmpty': 'Enter a token first.',

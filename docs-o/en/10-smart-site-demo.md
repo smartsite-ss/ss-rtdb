@@ -321,7 +321,7 @@ bin\demo-smart-site.bat dry --points-per-tick 5000
   `--verify`). The database can be overridden with `RTDB_REMOTE_DB`.
   Token precedence: `--token` → `RTDB_TOKEN` → `bin\rtdb.remote.token` (`*.token` is gitignored) →
   a **`role=write`, non-expiring `demo-remote` token** minted after signing in with
-  `RTDB_DEMO_USER` / `RTDB_DEMO_PASSWORD` (default `admin` / `ss-rtdb`), then cached in
+  `RTDB_DEMO_USER` / `RTDB_DEMO_PASSWORD` (default `admin` / `admin`), then cached in
   `bin\rtdb.remote.token` for later runs. A `console login` token is deliberately not reused: it is
   single-session, so any concurrent admin sign-in (browser console, another script) revokes it and a
   long run starts failing with `401 E_AUTH` midway; `demo-remote` tokens are unaffected. Delete the
@@ -436,3 +436,4 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | 2026-10-18 | §3.5: `remote` now mints a `role=write`, non-expiring `demo-remote` token after signing in and caches it in `bin\rtdb.remote.token`. The `console login` token is single-session and was revoked by any concurrent admin sign-in, which aborted a 60 s run at ~50 s with `401 E_AUTH` (observed). Retry delay now uses `ping` instead of `timeout`, which aborts when stdin is redirected | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while `client-node` stays at `rtdb-node/packages/client-node`; runtime data moved to `demo/data`, the wrappers run from the repository root, a relative client `tokenFile` resolves against the config file directory, and this page's paths were updated | DeepSeek-V4.1-Flash |
+| 2026-12-06 | The `remote` sign-in fallback default is now `admin` / `admin`, matching the server bootstrap administrator and the published packages | Tencent Hunyuan Hy |

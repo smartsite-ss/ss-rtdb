@@ -182,7 +182,7 @@ export const SERVER_CONFIG_DEFAULTS: ServerConfig = {
   archiveBeforeDelete: false,
   quality: { store: 'all', onReject: 'reject' },
   auth: {
-    enabled: true,
+    enabled: false,
     mode: 'token',
     token: '',
     tokenFile: './rtdb.token',
@@ -190,7 +190,7 @@ export const SERVER_CONFIG_DEFAULTS: ServerConfig = {
     password: '',
     passwordHash: '',
     bootstrapUsername: 'admin',
-    bootstrapPassword: 'ss-rtdb',
+    bootstrapPassword: 'admin',
     write: true,
     query: true,
     usersFile: '',

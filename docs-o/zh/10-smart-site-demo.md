@@ -300,7 +300,7 @@ bin\demo-smart-site.bat dry --points-per-tick 5000
   额外参数里出现 `--duration` / `--rate` / `--points-per-tick` / `--total-points` / `--once` /
   `--dry-run` / `--list` 时不再自动补 `--once`（持续写入仍然带 `--verify`）。令牌优先级：
   命令行 `--token` → `RTDB_TOKEN` → `bin\rtdb.remote.token`（`*.token` 已 gitignore）→ 用
-  `RTDB_DEMO_USER` / `RTDB_DEMO_PASSWORD`（默认 `admin` / `ss-rtdb`）登录后**铸造一个
+  `RTDB_DEMO_USER` / `RTDB_DEMO_PASSWORD`（默认 `admin` / `admin`）登录后**铸造一个
   `role=write`、无过期的 `demo-remote` 令牌**，并写入 `bin\rtdb.remote.token` 供后续复用。
   不直接用登录令牌的原因：`console login` 是单会话语义，期间任何一次 admin 登录（浏览器
   控制台、另一次脚本运行）都会吊销它，长跑会在中途开始 `401 E_AUTH`；`demo-remote` 令牌
@@ -414,3 +414,4 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last" \
 | 2026-10-18 | §3.5 `remote` 的令牌策略改为“登录后铸造 `role=write` 无过期的 `demo-remote` 令牌并缓存到 `bin\rtdb.remote.token`”：`console login` 令牌是单会话语义，长跑期间任何 admin 登录都会把它吊销并导致中途 `401 E_AUTH`（实测 60 s 跑至第 50 s 崩溃）；同时把重试等待从 `timeout` 改为 `ping`（stdin 重定向时 `timeout` 直接退出） | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，`client-node` 留在 `rtdb-node/packages/client-node`；`data` 目录改为 `demo/data`，包装脚本改从仓库根运行，客户端 `tokenFile` 相对路径按配置文件目录解析；本页路径同步 | DeepSeek-V4.1-Flash |
+| 2026-12-06 | `remote` 登录回退的默认口令更新为 `admin` / `admin`，与服务端引导管理员及发布包凭据一致 | Tencent Hunyuan Hy |

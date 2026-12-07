@@ -15,9 +15,11 @@ Base path: `/api/v1`. Default bind: `http://127.0.0.1:6180`.
 The token may be the static `auth.token` / auto-generated `rtdb.token` (always role `admin`) or an API
 token issued through `/api/v1/admin/tokens` (role = the token's role).
 
-Without a token, exchange a **user name + password** for one via `POST /api/v1/auth/login` (see §7.3).
-A fresh instance creates the default administrator `admin` / `ss-rtdb` (override with
-`auth.bootstrapUsername` / `auth.bootstrapPassword`, see [02 — Configuration](./02-configuration.md) §6.4).
+With the default `auth.enabled = false`, a local instance accepts data-plane and console requests without
+a token. When authentication is enabled, exchange a **user name + password** for one via
+`POST /api/v1/auth/login` (see §7.3). A fresh instance creates the default administrator `admin` / `admin`
+(override with `auth.bootstrapUsername` / `auth.bootstrapPassword`, see
+[02 — Configuration](./02-configuration.md) §6.4).
 
 ### Scopes and roles
 
@@ -547,7 +549,7 @@ token (the plaintext is returned once, then sent as a bearer token).
 ```bash
 curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"ss-rtdb"}'
+  -d '{"username":"admin","password":"admin"}'
 # {"token":"<64 hex chars>","expiresAt":null,"user":{"username":"admin","role":"admin"}}
 ```
 
@@ -805,3 +807,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-10-18 | New §4.2.1 **`POST /api/v1/query/last-batch`**: 1…1000 metric names in one round trip, response echoes the request order, unknown names yield `"point": null`; empty/non-string list `400 E_INVALID_POINT`, over 1000 names `413 E_BATCH_TOO_LARGE` | Step-5-Preview |
 | 2026-10-18 | §8 `/api/v1/status` gains `cpu` / `memory` (process CPU usage, resident memory, memory and heap usage); `/metrics` gains the `rtdb_process_*` families | DeepSeek-V4.1-Flash |
 | 2026-10-18 | Quality flags opened up: §3.2 `quality`/`q` documented as a u8 bit field with the `quality.store` / `quality.onReject` behavior; error table gains `E_QUALITY_REJECTED` (400); §4.5 documents `queryAt` quality propagation; §8 `status.write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
+| 2026-12-06 | Documented that `auth.enabled` defaults to `false` so a local instance needs no token; when authentication is enabled the bootstrap administrator is `admin` / `admin`, with the §7.3 login example updated | Tencent Hunyuan Hy |

@@ -57,7 +57,7 @@ export const ko: Record<MessageKey, string> = {
   'app.login.sessionChecking': '세션 확인 중…',
   'app.login.useExisting': '기존 토큰 사용',
   'app.login.defaultHint':
-    '첫 실행 시 기본 관리자 admin / ss-rtdb 이(가) 생성됩니다.',
+    '첫 실행 시 기본 관리자 admin / admin 이(가) 생성됩니다.',
   'app.login.useToken': '토큰 확인 및 사용',
   'app.login.tokenHint':
     '다른 곳에서 발급한 토큰을 로그인 대신 여기에 붙여넣을 수 있습니다.',

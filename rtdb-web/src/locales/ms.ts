@@ -56,7 +56,7 @@ export const ms: Record<MessageKey, string> = {
   'app.login.busy': 'Sedang log masuk…',
   'app.login.sessionChecking': 'Mengesahkan sesi…',
   'app.login.useExisting': 'Guna token sedia ada',
-  'app.login.defaultHint': 'Permulaan pertama mencipta pentadbir lalai admin / ss-rtdb.',
+  'app.login.defaultHint': 'Permulaan pertama mencipta pentadbir lalai admin / admin.',
   'app.login.useToken': 'Sahkan dan guna token',
   'app.login.tokenHint': 'Token yang dikeluarkan di tempat lain boleh ditampal di sini sebagai ganti log masuk.',
   'app.login.tokenEmpty': 'Masukkan token dahulu.',

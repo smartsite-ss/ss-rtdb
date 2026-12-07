@@ -57,7 +57,7 @@ export const ja: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'セッションを確認中…',
   'app.login.useExisting': '既存のトークンを使用する',
   'app.login.defaultHint':
-    '初回起動時に既定の管理者 admin / ss-rtdb が作成されます。',
+    '初回起動時に既定の管理者 admin / admin が作成されます。',
   'app.login.useToken': 'トークンを確認して使用',
   'app.login.tokenHint':
     '他の場所で発行したトークンを、サインインの代わりにここへ貼り付けられます。',

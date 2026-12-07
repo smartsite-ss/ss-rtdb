@@ -49,7 +49,8 @@ server listens for single keypresses:
 
 ### First-run token
 
-With `auth.enabled = true` (default) and `auth.token` empty, the server reads `auth.tokenFile`
+With `auth.enabled = true` (must be enabled explicitly; the default `false` lets the console sign in
+without credentials) and `auth.token` empty, the server reads `auth.tokenFile`
 (default `./rtdb.token`) or generates a 64-hex-character token, writes it there with mode `0600`, and
 logs a `WARN` naming the file. Store it immediately — every write/query needs it.
 
@@ -351,3 +352,4 @@ systemctl start ss-rtdb
 | 2026-10-18 | §2.4 `status` output gains `cpu.percent`, `cpu.systemPercent`, `memory.rssMb`, `memory.systemPercent` and `memory.heapPercent`, with the single-core vs machine-share wording | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §2.4 `status` output gains `write.qualityDropped` (points discarded by the quality store policy) | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-06 | "First-run token" now applies only when `auth.enabled = true` is explicitly set (off by default, so the console signs in without credentials) | Tencent Hunyuan Hy |

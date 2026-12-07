@@ -99,8 +99,8 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "default": true,
-          "description": "Master authentication switch. GET /healthz, GET /api/v1/status, GET /metrics and the console assets stay public."
+          "default": false,
+          "description": "Master authentication switch. Off by default so the console enters open access and skips sign-in; GET /healthz, GET /api/v1/status, GET /metrics and the console assets stay public. A non-loopback listener must set this to true."
         },
         "mode": {
           "type": "string",
@@ -143,7 +143,7 @@
         },
         "bootstrapPassword": {
           "type": "string",
-          "default": "ss-rtdb",
+          "default": "admin",
           "x-secret": true,
           "description": "Password of the bootstrap administrator; hashed on creation, never stored in plaintext."
         },

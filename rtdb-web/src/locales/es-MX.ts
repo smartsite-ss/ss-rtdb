@@ -57,7 +57,7 @@ export const esMX: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'Verificando la sesión…',
   'app.login.useExisting': 'Usar un token existente en su lugar',
   'app.login.defaultHint':
-    'El primer arranque crea el administrador predeterminado admin / ss-rtdb.',
+    'El primer arranque crea el administrador predeterminado admin / admin.',
   'app.login.useToken': 'Verificar y usar token',
   'app.login.tokenHint':
     'Los tokens emitidos en otro lugar se pueden pegar aquí en lugar de iniciar sesión.',

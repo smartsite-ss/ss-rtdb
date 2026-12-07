@@ -57,7 +57,7 @@ export const id: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'Memverifikasi sesi…',
   'app.login.useExisting': 'Gunakan token yang ada',
   'app.login.defaultHint':
-    'Start pertama membuat administrator default admin / ss-rtdb.',
+    'Start pertama membuat administrator default admin / admin.',
   'app.login.useToken': 'Verifikasi dan gunakan token',
   'app.login.tokenHint':
     'Token yang diterbitkan di tempat lain dapat ditempel di sini alih-alih masuk.',

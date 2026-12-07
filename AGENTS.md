@@ -323,11 +323,11 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 
 ## 10. 运行时注意事项
 
-- 服务默认监听 `127.0.0.1:6180`，数据根默认 `./rtdb-data`（相对启动目录），
-  首次启动会生成令牌文件 `./rtdb.token`（`0600`，所有写入/查询都需要它）。
+- 服务默认监听 `127.0.0.1:6180`，数据根默认 `./rtdb-data`（相对启动目录）。
+  显式开启鉴权后首次启动才会生成令牌文件 `./rtdb.token`（`0600`，所有写入/查询都需要它）。
 - 运行期配置文件：工作目录下的 `conf/rtdb-server.json` 存在时**自动加载**（仓库与发布包都自带，
   内容即内置默认值，可直接改）；`RTDB_CONFIG` / `--config` 指定其他文件时**取代**它而非叠加。
-- `auth.enabled` 默认开启；非回环监听必须保持鉴权开启，否则启动失败（`E_AUTH`）。
+- `auth.enabled` 默认关闭（Web 控制台据此免登录进入 `open access`）；非回环监听必须显式开启鉴权，否则启动失败（`E_AUTH`）。开启鉴权时首启引导管理员为 `admin` / `admin`。
 - 无需鉴权的观测端点：`GET /healthz`、`GET /api/v1/status`、`GET /metrics`（Prometheus）。
 - Web 控制台在 `/admin/`（结尾斜杠必需；根路径 `/` 会 302 跳转过去），需先在 `rtdb-web/` 下
   执行 `npm run build`（产物 `rtdb-web/dist/`），否则返回 404。
@@ -378,3 +378,4 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-05 | 细化 §2「API 契约元数据同步 / 校验」说明：明确 `spec/api/**` 为唯一可改位置、副本为生成产物禁止手改、`sync → check` 的先后顺序与两端副本路径；§8 提交前检查加入 `npm run check:api-contracts`，并要求改动 `spec/api/**` 后先同步再校验 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Go SDK 迁至仓库根 `demo/client-go/` 并成为独立模块 `smartsite.top/ss-rtdb/demo/client-go`（仅标准库）：`rtdb-go/go.mod` 增加 `require` + `replace ../demo/client-go`，`internal/cli` 导入路径同步；§2 新增 Go SDK 测试命令、§3 布局与 §6 测试说明更新 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，Node SDK 留在 `rtdb-node/packages/client-node`（`rtdbctl` 源码级导入）；`workspaces` 收窄为 `packages/*`，`data` 改为 `demo/data`；§2 Python SDK 路径、§3 布局、§4 文件头自检、§10 忽略清单与两个 `bin` 演示脚本同步 | DeepSeek-V4.1-Flash |
+| 2026-12-06 | §10 同步 `auth.enabled` 默认关闭（Web 免登录）与开启鉴权时的 `admin` / `admin` 引导账号；Node/Go 内置默认值、运行期配置、schema、登录表单与 16 种语言提示一并调整 | Tencent Hunyuan Hy |

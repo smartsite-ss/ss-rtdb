@@ -40,10 +40,11 @@ Default configuration already enables it:
 - Open <http://127.0.0.1:6180/admin/> — **the trailing slash matters**; `/admin` 301-redirects to
   `/admin/` so the relative asset URLs resolve. Visiting the bare origin `/` **302-redirects to
   `/admin/`** (the root path still returns 404 when `admin.enabled=false`).
-- The console opens on a **full-screen sign-in page**; the workspace (sidebar + top bar + panel) is only
-  mounted after a successful sign-in, like any ordinary admin system. With `auth.enabled = true` (the
-  default) enter a user name + password (`POST /api/v1/auth/login` trades them for an API token). A fresh
-  instance creates the default administrator `admin` / `ss-rtdb` (see
+- The console opens **without signing in** by default: `auth.enabled = false` (the authentication switch in
+  the server configuration) makes anonymous `GET /api/v1/auth/session` resolve an identity, so the workspace
+  appears directly. Set `auth.enabled = true` to require a full-screen sign-in page; a user name + password
+  are then traded for an API token through `POST /api/v1/auth/login`.
+- With authentication enabled, a fresh instance creates the default administrator `admin` / `admin` (see
   [02 — Configuration](./02-configuration.md) §6.4); the form is pre-filled with both, so a first sign-in
   is one click.
 - The form also carries the **server address** (empty = the origin that served the page, bundled form).
@@ -55,10 +56,10 @@ Default configuration already enables it:
   the sign-in form).
 - No separate authentication layer: the console calls the same REST API and sends that token with each
   request, with exactly the same scopes.
-- When the instance explicitly disables authentication (`auth.enabled = false`), an anonymous
-  `GET /api/v1/auth/session` already resolves the identity, so the console enters the workspace **without
-  signing in** (the sidebar labels it `open access`) instead of dead-ending on a sign-in page that can
-  never succeed.
+- With authentication disabled (the default `auth.enabled = false`), an anonymous
+  `GET /api/v1/auth/session` resolves the identity, so the console enters the workspace **without signing
+  in** (the sidebar labels it `open access`) instead of dead-ending on a sign-in page that can never
+  succeed. An instance with `auth.enabled = true` requires a sign-in.
 
 To disable it (for example when you deploy the standalone form instead):
 
@@ -177,16 +178,17 @@ matches the Smart Scada palette switcher:
 
 | Theme | `data-theme` | Notes |
 | ----- | ------------ | ----- |
-| Follow system (default) | resolves to `light` / `dark` | Reads `prefers-color-scheme` and follows OS changes |
-| Light | `light` | The console's default light palette |
-| Dark | `dark` | Dark surfaces and a dark sign-in card |
+| Follow system | resolves to `light` / `dark` | Reads `prefers-color-scheme` and follows OS changes |
+| Light | `light` | The console's light palette |
+| Dark (default) | `dark` | Dark surfaces and a dark sign-in card; used on a fresh browser profile |
 | Classic | `classic` | Smart Scada's flat light skin (grey canvas, `#2196F3` accent, 4px radii) |
 | Enterprise Blue | `enterprise-blue` | Pale blue canvas with deep-blue text and accent |
 
 - The theme is written as `data-theme` on `<html>`; `styles.css` overrides the same set of CSS tokens per
   theme, so components only consume variables and never know which skin is active.
-- The choice is persisted in `localStorage` under `rtdbAdminTheme` and survives a reload. "Follow system"
-  stores only the preference; the applied attribute is `light` or `dark`.
+- **Dark is the default theme.** The choice is persisted in `localStorage` under `rtdbAdminTheme` and
+  survives a reload. "Follow system" stores only the preference; the applied attribute is `light` or
+  `dark`.
 - Theme and language are independent and can be combined freely; the sidebar stays a dark rail in every
   theme.
 
@@ -198,7 +200,7 @@ matches the Smart Scada palette switcher:
 | Page loads but assets 404 | Opened `/admin` without the trailing slash from a custom proxy | Use `/admin/`; keep the 301 redirect |
 | Root `/` returns `E_NOT_FOUND: Unregistered route: /` | Older server without the root redirect, or `admin.enabled=false` | Upgrade to a build with the root redirect; with the bundled console disabled, open `/admin/` and serve your own static site |
 | Console shows `E_AUTH` / `401` | Not signed in, token expired, or anonymous access to a protected endpoint | Sign in; paste a valid token; check `rtdb.token` |
-| Sign-in returns `401 E_AUTH` | Wrong user name / password, or the instance has a non-empty user directory without that user | Use `admin` / `ss-rtdb` on a fresh instance, otherwise the credentials your operator provisioned |
+| Sign-in returns `401 E_AUTH` | Wrong user name / password, or the instance has a non-empty user directory without that user | Use `admin` / `admin` on a fresh instance, otherwise the credentials your operator provisioned |
 | Default administrator password forgotten | Only the scrypt hash is stored, so it cannot be recovered | Change it with an admin token (`PUT /api/v1/admin/users/admin`), or stop the server, delete `rtdb-users.json` and restart (an empty directory recreates the default administrator) |
 | Standalone console cannot reach the API | CORS disabled, or the origin is not allow-listed | Set `cors.allowedOrigins` and restart |
 | Access control panel returns 403 | Token role is not `admin` | Issue an `admin`-role token |
@@ -249,4 +251,6 @@ matches the Smart Scada palette switcher:
 | 2026-11-14 | Locale set expanded to 14 (Simplified/Traditional Chinese, English, Japanese, Korean, Thai, German, French, Russian, Brazilian Portuguese, Indonesian, Vietnamese, Mexican Spanish, Turkish); the toggle button became a dropdown picker whose trigger shows the active code; §5 "Languages" rewritten as a locale / code / dictionary table | DeepSeek-V4.1-Flash |
 | 2026-12-06 | Locale set aligned with Smart Scada at 16 (adds Malay `ms` and Arabic `ar`); Arabic typography (font stack, letter-spacing reset) and local RTL bidi isolation added while the shell stays LTR | DeepSeek-V4.1-Flash |
 | 2026-12-06 | Added the theme switcher (Follow system / Light / Dark / Classic / Enterprise Blue) to the top bar and sign-in page; `styles.css` now overrides design tokens per `data-theme`, with a new §6 "Interface themes" and renumbered sections | DeepSeek-V4.1-Flash |
+| 2026-12-07 | Dark is now the default theme: a fresh browser profile applies `dark`, while an explicit user choice is still persisted | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
+| 2026-12-06 | `auth.enabled` now defaults to `false`, so the console starts in `open access` without signing in; when authentication is enabled the bootstrap administrator is `admin` / `admin`, and the sign-in form plus all 16 locale hints were updated | Tencent Hunyuan Hy |

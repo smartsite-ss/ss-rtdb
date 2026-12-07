@@ -12,7 +12,7 @@
   },
 
   "auth": {
-    "enabled": true,
+    "enabled": false,
     "mode": "token",
     "token": "",
     "tokenFile": "./rtdb.token",
@@ -20,7 +20,7 @@
     "password": "",
     "passwordHash": "",
     "bootstrapUsername": "admin",
-    "bootstrapPassword": "ss-rtdb",
+    "bootstrapPassword": "admin",
     "write": true,
     "query": true,
     "usersFile": "",

@@ -57,7 +57,7 @@ export const ptBR: Record<MessageKey, string> = {
   'app.login.sessionChecking': 'Verificando a sessão…',
   'app.login.useExisting': 'Usar um token existente',
   'app.login.defaultHint':
-    'A primeira inicialização cria o administrador padrão admin / ss-rtdb.',
+    'A primeira inicialização cria o administrador padrão admin / admin.',
   'app.login.useToken': 'Verificar e usar token',
   'app.login.tokenHint':
     'Tokens emitidos em outro lugar podem ser colados aqui em vez de entrar.',

@@ -15,8 +15,9 @@
 令牌可以是静态 `auth.token` / 自动生成的 `rtdb.token`（角色恒为 `admin`），
 也可以是通过 `/api/v1/admin/tokens` 签发的 API 令牌（角色 = 该令牌的角色）。
 
-没有令牌时，可用**用户名 + 口令**换取一个（`POST /api/v1/auth/login`，见 §7.3）。
-首次启动的服务会自动创建默认管理员 `admin` / `ss-rtdb`（可用 `auth.bootstrapUsername` /
+默认 `auth.enabled = false` 时，本机实例无需令牌即可调用数据面与控制台接口。
+开启鉴权后，可用**用户名 + 口令**换取令牌（`POST /api/v1/auth/login`，见 §7.3）；
+首次启动的服务会自动创建默认管理员 `admin` / `admin`（可用 `auth.bootstrapUsername` /
 `auth.bootstrapPassword` 覆盖，见 [02 — 配置](./02-configuration.md) §6.4）。
 
 ### 权限域与角色
@@ -522,7 +523,7 @@ curl -X DELETE "http://127.0.0.1:6180/api/v1/admin/tokens/<tokenId>" \
 ```bash
 curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"ss-rtdb"}'
+  -d '{"username":"admin","password":"admin"}'
 # {"token":"<64 位十六进制>","expiresAt":null,"user":{"username":"admin","role":"admin"}}
 ```
 
@@ -763,3 +764,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 
 | 2026-10-18 | §8 `/api/v1/status` 新增 `cpu` / `memory` 段（进程 CPU 占用率、常驻内存、内存与堆占用率），`/metrics` 新增 `rtdb_process_*` 进程资源指标族 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 质量位开放：§3.2 `quality`/`q` 说明改为 u8 位域并注明 `quality.store` / `quality.onReject` 行为；错误码表新增 `E_QUALITY_REJECTED`（400）；§4.5 补充 `queryAt` 的 `q` 传播规则；§8 `status.write` 增加 `qualityDropped` | DeepSeek-V4.1-Flash |
+| 2026-12-06 | 明确 `auth.enabled` 默认 `false`，本机实例默认免令牌；开启鉴权后的引导管理员口令改为 `admin` / `admin`，§7.3 登录示例同步 | Tencent Hunyuan Hy |

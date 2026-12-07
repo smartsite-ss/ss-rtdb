@@ -45,7 +45,7 @@ rtdb-server started: http://127.0.0.1:6180 (dataDir=./rtdb-data)
 
 ### 首次运行令牌
 
-当 `auth.enabled = true`（默认）且 `auth.token` 为空时，服务会读取 `auth.tokenFile`
+当 `auth.enabled = true`（需显式开启；默认为 `false`，控制台免登录）且 `auth.token` 为空时，服务会读取 `auth.tokenFile`
 （默认 `./rtdb.token`）；若不存在则生成一个 64 位十六进制令牌，以 `0600` 权限写入该文件，
 并打印 `WARN` 日志指明文件路径。请立即妥善保存 —— 所有写入和查询都需要它。
 
@@ -343,3 +343,4 @@ systemctl start ss-rtdb
 | 2026-10-18 | §2.4 `status` 输出新增 `cpu.percent`、`cpu.systemPercent`、`memory.rssMb`、`memory.systemPercent`、`memory.heapPercent`，并补充单核百分比与整机占比的口径说明 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §2.4 `status` 输出新增 `write.qualityDropped`（质量落盘策略丢弃的点数） | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-06 | 「首次运行令牌」改为显式开启 `auth.enabled = true` 才适用（默认关闭、控制台免登录） | Tencent Hunyuan Hy |
