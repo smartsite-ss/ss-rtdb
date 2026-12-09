@@ -117,6 +117,7 @@ describe('server: 生命周期与 status', () => {
       uptimeMs: number;
       databases: number;
       metrics: number;
+      build: { backend: string; version: string; builtAt: string | null };
       write: { pointsPerSec: number; buffered: number; duplicates: number; tagsIgnored: number };
       wal: { pendingBytes: number; outstandingBatches: number };
       segments: { openFiles: number };
@@ -130,6 +131,11 @@ describe('server: 生命周期与 status', () => {
     assert.equal(typeof body.wal.pendingBytes, 'number');
     assert.equal(typeof body.segments.openFiles, 'number');
     assert.equal(typeof body.cache.blocks, 'number');
+
+    // Runtime identity for the console: backend / version / release date.
+    assert.equal(body.build.backend, 'node');
+    assert.ok(body.build.version.length > 0);
+    assert.ok(body.build.builtAt === null || typeof body.build.builtAt === 'string');
 
     await server.stop();
     assert.equal(server.address, null);

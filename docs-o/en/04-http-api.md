@@ -590,6 +590,7 @@ curl http://127.0.0.1:6180/metrics      # Prometheus text exposition
   "uptimeMs": 12345,
   "databases": 2,
   "metrics": 1204,
+  "build":  { "backend": "go", "version": "v0.2.3", "builtAt": "2026-12-09T14:16:43.610Z" },
   "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "qualityDropped": 0, "tagsIgnored": 0 },
   "wal":    { "pendingBytes": 0, "outstandingBatches": 0, "pendingPoints": 0, "lastFsyncMs": 1760691600000 },
   "segments": { "openFiles": 3, "bytesToday": 610000000 },
@@ -606,6 +607,18 @@ curl http://127.0.0.1:6180/metrics      # Prometheus text exposition
                           "unmappedMetrics": 0, "cardinalityWarn": false } }
 }
 ```
+
+`build` identifies the process behind the endpoint, so an operator can tell the two runtimes apart and see
+which package is deployed:
+
+- `build.backend` is `node` (rtdb-node) or `go` (rtdb-go); both serve the same contract.
+- `build.version` is the release tag recorded by the packaging pipeline (`bin\publish-rtdb.bat`), for
+  example `v0.2.3`; a process started straight from a source tree reports the product version instead.
+- `build.builtAt` is the ISO-8601 build timestamp of that package, or `null` when the run carries no
+  packaged metadata. `RTDB_BUILD_VERSION` / `RTDB_BUILD_DATE` override both values at start-up.
+
+`GET /health` reports the same version without the leading `v` (`0.2.3`), which keeps the InfluxDB-shaped
+probe stable for Grafana / Telegraf.
 
 `cpu` / `memory` describe **this process** (not the whole machine):
 
@@ -808,3 +821,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-10-18 | §8 `/api/v1/status` gains `cpu` / `memory` (process CPU usage, resident memory, memory and heap usage); `/metrics` gains the `rtdb_process_*` families | DeepSeek-V4.1-Flash |
 | 2026-10-18 | Quality flags opened up: §3.2 `quality`/`q` documented as a u8 bit field with the `quality.store` / `quality.onReject` behavior; error table gains `E_QUALITY_REJECTED` (400); §4.5 documents `queryAt` quality propagation; §8 `status.write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-06 | Documented that `auth.enabled` defaults to `false` so a local instance needs no token; when authentication is enabled the bootstrap administrator is `admin` / `admin`, with the §7.3 login example updated | Tencent Hunyuan Hy |
+| 2026-12-09 | §8 `GET /api/v1/status` gains `build` (`backend` / `version` / `builtAt`) so clients can identify the runtime and the deployed release; `GET /health` reports the same version without the leading `v`; `spec/http/status.schema.json` and the packaged API-docs summary updated | DeepSeek-V4.1-Flash |

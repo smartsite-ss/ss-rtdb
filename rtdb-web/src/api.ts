@@ -88,6 +88,8 @@ export interface RtdbStatusReport {
   uptimeMs: number;
   databases: number;
   metrics: number;
+  /** Runtime identity; absent on servers built before the build block landed */
+  build?: { backend: string; version: string; builtAt: string | null };
   write: {
     pointsPerSec: number;
     buffered: number;

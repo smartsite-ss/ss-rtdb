@@ -19,8 +19,11 @@
  * URLs emitted by the `base: './'` build keep resolving correctly.
  */
 
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RtdbAdminApiClient, RtdbAdminApiError } from './api';
+import type { RtdbStatusReport } from './api';
+import { backendDisplayName, buildDateMillis } from './build-info';
+import { formatDateTime, localDayString } from './format';
 import { loadAdminSettings, normalizeApiBaseUrl, saveAdminSettings } from './settings';
 import type { AdminSettings } from './settings';
 import { describeError } from './async';
@@ -91,6 +94,8 @@ const loginBaseUrl = ref(appliedSettings.value.apiBaseUrl);
 
 const activeTab = ref<AdminTabId>('status');
 const sessionUser = ref<{ username: string; role: string } | null>(null);
+/** Runtime identity of the targeted server (`build` of GET /api/v1/status), shown as a top-bar badge */
+const buildInfo = ref<NonNullable<RtdbStatusReport['build']> | null>(null);
 /**
  * Instance with `auth.enabled=false` answers `GET /api/v1/auth/session` without a token; the console then
  * runs in open-access mode instead of dead-ending on a sign-in page that can never succeed (no users).
@@ -127,6 +132,44 @@ const userInitial = computed(() => (sessionUser.value?.username ?? '?').slice(0,
  * the bundled form resolves relatively and a standalone console points at its remote instance.
  */
 const apiDocsUrl = computed(() => `${normalizeApiBaseUrl(appliedSettings.value.apiBaseUrl)}/api/docs`);
+
+/**
+ * Compact identity badge (`Go · v0.2.2 · 2026-12-09`) so the operator can tell which backend serves the
+ * console and which package is deployed without opening the status page.
+ */
+const buildBadge = computed(() => {
+  const info = buildInfo.value;
+  if (info === null) return null;
+  const millis = buildDateMillis(info.builtAt);
+  return {
+    backend: backendDisplayName(info.backend) || info.backend,
+    version: info.version,
+    date: millis === null ? t('status.notYet') : localDayString(millis),
+    fullDate: millis === null ? '' : formatDateTime(millis),
+  };
+});
+const buildBadgeText = computed(() => {
+  const badge = buildBadge.value;
+  return badge === null ? '' : `${badge.backend} · ${badge.version} · ${badge.date}`;
+});
+const buildBadgeTitle = computed(() => {
+  const badge = buildBadge.value;
+  if (badge === null) return '';
+  return t('status.build.badgeTitle', {
+    backend: badge.backend,
+    version: badge.version,
+    date: badge.fullDate.length > 0 ? badge.fullDate : badge.date,
+  });
+});
+
+/** Fetch the runtime identity once per connection; a failure only leaves the badge hidden. */
+async function loadBuildInfo(): Promise<void> {
+  try {
+    buildInfo.value = (await client.value.getStatus()).build ?? null;
+  } catch {
+    buildInfo.value = null;
+  }
+}
 
 /** Companion SCADA console on the same site; the top bar keeps a prominent jump to it */
 const SMART_SCADA_URL = 'http://smartsite.top:8080';
@@ -290,15 +333,22 @@ onMounted(async () => {
         const session = await client.value.getSession();
         sessionUser.value = session.user;
         openAccess.value = true;
+        void loadBuildInfo();
       } catch {
         // Authentication is required: the sign-in page is the correct destination.
       }
       return;
     }
     await verifySession();
+    void loadBuildInfo();
   } finally {
     sessionChecked.value = true;
   }
+});
+
+/** A new connection (sign-in, saved token, edited base URL) re-reads the identity of that server. */
+watch(client, () => {
+  if (isSignedIn.value) void loadBuildInfo();
 });
 
 onUnmounted(() => {
@@ -374,6 +424,9 @@ onUnmounted(() => {
           <p>{{ t('app.subtitle') }}</p>
         </div>
         <div class="topbar-tools">
+          <span v-if="buildBadgeText.length > 0" class="build-badge" :title="buildBadgeTitle">
+            {{ buildBadgeText }}
+          </span>
           <a
             class="scada-jump"
             :href="SMART_SCADA_URL"

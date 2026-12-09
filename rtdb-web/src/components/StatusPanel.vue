@@ -17,7 +17,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { RtdbAdminApiClient, RtdbStatusReport } from '../api';
 import { useAsyncAction } from '../async';
-import { formatBytes, formatDateTime, formatDuration, formatNumber, formatPercent } from '../format';
+import { backendDisplayName, buildDateMillis } from '../build-info';
+import { formatBytes, formatDateTime, formatDuration, formatNumber, formatPercent, localDayString } from '../format';
 import { t } from '../i18n';
 import type { MessageKey } from '../locales/en';
 
@@ -47,7 +48,20 @@ interface StatGroup {
 const groups = computed<StatGroup[]>(() => {
   const report = statusReport.value;
   if (report === null) return [];
+  const releaseMillis = buildDateMillis(report.build?.builtAt ?? null);
   return [
+    {
+      titleKey: 'status.group.build',
+      entries: [
+        { label: t('status.label.backend'), value: backendLabel(report.build?.backend) },
+        { label: t('status.label.version'), value: report.build?.version ?? t('status.notYet') },
+        {
+          label: t('status.label.releaseDate'),
+          // Date granularity: a release date does not need seconds, and the narrow card would wrap them.
+          value: releaseMillis === null ? t('status.notYet') : localDayString(releaseMillis),
+        },
+      ],
+    },
     {
       titleKey: 'status.group.overview',
       kpi: true,
@@ -134,6 +148,12 @@ const groups = computed<StatGroup[]>(() => {
     },
   ];
 });
+
+/** Backend name for the build section; servers without a build block report the "not yet" placeholder. */
+function backendLabel(backend: string | undefined): string {
+  const name = backendDisplayName(backend);
+  return name.length > 0 ? name : t('status.notYet');
+}
 
 async function refresh(): Promise<void> {
   const report = await run(() => props.client.getStatus());

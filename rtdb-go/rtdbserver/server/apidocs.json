@@ -86,7 +86,7 @@
       "group": "observability",
       "method": "GET",
       "path": "/api/v1/status",
-      "summary": "Runtime metrics and counters (uptime, write rate, WAL, process CPU / memory usage, cache, query latency, compat counters).",
+      "summary": "Runtime metrics and counters (uptime, write rate, WAL, process CPU / memory usage, cache, query latency, compat counters) plus the build identity (backend, version, release date).",
       "scope": "none",
       "success": {
         "status": 200,

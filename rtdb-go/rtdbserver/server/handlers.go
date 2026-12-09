@@ -16,11 +16,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/retention"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/protocol"
@@ -344,12 +344,12 @@ func (s *Server) handleDatabaseInfo(writer http.ResponseWriter, request *http.Re
 		writeError(writer, protocol.NewError("E_DB_NOT_FOUND", "Invalid database name %q", database))
 		return
 	}
-	report, ok := s.databaseFootprint(request, database)
-	if !ok {
-		writeError(writer, protocol.NewError("E_DB_NOT_FOUND", "Database %q does not exist", database))
+	payload, err := s.databaseDetail(database)
+	if err != nil {
+		writeError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, report)
+	writeJSON(writer, http.StatusOK, payload)
 }
 
 // handleListMetrics implements GET /api/v1/metrics/:db.
@@ -750,7 +750,7 @@ func (s *Server) handleHealth(writer http.ResponseWriter, request *http.Request)
 		"name":    "ss-rtdb",
 		"message": "ready for queries and writes",
 		"status":  "pass",
-		"version": serverVersion,
+		"version": displayVersion(),
 		"checks":  []any{},
 	})
 }
@@ -784,124 +784,90 @@ func parseDayNumber(text string) (uint32, bool) {
 	return uint32(value), true
 }
 
-// databaseFootprint walks one database directory (no data-root lock; safe while writing).
-func (s *Server) databaseFootprint(request *http.Request, database string) (map[string]any, bool) {
-	root := filepath.Join(s.config.DataDir, database)
-	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return nil, false
-	}
-	var totalBytes int64
-	fileCount := 0
-	days := map[string]int64{}
-	kinds := map[string]int64{}
-	walkDatabase(root, func(path string, size int64, isDir bool) {
-		if isDir {
-			return
-		}
-		fileCount++
-		totalBytes += size
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return
-		}
-		parts := strings.SplitN(rel, string(filepath.Separator), 2)
-		if len(parts) == 2 {
-			if isDayDirectoryName(parts[0]) {
-				days[parts[0]] += size
-				rest := strings.SplitN(parts[1], string(filepath.Separator), 2)
-				kind := parts[1]
-				if len(rest) == 2 {
-					kind = rest[0]
-				}
-				kinds[kind] += size
-			} else {
-				kinds[parts[0]] += size
-			}
-		}
-	})
-	retentionDays := s.retentionOverride(request, database)
-	return map[string]any{
-		"database":      database,
-		"directory":     root,
-		"fileCount":     fileCount,
-		"totalBytes":    totalBytes,
-		"breakdown":     sortedKinds(kinds),
-		"retentionDays": retentionDays,
-		"days":          sortedDays(days),
-	}, true
+// databaseDetailPayload is the wire shape of GET /api/v1/databases/:db. The field names must stay
+// identical to the Node runtime (see docs-o 04 §5.1): the console reads `breakdown.segmentBytes|indexBytes|
+// walBytes|otherBytes` and `days[].dateNumber|dayLabel|fileCount|totalBytes`, so a nested array of
+// `{kind,bytes}` pairs would render as `undefined`.
+type databaseDetailPayload struct {
+	Database      string             `json:"database"`
+	Directory     string             `json:"directory"`
+	FileCount     int                `json:"fileCount"`
+	TotalBytes    int64              `json:"totalBytes"`
+	Breakdown     databaseBreakdown  `json:"breakdown"`
+	RetentionDays *int               `json:"retentionDays"`
+	Days          []databaseDayEntry `json:"days"`
 }
 
-// isDayDirectoryName reports whether a first-level directory is a yyyyMMdd day directory.
-func isDayDirectoryName(name string) bool {
-	if len(name) != 8 {
-		return false
-	}
-	for _, character := range name {
-		if character < '0' || character > '9' {
-			return false
-		}
-	}
-	return true
+// databaseBreakdown splits the footprint by file role (`.seg` / `.idx` / `.wal` / everything else).
+type databaseBreakdown struct {
+	SegmentBytes int64 `json:"segmentBytes"`
+	IndexBytes   int64 `json:"indexBytes"`
+	WALBytes     int64 `json:"walBytes"`
+	OtherBytes   int64 `json:"otherBytes"`
 }
 
-// sortedDays renders the per-day byte breakdown ascending by day.
-func sortedDays(days map[string]int64) []map[string]any {
-	names := make([]string, 0, len(days))
-	for name := range days {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	list := make([]map[string]any, 0, len(names))
-	for _, name := range names {
-		list = append(list, map[string]any{"day": name, "bytes": days[name]})
-	}
-	return list
+// databaseDayEntry is one `yyyyMMdd` directory's footprint.
+type databaseDayEntry struct {
+	DateNumber uint32 `json:"dateNumber"`
+	DayLabel   string `json:"dayLabel"`
+	FileCount  int    `json:"fileCount"`
+	TotalBytes int64  `json:"totalBytes"`
 }
 
-// sortedKinds renders the per-kind byte breakdown ascending by kind.
-func sortedKinds(kinds map[string]int64) []map[string]any {
-	names := make([]string, 0, len(kinds))
-	for name := range kinds {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	list := make([]map[string]any, 0, len(names))
-	for _, name := range names {
-		list = append(list, map[string]any{"kind": name, "bytes": kinds[name]})
-	}
-	return list
-}
-
-// retentionOverride reads the per-database retention override (nil = inherit the global default).
-func (s *Server) retentionOverride(request *http.Request, database string) any {
-	stats, err := s.engine.DatabaseStats(request.Context(), database)
+// databaseDetail measures one database directory through the shared core counter (no data-root lock;
+// safe while writing) and renders it in the cross-runtime wire shape.
+func (s *Server) databaseDetail(database string) (databaseDetailPayload, error) {
+	report, err := retention.MeasureDatabaseSize(s.config.DataDir, database)
 	if err != nil {
-		return nil
+		return databaseDetailPayload{}, err
 	}
-	if stats.RetentionDays == nil {
-		return nil
+	days := make([]databaseDayEntry, 0, len(report.Days))
+	for _, day := range report.Days {
+		days = append(days, databaseDayEntry{
+			DateNumber: day.DateNumber,
+			DayLabel:   day.DayLabel,
+			FileCount:  day.FileCount,
+			TotalBytes: day.TotalBytes,
+		})
 	}
-	return *stats.RetentionDays
+	return databaseDetailPayload{
+		Database:   report.Database,
+		Directory:  s.reportedDatabaseDirectory(report.Directory, database),
+		FileCount:  report.FileCount,
+		TotalBytes: report.TotalBytes,
+		Breakdown: databaseBreakdown{
+			SegmentBytes: report.Breakdown.SegmentBytes,
+			IndexBytes:   report.Breakdown.IndexBytes,
+			WALBytes:     report.Breakdown.WALBytes,
+			OtherBytes:   report.Breakdown.OtherBytes,
+		},
+		RetentionDays: report.RetentionDays,
+		Days:          days,
+	}, nil
 }
 
-// walkDatabase recursively visits the files of one database directory.
-func walkDatabase(root string, visit func(path string, size int64, isDir bool)) {
-	entries, err := os.ReadDir(root)
+// reportedDatabaseDirectory mirrors the Node runtime: the configured `{dataDir}/{database}` path,
+// reported relative to the working directory when it lives inside it, and left as configured when
+// `admin.exposePaths` is on.
+func (s *Server) reportedDatabaseDirectory(measured string, database string) string {
+	configured := filepath.Join(s.config.DataDir, database)
+	if s.config.AdminExposePaths {
+		return measured
+	}
+	absoluteMeasured, err := filepath.Abs(measured)
 	if err != nil {
-		return
+		return configured
 	}
-	for _, entry := range entries {
-		path := filepath.Join(root, entry.Name())
-		if entry.IsDir() {
-			visit(path, 0, true)
-			walkDatabase(path, visit)
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		visit(path, info.Size(), false)
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return configured
 	}
+	relativePath, err := filepath.Rel(workingDirectory, absoluteMeasured)
+	if err != nil || relativePath == ".." || strings.HasPrefix(relativePath, ".."+string(filepath.Separator)) {
+		return configured
+	}
+	if relativePath == "." {
+		return "."
+	}
+	return relativePath
 }

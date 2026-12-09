@@ -9,6 +9,7 @@
     "uptimeMs",
     "databases",
     "metrics",
+    "build",
     "write",
     "wal",
     "segments",
@@ -35,6 +36,27 @@
       "type": "integer",
       "minimum": 0,
       "description": "Number of metrics across all databases (in-segment index plus the unblocked write buffer)."
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["backend", "version", "builtAt"],
+      "description": "Identity of the runtime that serves this instance; the console renders it as backend / version / release date.",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": ["node", "go"],
+          "description": "Backend runtime: \"node\" for rtdb-node, \"go\" for rtdb-go."
+        },
+        "version": {
+          "type": "string",
+          "description": "Release tag of the package (for example \"v0.2.3\"); the product version when the process runs straight from a source tree."
+        },
+        "builtAt": {
+          "type": ["string", "null"],
+          "description": "ISO-8601 timestamp recorded by the release pipeline; null when the run carries no packaged build metadata."
+        }
+      }
     },
     "write": {
       "type": "object",

@@ -40,6 +40,9 @@ REM  Examples:
 REM    bin\upload-rtdb.bat --host=10.0.0.5 --user=deploy --dest=/opt/ss-rtdb --tag=v0.2.0
 REM    bin\upload-rtdb.bat --host=10.0.0.5 --user=root --dest=/opt/ss-rtdb --tag=v0.2.0 ^
 REM                        --backend=go --target-os=linux --arch=arm64 --restart
+REM    bin\upload-rtdb.bat --host=smartsite.top --user=root --dest=/home/ss-rtdb/incoming  --tag=v0.2.3-node --backend=node --target-os=linux --arch=amd64
+REM    bin\upload-rtdb.bat --host=smartsite.top --user=root --dest=/home/ss-rtdb/incoming  --tag=v0.2.3-go --backend=go --target-os=linux --arch=amd64
+
 REM ============================================================
 
 setlocal enabledelayedexpansion

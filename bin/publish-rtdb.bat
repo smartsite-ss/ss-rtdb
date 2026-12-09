@@ -183,6 +183,12 @@ if not "!PKG_TAG!"=="" set "VERSION=!PKG_TAG!"
 if "!VERSION!"=="" for /f "usebackq tokens=*" %%v in (`node -p "require('./rtdb-node/package.json').version"`) do set "VERSION=%%v"
 if "!VERSION!"=="" set "VERSION=0.0.0"
 
+REM ISO-8601 build time: %DATE% / %TIME% depend on the OS locale and would put localized text into
+REM VERSION.json and the Go ldflags, so ask Node for the timestamp instead. It is resolved before the
+REM Go build because the binary embeds it (rtdbserver/server.BuildVersion and BuildDate).
+set "BUILT_AT="
+for /f "usebackq tokens=*" %%t in (`node -p "new Date().toISOString()"`) do set "BUILT_AT=%%t"
+
 set "TARGET=!PKG_TARGET!"
 if "!TARGET!"=="" if not "!PKG_TAG!"=="" set "TARGET=%ROOT%\release\publish\ss-rtdb-!PKG_TAG!-!PKG_OS!-!PKG_ARCH!"
 if "!TARGET!"=="" (
@@ -289,19 +295,23 @@ if "!PKG_WANT_GO!"=="1" (
         set "GOOS=linux"
     )
     set "GOARCH=!PKG_ARCH!"
+    REM Embed the release tag and the build timestamp so `rtdbctl serve` can report them through
+    REM GET /api/v1/status (build.backend / build.version / build.builtAt) and GET /health.
+    set "GO_LDFLAGS=-s -w -X smartsite.top/ss-rtdb/rtdb-go/rtdbserver/server.BuildVersion=!VERSION! -X smartsite.top/ss-rtdb/rtdb-go/rtdbserver/server.BuildDate=!BUILT_AT!"
     if "!PKG_OS!"=="win" (
-        go build -trimpath -ldflags "-s -w" -o "!TARGET!\backends\go\rtdbctl.exe" ./cmd/rtdbctl || (
+        go build -trimpath -ldflags "!GO_LDFLAGS!" -o "!TARGET!\backends\go\rtdbctl.exe" ./cmd/rtdbctl || (
             echo [ERROR] go build failed.
             popd
             exit /b 1
         )
     ) else (
-        go build -trimpath -ldflags "-s -w" -o "!TARGET!\backends\go\rtdbctl" ./cmd/rtdbctl || (
+        go build -trimpath -ldflags "!GO_LDFLAGS!" -o "!TARGET!\backends\go\rtdbctl" ./cmd/rtdbctl || (
             echo [ERROR] go build failed.
             popd
             exit /b 1
         )
     )
+    set "GO_LDFLAGS="
     set "GOOS="
     set "GOARCH="
     set "CGO_ENABLED="
@@ -333,10 +343,7 @@ if errorlevel 8 (
 
 REM ------------------------------------------------------------------ generated files
 echo [INFO] generating start / stop / status scripts and VERSION.json ...
-REM ISO-8601 build time: %DATE% / %TIME% depend on the OS locale and would put localized text
-REM into VERSION.json, so ask Node for the timestamp instead.
-set "BUILT_AT="
-for /f "usebackq tokens=*" %%t in (`node -p "new Date().toISOString()"`) do set "BUILT_AT=%%t"
+REM BUILT_AT was resolved before the build so the Go binary and VERSION.json carry the same timestamp.
 node "%~dp0publish-rtdb-gen.mjs" --target "!TARGET!" --backends "!PKG_BACKENDS!" --os "!PKG_OS!" --arch "!PKG_ARCH!" --port "!PKG_PORT!" --version "!VERSION!" --tag "!PKG_TAG!" --built-at "!BUILT_AT!"
 if errorlevel 1 (
     echo [ERROR] the generated-file writer failed.

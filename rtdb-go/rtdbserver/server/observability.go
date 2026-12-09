@@ -31,6 +31,8 @@ func (s *Server) handleStatus(writer http.ResponseWriter, request *http.Request)
 		"uptimeMs":  stats.UptimeMs,
 		"databases": stats.Databases,
 		"metrics":   stats.Metrics,
+		// Runtime identity: the console shows backend / version / release date on the status page.
+		"build": buildStatusBody(),
 		"write": map[string]any{
 			"pointsPerSec":   stats.Write.PointsPerSecond,
 			"buffered":       stats.Write.BufferedPoints,

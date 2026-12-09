@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -175,10 +176,20 @@ func TestObservabilityEndpointsAreExempt(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("status = %d %v", status, payload)
 	}
-	for _, key := range []string{"uptimeMs", "databases", "metrics", "write", "wal", "segments", "cpu", "memory", "cache", "gc", "query", "compat"} {
+	for _, key := range []string{"uptimeMs", "databases", "metrics", "build", "write", "wal", "segments", "cpu", "memory", "cache", "gc", "query", "compat"} {
 		if _, ok := payload[key]; !ok {
 			t.Errorf("status missing key %q", key)
 		}
+	}
+	build, ok := payload["build"].(map[string]any)
+	if !ok {
+		t.Fatalf("status build = %T, want an object", payload["build"])
+	}
+	if build["backend"] != "go" {
+		t.Errorf("status build.backend = %v, want go", build["backend"])
+	}
+	if version, _ := build["version"].(string); version == "" {
+		t.Errorf("status build.version is empty")
 	}
 }
 
@@ -347,6 +358,82 @@ func TestWriteAndQueryRoundTrip(t *testing.T) {
 	status, payload = doJSON(t, "PUT", server.URL+"/api/v1/retention/plant_a", token, `{"days":30}`)
 	if status != 200 || payload["ok"] != true {
 		t.Errorf("retention = %d %v", status, payload)
+	}
+}
+
+// TestDatabaseDetailMatchesNodeShape pins the wire shape of GET /api/v1/databases/:db. The console and
+// docs-o 04 §5.1 read `breakdown.<role>Bytes` plus `days[].dateNumber|dayLabel|fileCount|totalBytes`, so
+// the Go runtime must serialize exactly that shape instead of free-form `{kind,bytes}` / `{day,bytes}`
+// lists (which the console renders as `undefined`).
+func TestDatabaseDetailMatchesNodeShape(t *testing.T) {
+	server, cfg := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "admin", "admin-password")
+
+	databaseDirectory := filepath.Join(cfg.DataDir, "shape_db")
+	dayDirectory := filepath.Join(databaseDirectory, "20261207")
+	if err := os.MkdirAll(dayDirectory, 0o755); err != nil {
+		t.Fatalf("create day directory: %v", err)
+	}
+	files := map[string]int{
+		filepath.Join(dayDirectory, "20261207-001.seg"):        10,
+		filepath.Join(dayDirectory, "20261207-001.idx"):        5,
+		filepath.Join(databaseDirectory, "20261207.wal"):       3,
+		filepath.Join(databaseDirectory, "retention.notes.txt"): 2,
+	}
+	for path, size := range files {
+		if err := os.WriteFile(path, []byte(strings.Repeat("x", size)), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	status, payload := doJSON(t, "GET", server.URL+"/api/v1/databases/shape_db", token, "")
+	if status != 200 {
+		t.Fatalf("database detail = %d %v", status, payload)
+	}
+	breakdown, ok := payload["breakdown"].(map[string]any)
+	if !ok {
+		t.Fatalf("breakdown must be an object keyed by role, got %T (%v)",
+			payload["breakdown"], payload["breakdown"])
+	}
+	for role, want := range map[string]float64{
+		"segmentBytes": 10,
+		"indexBytes":   5,
+		"walBytes":     3,
+		"otherBytes":   2,
+	} {
+		if breakdown[role] != want {
+			t.Errorf("breakdown.%s = %v, want %v", role, breakdown[role], want)
+		}
+	}
+	if payload["fileCount"] != float64(4) || payload["totalBytes"] != float64(20) {
+		t.Errorf("footprint = %v files / %v bytes, want 4 / 20", payload["fileCount"], payload["totalBytes"])
+	}
+	days, ok := payload["days"].([]any)
+	if !ok || len(days) != 1 {
+		t.Fatalf("days = %v, want one entry", payload["days"])
+	}
+	day, ok := days[0].(map[string]any)
+	if !ok {
+		t.Fatalf("day entry is not an object: %v", days[0])
+	}
+	if day["dateNumber"] != float64(20261207) || day["dayLabel"] != "20261207" {
+		t.Errorf("day identity = %v / %v", day["dateNumber"], day["dayLabel"])
+	}
+	if day["fileCount"] != float64(2) || day["totalBytes"] != float64(15) {
+		t.Errorf("day footprint = %v files / %v bytes, want 2 / 15", day["fileCount"], day["totalBytes"])
+	}
+	if payload["retentionDays"] != nil {
+		t.Errorf("retentionDays = %v, want null while retention.json is absent", payload["retentionDays"])
+	}
+
+	// The detail endpoint reads the same override that PUT /api/v1/retention writes.
+	status, payload = doJSON(t, "PUT", server.URL+"/api/v1/retention/shape_db", token, `{"days":30}`)
+	if status != 200 {
+		t.Fatalf("set retention = %d %v", status, payload)
+	}
+	status, payload = doJSON(t, "GET", server.URL+"/api/v1/databases/shape_db", token, "")
+	if status != 200 || payload["retentionDays"] != float64(30) {
+		t.Errorf("retentionDays = %v, want 30 (status %d)", payload["retentionDays"], status)
 	}
 }
 

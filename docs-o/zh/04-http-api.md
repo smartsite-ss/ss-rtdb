@@ -562,6 +562,7 @@ curl http://127.0.0.1:6180/metrics      # Prometheus 文本暴露格式
   "uptimeMs": 12345,
   "databases": 2,
   "metrics": 1204,
+  "build":  { "backend": "go", "version": "v0.2.3", "builtAt": "2026-12-09T14:16:43.610Z" },
   "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "qualityDropped": 0, "tagsIgnored": 0 },
   "wal":    { "pendingBytes": 0, "outstandingBatches": 0, "pendingPoints": 0, "lastFsyncMs": 1760691600000 },
   "segments": { "openFiles": 3, "bytesToday": 610000000 },
@@ -578,6 +579,17 @@ curl http://127.0.0.1:6180/metrics      # Prometheus 文本暴露格式
                           "unmappedMetrics": 0, "cardinalityWarn": false } }
 }
 ```
+
+`build` 标识响应这个端点的进程，运维据此即可分辨两套运行时、确认线上部署的是哪个包：
+
+- `build.backend` 为 `node`（rtdb-node）或 `go`（rtdb-go），两者对外契约完全一致。
+- `build.version` 是打包流水线（`bin\publish-rtdb.bat`）写入的发布标签，例如 `v0.2.3`；
+  直接从源码树启动的进程则回退为产品版本号。
+- `build.builtAt` 是该包的 ISO-8601 构建时间；运行实例不带打包元数据时为 `null`。
+  启动时可用 `RTDB_BUILD_VERSION` / `RTDB_BUILD_DATE` 覆盖这两个值。
+
+`GET /health` 报告同一个版本号但去掉前导 `v`（`0.2.3`），保持 Grafana / Telegraf 使用的
+InfluxDB 形状探针不变。
 
 `cpu` / `memory` 是**当前进程**的资源占用（不是全系统）：
 
@@ -765,3 +777,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-10-18 | §8 `/api/v1/status` 新增 `cpu` / `memory` 段（进程 CPU 占用率、常驻内存、内存与堆占用率），`/metrics` 新增 `rtdb_process_*` 进程资源指标族 | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 质量位开放：§3.2 `quality`/`q` 说明改为 u8 位域并注明 `quality.store` / `quality.onReject` 行为；错误码表新增 `E_QUALITY_REJECTED`（400）；§4.5 补充 `queryAt` 的 `q` 传播规则；§8 `status.write` 增加 `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-06 | 明确 `auth.enabled` 默认 `false`，本机实例默认免令牌；开启鉴权后的引导管理员口令改为 `admin` / `admin`，§7.3 登录示例同步 | Tencent Hunyuan Hy |
+| 2026-12-09 | §8 `GET /api/v1/status` 新增 `build` 段（`backend` / `version` / `builtAt`），客户端据此识别运行时与已部署版本；`GET /health` 报告同一版本号但去掉前导 `v`；同步更新 `spec/http/status.schema.json` 与打包的 API 文档摘要 | DeepSeek-V4.1-Flash |

@@ -43,7 +43,7 @@ import type { TokenRecord } from './tokens.ts';
 import { TokenUsageTracker } from './token-usage.ts';
 import { USER_ROLE, UserStore, isUserRole } from './users.ts';
 import type { UserRecord, UserRole } from './users.ts';
-import { SERVER_VERSION } from './version.ts';
+import { SERVER_VERSION, resolveBuildInfo } from './version.ts';
 
 /* ---------- Constants ---------- */
 
@@ -603,6 +603,8 @@ export class RtdbServer {
       uptimeMs: stats.uptimeMs,
       databases: stats.databases,
       metrics: stats.metrics,
+      // Runtime identity: the console shows backend / version / release date on the status page.
+      build: resolveBuildInfo(),
       write: {
         pointsPerSec: stats.write.pointsPerSec,
         buffered: stats.write.bufferedPoints,

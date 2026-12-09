@@ -326,7 +326,7 @@ func buildOpenAPIDocument(cfg config.Config) map[string]any {
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":   "ss-rtdb HTTP API",
-			"version": serverVersion,
+			"version": displayVersion(),
 			"description": "Real-time / time-series database. Native API under /api/v1 plus the InfluxDB compatibility adapter. " +
 				"Generated from the server route metadata; see /api/docs for the human-readable reference.",
 			"license": map[string]any{"name": "Apache-2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0"},
@@ -591,7 +591,7 @@ func renderIntro(cfg config.Config, families []apiDocFamilyView) string {
 		`<a href="` + apiDocsSpecPath + `">` + apiDocsSpecPath + `</a>.</p>` +
 		`<div class="family-cards">` + cards.String() + `</div>` +
 		`<div class="facts">` +
-		`<div><span class="fact-label">Version</span><span>` + escapeHTML(serverVersion) + `</span></div>` +
+		`<div><span class="fact-label">Version</span><span>` + escapeHTML(displayVersion()) + `</span></div>` +
 		`<div><span class="fact-label">Base path</span><code>/api/v1</code></div>` +
 		`<div><span class="fact-label">InfluxDB compatibility</span><span>` + compat + `</span></div>` +
 		`<div><span class="fact-label">Web console</span><span>` + consoleState + `</span></div>` +
@@ -704,7 +704,7 @@ func renderAPIDocsPage(cfg config.Config) string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
 <title>ss-rtdb API reference · `)
-	page.WriteString(escapeHTML(serverVersion))
+	page.WriteString(escapeHTML(displayVersion()))
 	page.WriteString(`</title>
 <style>
 :root {
@@ -966,7 +966,7 @@ h3 { margin: 18px 0 8px; font-size: 14px; }
 <body>
 <header class="topbar">
   <div class="brand"><span class="dot"></span>ss-rtdb <span class="muted">API reference</span><span class="ver">v`)
-	page.WriteString(escapeHTML(serverVersion))
+	page.WriteString(escapeHTML(displayVersion()))
 	page.WriteString(`</span></div>
   <div class="top-links">
     `)
