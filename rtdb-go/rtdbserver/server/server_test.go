@@ -422,6 +422,32 @@ func TestDatabaseDetailMatchesNodeShape(t *testing.T) {
 	if day["fileCount"] != float64(2) || day["totalBytes"] != float64(15) {
 		t.Errorf("day footprint = %v files / %v bytes, want 2 / 15", day["fileCount"], day["totalBytes"])
 	}
+	fileEntries, ok := day["files"].([]any)
+	if !ok || len(fileEntries) != 2 {
+		t.Fatalf("days[0].files = %v, want two entries", day["files"])
+	}
+	wantFiles := map[string]float64{
+		"20261207-001.idx": 5,
+		"20261207-001.seg": 10,
+	}
+	for _, item := range fileEntries {
+		file, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("file entry is not an object: %v", item)
+		}
+		name, ok := file["name"].(string)
+		if !ok {
+			t.Fatalf("file name is not a string: %v", file["name"])
+		}
+		want, exists := wantFiles[name]
+		if !exists || file["bytes"] != want {
+			t.Errorf("file %q = %v bytes, want %v", name, file["bytes"], want)
+		}
+		delete(wantFiles, name)
+	}
+	if len(wantFiles) != 0 {
+		t.Errorf("missing files: %v", wantFiles)
+	}
 	if payload["retentionDays"] != nil {
 		t.Errorf("retentionDays = %v, want null while retention.json is absent", payload["retentionDays"])
 	}

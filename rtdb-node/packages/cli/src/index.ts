@@ -33,6 +33,7 @@ export type {
   ArchiveDaySummary,
   ArchivedDaySummary,
   DatabaseSizeReport,
+  DayFileEntry,
   DaySizeEntry,
   RepairSummary,
   RestoreDaySummary,

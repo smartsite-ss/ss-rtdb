@@ -231,11 +231,31 @@ watch(
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="day in row.report.days" :key="day.dateNumber">
-                          <td class="mono">{{ day.dayLabel }}</td>
-                          <td class="mono">{{ day.fileCount }}</td>
-                          <td class="mono">{{ formatBytes(day.totalBytes) }}</td>
-                        </tr>
+                        <template v-for="day in row.report.days" :key="day.dateNumber">
+                          <tr>
+                            <td class="mono">{{ day.dayLabel }}</td>
+                            <td class="mono">{{ day.fileCount }}</td>
+                            <td class="mono">{{ formatBytes(day.totalBytes) }}</td>
+                          </tr>
+                          <tr v-if="(day.files ?? []).length > 0" class="file-detail-row">
+                            <td colspan="3">
+                              <table class="data-table file-table">
+                                <thead>
+                                  <tr>
+                                    <th>{{ t('databases.column.fileName') }}</th>
+                                    <th>{{ t('databases.column.bytes') }}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  <tr v-for="file in day.files ?? []" :key="file.name">
+                                    <td class="mono break-all">{{ file.name }}</td>
+                                    <td class="mono">{{ formatBytes(file.bytes) }}</td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </td>
+                          </tr>
+                        </template>
                       </tbody>
                     </table>
                   </div>
@@ -261,5 +281,15 @@ watch(
 
 .detail-row > td {
   background: rgba(47, 124, 246, 0.04);
+}
+
+.file-detail-row > td {
+  background: rgba(47, 124, 246, 0.02);
+  padding-top: 0;
+}
+
+.file-table {
+  margin: 2px 0 10px 18px;
+  font-size: 0.92em;
 }
 </style>

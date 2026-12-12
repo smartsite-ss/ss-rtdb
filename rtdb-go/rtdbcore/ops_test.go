@@ -338,6 +338,63 @@ func TestDatabaseStatsAndEngineStats(t *testing.T) {
 	}
 }
 
+func TestStatsCachesMetricNamesWithoutBuildingBlockMap(t *testing.T) {
+	dataDir := t.TempDir()
+	options := DefaultOptions(dataDir)
+	options.BlockTargetPoints = 4096
+	engine := openEngine(t, options)
+	defer func() { _ = engine.Close(context.Background()) }()
+
+	now := time.Now()
+	base := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.Local).UnixMilli()
+	writeFloatSeries(t, engine, "plant", "m", base, 4096)
+
+	stats, err := engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("first stats: %v", err)
+	}
+	if stats.Metrics != 1 {
+		t.Fatalf("metrics = %d, want 1", stats.Metrics)
+	}
+	entry := engine.metricSnapshots["plant"]
+	if entry == nil || entry.generation != 1 {
+		t.Fatalf("metric snapshot = %+v, want generation 1", entry)
+	}
+	// Stats must not populate the query block map; that cache is only built by queries.
+	if len(engine.snapshots) != 0 {
+		t.Fatalf("block map cache entries = %d, want 0", len(engine.snapshots))
+	}
+
+	// More blocks of the same metric advance committedBlocks but not the metric generation.
+	writeFloatSeries(t, engine, "plant", "m", base+4096, 4096)
+	stats, err = engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("second stats: %v", err)
+	}
+	if stats.Metrics != 1 {
+		t.Fatalf("metrics after another block = %d, want 1", stats.Metrics)
+	}
+	if engine.metricSnapshots["plant"] != entry {
+		t.Fatalf("metric snapshot was rebuilt after a block commit")
+	}
+	if !engine.bytesTodayCache.valid {
+		t.Fatalf("bytesToday cache should be warm between scrapes")
+	}
+
+	// A new metric name must invalidate and rebuild the cached set.
+	writeFloatSeries(t, engine, "plant", "other", base, 4)
+	stats, err = engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("third stats: %v", err)
+	}
+	if stats.Metrics != 2 {
+		t.Fatalf("metrics after new metric = %d, want 2", stats.Metrics)
+	}
+	if engine.metricSnapshots["plant"] == entry {
+		t.Fatalf("metric snapshot was not rebuilt after a new metric")
+	}
+}
+
 func TestQualityOverridePerDatabase(t *testing.T) {
 	dataDir := t.TempDir()
 	if err := retention.WriteQualityStore(dataDir, "strict", "good"); err != nil {

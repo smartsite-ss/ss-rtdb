@@ -396,7 +396,16 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 #   "totalBytes": 1932735283,
 #   "breakdown": { "segmentBytes": 1800000000, "indexBytes": 120000000, "walBytes": 13273583, "otherBytes": 0 },
 #   "retentionDays": 90,
-#   "days": [{ "dateNumber": 20261017, "dayLabel": "20261017", "fileCount": 42, "totalBytes": 1932735283 }]
+#   "days": [{
+#     "dateNumber": 20261017,
+#     "dayLabel": "20261017",
+#     "fileCount": 42,
+#     "totalBytes": 1932735283,
+#     "files": [
+#       { "name": "20261017-001.idx", "bytes": 120000000 },
+#       { "name": "20261017-001.seg", "bytes": 1812735283 }
+#     ]
+#   }]
 # }
 ```
 
@@ -778,3 +787,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-10-18 | 质量位开放：§3.2 `quality`/`q` 说明改为 u8 位域并注明 `quality.store` / `quality.onReject` 行为；错误码表新增 `E_QUALITY_REJECTED`（400）；§4.5 补充 `queryAt` 的 `q` 传播规则；§8 `status.write` 增加 `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-06 | 明确 `auth.enabled` 默认 `false`，本机实例默认免令牌；开启鉴权后的引导管理员口令改为 `admin` / `admin`，§7.3 登录示例同步 | Tencent Hunyuan Hy |
 | 2026-12-09 | §8 `GET /api/v1/status` 新增 `build` 段（`backend` / `version` / `builtAt`），客户端据此识别运行时与已部署版本；`GET /health` 报告同一版本号但去掉前导 `v`；同步更新 `spec/http/status.schema.json` 与打包的 API 文档摘要 | DeepSeek-V4.1-Flash |
+| 2026-12-12 | §5.1 数据库详情的按天明细新增 `days[].files[].name|bytes`（文件相对名称与字节大小）；API 文档 / OpenAPI 摘要同步 | Tencent Hunyuan Hy |

@@ -415,7 +415,16 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 #   "totalBytes": 1932735283,
 #   "breakdown": { "segmentBytes": 1800000000, "indexBytes": 120000000, "walBytes": 13273583, "otherBytes": 0 },
 #   "retentionDays": 90,
-#   "days": [{ "dateNumber": 20261017, "dayLabel": "20261017", "fileCount": 42, "totalBytes": 1932735283 }]
+#   "days": [{
+#     "dateNumber": 20261017,
+#     "dayLabel": "20261017",
+#     "fileCount": 42,
+#     "totalBytes": 1932735283,
+#     "files": [
+#       { "name": "20261017-001.idx", "bytes": 120000000 },
+#       { "name": "20261017-001.seg", "bytes": 1812735283 }
+#     ]
+#   }]
 # }
 ```
 
@@ -822,3 +831,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-10-18 | Quality flags opened up: §3.2 `quality`/`q` documented as a u8 bit field with the `quality.store` / `quality.onReject` behavior; error table gains `E_QUALITY_REJECTED` (400); §4.5 documents `queryAt` quality propagation; §8 `status.write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-06 | Documented that `auth.enabled` defaults to `false` so a local instance needs no token; when authentication is enabled the bootstrap administrator is `admin` / `admin`, with the §7.3 login example updated | Tencent Hunyuan Hy |
 | 2026-12-09 | §8 `GET /api/v1/status` gains `build` (`backend` / `version` / `builtAt`) so clients can identify the runtime and the deployed release; `GET /health` reports the same version without the leading `v`; `spec/http/status.schema.json` and the packaged API-docs summary updated | DeepSeek-V4.1-Flash |
+| 2026-12-12 | §5.1 database detail adds `days[].files[].name|bytes` (relative file name and byte size) to the per-day footprint; API-docs / OpenAPI summaries updated | Tencent Hunyuan Hy |

@@ -151,6 +151,7 @@ export const en = {
   'databases.column.retention': 'Retention days (write-only)',
   'databases.column.day': 'Day',
   'databases.column.files': 'Files',
+  'databases.column.fileName': 'File name',
   'databases.column.bytes': 'Bytes',
   'databases.sizeFiles': '{files} file(s)',
   'databases.breakdown': 'segments {segments} · index {index} · WAL {wal} · other {other}',

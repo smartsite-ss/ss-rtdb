@@ -157,6 +157,7 @@ export const ko: Record<MessageKey, string> = {
   'databases.column.retention': '보존 일수(쓰기 전용)',
   'databases.column.day': '일',
   'databases.column.files': '파일',
+  'databases.column.fileName': '파일 이름',
   'databases.column.bytes': '바이트',
   'databases.sizeFiles': '파일 {files}개',
   'databases.breakdown': '세그먼트 {segments} · 인덱스 {index} · WAL {wal} · 기타 {other}',

@@ -26,6 +26,12 @@ import { SegmentStore } from './segment-store.ts';
 
 /* ---------- Public types ---------- */
 
+/** One regular file inside a day directory; `name` is relative to that directory (`/` for nested files) */
+export interface DayFileEntry {
+  name: string;
+  bytes: number;
+}
+
 /** Footprint of one day directory (`yyyyMMdd/`) */
 export interface DaySizeEntry {
   dateNumber: number;
@@ -33,6 +39,8 @@ export interface DaySizeEntry {
   dayLabel: string;
   fileCount: number;
   totalBytes: number;
+  /** Every regular file under the day directory, sorted by relative name */
+  files: DayFileEntry[];
 }
 
 /** Byte split by file role (management console shows segments / WAL / index separately) */
@@ -70,12 +78,13 @@ export function measureDatabaseSize(dataDir: string, database: string): Database
   try {
     const total = measureDirectory(directory);
     const days: DaySizeEntry[] = store.listDayDirectories(database).map((dateNumber) => {
-      const measured = measureDirectory(store.dayDirectoryPath(database, dateNumber));
+      const files = measureDayFiles(store.dayDirectoryPath(database, dateNumber));
       return {
         dateNumber,
         dayLabel: formatDateFolderName(dateNumber),
-        fileCount: measured.fileCount,
-        totalBytes: measured.totalBytes,
+        fileCount: files.length,
+        totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),
+        files,
       };
     });
     return {
@@ -90,6 +99,29 @@ export function measureDatabaseSize(dataDir: string, database: string): Database
   } finally {
     store.close();
   }
+}
+
+/** List every regular file below one day directory, sorted by its relative name */
+function measureDayFiles(dayDirectory: string): DayFileEntry[] {
+  const files: DayFileEntry[] = [];
+  const collect = (currentDirectory: string, prefix: string): void => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(currentDirectory, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of entries) {
+      const name = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
+      const entryPath = join(currentDirectory, entry.name);
+      if (entry.isDirectory()) collect(entryPath, name);
+      else if (entry.isFile()) files.push({ name, bytes: statSync(entryPath).size });
+    }
+  };
+  collect(dayDirectory, '');
+  files.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+  return files;
 }
 
 /** Split a database's bytes by file role (`.seg` / `.idx` / `.wal` / everything else) */

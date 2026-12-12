@@ -152,6 +152,7 @@ export const zh: Record<MessageKey, string> = {
   'databases.column.retention': '保留天数（只写）',
   'databases.column.day': '日期',
   'databases.column.files': '文件数',
+  'databases.column.fileName': '文件名',
   'databases.column.bytes': '字节',
   'databases.sizeFiles': '{files} 个文件',
   'databases.breakdown': '段 {segments} · 索引 {index} · WAL {wal} · 其他 {other}',

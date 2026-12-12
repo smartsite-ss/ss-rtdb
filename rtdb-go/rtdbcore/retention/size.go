@@ -8,6 +8,7 @@ package retention
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
@@ -20,12 +21,19 @@ const (
 	walExtension     = ".wal"
 )
 
-// DaySizeEntry is one day directory's footprint.
+// DayFileEntry is one file inside a day directory. Name is relative to that directory and uses `/`.
+type DayFileEntry struct {
+	Name  string
+	Bytes int64
+}
+
+// DaySizeEntry is one day directory's footprint plus its individual files.
 type DaySizeEntry struct {
 	DateNumber uint32
 	DayLabel   string
 	FileCount  int
 	TotalBytes int64
+	Files      []DayFileEntry
 }
 
 // SizeBreakdown splits a database's bytes by file role.
@@ -75,15 +83,20 @@ func MeasureDatabaseSize(dataDir string, database string) (DatabaseSizeReport, e
 		Days:       make([]DaySizeEntry, 0, len(days)),
 	}
 	for _, dateNumber := range days {
-		measured, err := MeasureDirectory(filepath.Join(directory, FormatDateFolderName(dateNumber)))
+		files, err := measureDayFiles(filepath.Join(directory, FormatDateFolderName(dateNumber)))
 		if err != nil {
 			return DatabaseSizeReport{}, err
+		}
+		totalBytes := int64(0)
+		for _, file := range files {
+			totalBytes += file.Bytes
 		}
 		report.Days = append(report.Days, DaySizeEntry{
 			DateNumber: dateNumber,
 			DayLabel:   FormatDateFolderName(dateNumber),
-			FileCount:  measured.FileCount,
-			TotalBytes: measured.TotalBytes,
+			FileCount:  len(files),
+			TotalBytes: totalBytes,
+			Files:      files,
 		})
 	}
 	breakdown, err := measureBreakdown(directory, days)
@@ -97,6 +110,48 @@ func MeasureDatabaseSize(dataDir string, database string) (DatabaseSizeReport, e
 		report.RetentionDays = &override
 	}
 	return report, nil
+}
+
+// measureDayFiles lists every regular file below one day directory, sorted by relative name.
+func measureDayFiles(dayDirectory string) ([]DayFileEntry, error) {
+	files := make([]DayFileEntry, 0)
+	var collect func(string) error
+	collect = func(currentDirectory string) error {
+		entries, err := os.ReadDir(currentDirectory)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return rtdberrors.Wrap(rtdberrors.CodeIO, err, "retention: read directory %s", currentDirectory)
+		}
+		for _, entry := range entries {
+			entryPath := filepath.Join(currentDirectory, entry.Name())
+			if entry.IsDir() {
+				if err := collect(entryPath); err != nil {
+					return err
+				}
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return rtdberrors.Wrap(rtdberrors.CodeIO, err, "retention: stat %s", entryPath)
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			relative, err := filepath.Rel(dayDirectory, entryPath)
+			if err != nil {
+				return rtdberrors.Wrap(rtdberrors.CodeIO, err, "retention: relative path %s", entryPath)
+			}
+			files = append(files, DayFileEntry{Name: filepath.ToSlash(relative), Bytes: info.Size()})
+		}
+		return nil
+	}
+	if err := collect(dayDirectory); err != nil {
+		return nil, err
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return files, nil
 }
 
 // measureBreakdown splits the bytes of one database directory by file role.

@@ -157,6 +157,7 @@ export const esMX: Record<MessageKey, string> = {
   'databases.column.retention': 'Días de retención (solo escritura)',
   'databases.column.day': 'Día',
   'databases.column.files': 'Archivos',
+  'databases.column.fileName': 'Nombre de archivo',
   'databases.column.bytes': 'Bytes',
   'databases.sizeFiles': '{files} archivo(s)',
   'databases.breakdown': 'segmentos {segments} · índice {index} · WAL {wal} · otros {other}',

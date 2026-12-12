@@ -97,7 +97,7 @@ rtdbctl <command> [arguments] [options]
 | `archive <day>` | `{"database","dayLabel","archiveFilePath","entryCount","totalBytes"}` |
 | `retention`（读） | `{"database","retentionDays"}`，`null` 表示未设置（沿用全局默认） |
 | `retention`（写） | `{"database","retentionDays","ok":true}` |
-| `size` | 不带 `--by-day`：`{"database","directory","fileCount","totalBytes","retentionDays"}`；带 `--by-day` 时追加 `"breakdown":{"segmentBytes","indexBytes","walBytes","otherBytes"}` 与 `"days":[{"dateNumber","dayLabel","fileCount","totalBytes"}]` |
+| `size` | 不带 `--by-day`：`{"database","directory","fileCount","totalBytes","retentionDays"}`；带 `--by-day` 时追加 `"breakdown":{"segmentBytes","indexBytes","walBytes","otherBytes"}` 与 `"days":[{"dateNumber","dayLabel","fileCount","totalBytes","files":[{"name","bytes"}]}]`（`files` 中的 `name` 为相对日目录的路径，按名称排序） |
 | `repair` | `{"database","dateNumber","segmentCount","truncatedSegmentCount","truncatedBytes","rebuiltIndexCount","rebuiltSegmentIndexes","replayedEntryCount","discardedWalTailBytes"}`，`dateNumber` 为 `null` 表示整库 |
 | `user add` / `user passwd` | `{"username","role","enabled","createdAt","updatedAt"}`（不含口令或哈希） |
 | `user list` | `{"users":[ …同上… ]}` |

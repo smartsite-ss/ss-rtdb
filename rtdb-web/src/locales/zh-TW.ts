@@ -154,6 +154,7 @@ export const zhTW: Record<MessageKey, string> = {
   'databases.column.retention': '保留天數（僅寫入）',
   'databases.column.day': '日期',
   'databases.column.files': '檔案',
+  'databases.column.fileName': '檔案名稱',
   'databases.column.bytes': '位元組',
   'databases.sizeFiles': '{files} 個檔案',
   'databases.breakdown': '區段 {segments} · 索引 {index} · WAL {wal} · 其他 {other}',

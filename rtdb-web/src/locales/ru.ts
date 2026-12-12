@@ -157,6 +157,7 @@ export const ru: Record<MessageKey, string> = {
   'databases.column.retention': 'Дней хранения (только запись)',
   'databases.column.day': 'День',
   'databases.column.files': 'Файлы',
+  'databases.column.fileName': 'Имя файла',
   'databases.column.bytes': 'Байты',
   'databases.sizeFiles': '{files} файл(ов)',
   'databases.breakdown': 'сегменты {segments} · индекс {index} · WAL {wal} · прочее {other}',

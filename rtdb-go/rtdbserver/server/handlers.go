@@ -786,8 +786,8 @@ func parseDayNumber(text string) (uint32, bool) {
 
 // databaseDetailPayload is the wire shape of GET /api/v1/databases/:db. The field names must stay
 // identical to the Node runtime (see docs-o 04 §5.1): the console reads `breakdown.segmentBytes|indexBytes|
-// walBytes|otherBytes` and `days[].dateNumber|dayLabel|fileCount|totalBytes`, so a nested array of
-// `{kind,bytes}` pairs would render as `undefined`.
+// walBytes|otherBytes` and `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes`,
+// so a nested array of `{kind,bytes}` pairs would render as `undefined`.
 type databaseDetailPayload struct {
 	Database      string             `json:"database"`
 	Directory     string             `json:"directory"`
@@ -806,12 +806,19 @@ type databaseBreakdown struct {
 	OtherBytes   int64 `json:"otherBytes"`
 }
 
-// databaseDayEntry is one `yyyyMMdd` directory's footprint.
+// databaseDayEntry is one `yyyyMMdd` directory's footprint plus its individual files.
 type databaseDayEntry struct {
-	DateNumber uint32 `json:"dateNumber"`
-	DayLabel   string `json:"dayLabel"`
-	FileCount  int    `json:"fileCount"`
-	TotalBytes int64  `json:"totalBytes"`
+	DateNumber uint32              `json:"dateNumber"`
+	DayLabel   string              `json:"dayLabel"`
+	FileCount  int                 `json:"fileCount"`
+	TotalBytes int64               `json:"totalBytes"`
+	Files      []databaseFileEntry `json:"files"`
+}
+
+// databaseFileEntry is one file inside a day directory; `name` is relative to that directory.
+type databaseFileEntry struct {
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
 }
 
 // databaseDetail measures one database directory through the shared core counter (no data-root lock;
@@ -823,11 +830,16 @@ func (s *Server) databaseDetail(database string) (databaseDetailPayload, error) 
 	}
 	days := make([]databaseDayEntry, 0, len(report.Days))
 	for _, day := range report.Days {
+		files := make([]databaseFileEntry, 0, len(day.Files))
+		for _, file := range day.Files {
+			files = append(files, databaseFileEntry{Name: file.Name, Bytes: file.Bytes})
+		}
 		days = append(days, databaseDayEntry{
 			DateNumber: day.DateNumber,
 			DayLabel:   day.DayLabel,
 			FileCount:  day.FileCount,
 			TotalBytes: day.TotalBytes,
+			Files:      files,
 		})
 	}
 	return databaseDetailPayload{

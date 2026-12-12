@@ -216,6 +216,10 @@ systemctl start ss-rtdb
 | `segments.bytesToday` | 容量规划 / 保留策略容量估算 |
 | `gc.maxMs` | GC 长停顿 → 检查堆压力 |
 
+`/api/v1/status` 与 `/metrics` 共用引擎统计快照：指标数按指标首次出现的代缓存，新增指标或保留 /
+恢复后重建；`segments.bytesToday` 最多缓存 1 秒，并在写入、定时刷盘与保留 / 恢复时失效。
+因此 `segments.bytesToday` 可能有不超过 1 秒的滞后，但状态抓取不再随累计块数线性变慢。
+
 Prometheus 抓取示例：
 
 ```yaml
@@ -301,3 +305,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-10-18 | §10 补「高写入率下的事件循环阻塞」行：兜底刷盘切片化（每 2 个指标让出事件循环、每 sweep 一次 fsync），20k 点/s 实测单次 sweep 阻塞 ~210–275 ms → ≤58 ms | DeepSeek-V4.1-Flash |
 | 2026-11-07 | §1 目录树移除未实装的 `.bfill` 旁路文件、补「乱序回补」口径；§8 恢复与回补说明改为按数据日拆块 + 历史日新容量段（已封口段不重写） | Tencent Hunyuan Hy |
 | 2026-10-18 | §3 备份新增按天时间段（`rtdbctl backup --from/--to`、API `startDay`/`endDay`、`manifest.json`）；§4 恢复区分替换式（整库）与合并式（时间段，范围外数据不删） | DeepSeek-V4.1-Flash |
+| 2026-12-12 | §9 补充状态端点统计快照口径：指标数按首次写入代缓存、新增指标/保留/恢复后重建，`segments.bytesToday` 缓存不超过 1 秒并在写入/刷盘/保留/恢复时失效 | Tencent Hunyuan Hy |

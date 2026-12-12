@@ -157,6 +157,7 @@ export const id: Record<MessageKey, string> = {
   'databases.column.retention': 'Hari retensi (khusus tulis)',
   'databases.column.day': 'Hari',
   'databases.column.files': 'Berkas',
+  'databases.column.fileName': 'Nama berkas',
   'databases.column.bytes': 'Byte',
   'databases.sizeFiles': '{files} berkas',
   'databases.breakdown': 'segmen {segments} · indeks {index} · WAL {wal} · lainnya {other}',

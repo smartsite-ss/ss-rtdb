@@ -157,6 +157,7 @@ export const ptBR: Record<MessageKey, string> = {
   'databases.column.retention': 'Dias de retenção (somente gravação)',
   'databases.column.day': 'Dia',
   'databases.column.files': 'Arquivos',
+  'databases.column.fileName': 'Nome do arquivo',
   'databases.column.bytes': 'Bytes',
   'databases.sizeFiles': '{files} arquivo(s)',
   'databases.breakdown': 'segmentos {segments} · índice {index} · WAL {wal} · outros {other}',

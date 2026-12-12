@@ -157,6 +157,7 @@ export const tr: Record<MessageKey, string> = {
   'databases.column.retention': 'Saklama günleri (yalnızca yazma)',
   'databases.column.day': 'Gün',
   'databases.column.files': 'Dosyalar',
+  'databases.column.fileName': 'Dosya adı',
   'databases.column.bytes': 'Bayt',
   'databases.sizeFiles': '{files} dosya',
   'databases.breakdown': 'segmentler {segments} · dizin {index} · WAL {wal} · diğer {other}',

@@ -177,7 +177,7 @@
       ],
       "success": {
         "status": 200,
-        "description": "`database`, `directory`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[]`."
+        "description": "`database`, `directory`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes`."
       },
       "notes": [
         "A pure filesystem snapshot: no data-root lock is taken, so it is safe while the instance is writing."

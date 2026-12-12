@@ -125,6 +125,10 @@ func TestSizeOfflineJSON(t *testing.T) {
 func TestSizeByDayIncludesBreakdownAndDays(t *testing.T) {
 	dataDir := tempDataDir(t)
 	seedDatabase(t, dataDir, "demo", 30)
+	dayFile := filepath.Join(dataDir, "demo", "20260101", "20260101-001.seg")
+	if err := os.WriteFile(dayFile, []byte("seg-data"), 0o644); err != nil {
+		t.Fatalf("write day file: %v", err)
+	}
 	code, stdout, stderr := runCapture(t, nil,
 		"size", "demo", "--data-dir", dataDir, "--by-day", "--json")
 	if code != 0 {
@@ -143,6 +147,14 @@ func TestSizeByDayIncludesBreakdownAndDays(t *testing.T) {
 	}
 	if len(payload.Days) != 1 || payload.Days[0]["dayLabel"] != "20260101" {
 		t.Fatalf("days: %+v", payload.Days)
+	}
+	files, ok := payload.Days[0]["files"].([]any)
+	if !ok || len(files) != 1 {
+		t.Fatalf("days[0].files = %v, want one entry", payload.Days[0]["files"])
+	}
+	file, ok := files[0].(map[string]any)
+	if !ok || file["name"] != "20260101-001.seg" || file["bytes"] != float64(len("seg-data")) {
+		t.Fatalf("file entry: %v", files[0])
 	}
 	if payload.Retention == nil || *payload.Retention != 30 {
 		t.Fatalf("retentionDays: %+v", payload.Retention)

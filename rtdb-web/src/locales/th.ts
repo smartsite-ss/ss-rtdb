@@ -157,6 +157,7 @@ export const th: Record<MessageKey, string> = {
   'databases.column.retention': 'จำนวนวันเก็บรักษา (เขียนเท่านั้น)',
   'databases.column.day': 'วัน',
   'databases.column.files': 'ไฟล์',
+  'databases.column.fileName': 'ชื่อไฟล์',
   'databases.column.bytes': 'ไบต์',
   'databases.sizeFiles': '{files} ไฟล์',
   'databases.breakdown': 'เซกเมนต์ {segments} · ดัชนี {index} · WAL {wal} · อื่น ๆ {other}',

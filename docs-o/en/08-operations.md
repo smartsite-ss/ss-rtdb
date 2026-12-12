@@ -236,6 +236,12 @@ Suggested alerts on `GET /api/v1/status`:
 | `segments.bytesToday` | Capacity planning / retention sizing |
 | `gc.maxMs` | Long GC pauses → check heap pressure |
 
+`/api/v1/status` and `/metrics` share the engine statistics snapshot: the metric count is cached by
+first-seen metric generation and rebuilt when a new metric appears or retention/restore changes the
+disk view. `segments.bytesToday` is cached for at most 1 second and invalidated on writes, scheduled
+flushes and retention/restore. The byte total may therefore lag by up to one second, but status scrapes
+no longer slow down linearly with the accumulated block count.
+
 Prometheus scrape example:
 
 ```yaml
@@ -323,3 +329,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-10-18 | §10 adds an "event-loop blocking under high write rates" row: the fallback flush is sliced (yield every 2 metrics, one `fsync` per sweep); measured at 20k points/s the worst single-sweep stall dropped from ~210–275 ms to ≤58 ms | DeepSeek-V4.1-Flash |
 | 2026-11-07 | §1 removes the unimplemented `.bfill` sidecar from the directory tree and documents out-of-order backfill; §8 recovery and backfill wording changed to day-split blocks plus a fresh segment in the historical day directory (sealed segments are never rewritten) | Tencent Hunyuan Hy |
 | 2026-10-18 | §3 backup gains a day range (`rtdbctl backup --from/--to`, API `startDay`/`endDay`, `manifest.json`); §4 restore now distinguishes replacement (full) from merge (day range, data outside the range is kept) | DeepSeek-V4.1-Flash |
+| 2026-12-12 | §9 documents the status statistics snapshot: the metric count is cached by first-seen generation and rebuilt on new metrics or retention/restore; `segments.bytesToday` is cached for at most 1 second and invalidated on writes, flushes and retention/restore | Tencent Hunyuan Hy |

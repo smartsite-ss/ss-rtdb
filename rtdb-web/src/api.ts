@@ -212,13 +212,21 @@ export interface RtdbSessionInfo {
   scopes: string[];
 }
 
-/** Footer of one day directory inside a database (`yyyyMMdd`) */
+/** One file inside a day directory; `name` is relative to that directory */
+export interface RtdbDatabaseDayFile {
+  name: string;
+  bytes: number;
+}
+
+/** Footprint of one day directory inside a database (`yyyyMMdd`) */
 export interface RtdbDatabaseDaySize {
   dateNumber: number;
   /** `yyyyMMdd` label */
   dayLabel: string;
   fileCount: number;
   totalBytes: number;
+  /** Every file under the day directory, sorted by relative name */
+  files: RtdbDatabaseDayFile[];
 }
 
 /** Byte split by file role, so the console can show segments / index / WAL separately */

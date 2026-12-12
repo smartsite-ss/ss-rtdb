@@ -153,6 +153,7 @@ export const ms: Record<MessageKey, string> = {
   'databases.column.retention': 'Hari pengekalan (tulis sahaja)',
   'databases.column.day': 'Hari',
   'databases.column.files': 'Fail',
+  'databases.column.fileName': 'Nama fail',
   'databases.column.bytes': 'Bait',
   'databases.sizeFiles': '{files} fail',
   'databases.breakdown': 'segmen {segments} · indeks {index} · WAL {wal} · lain {other}',

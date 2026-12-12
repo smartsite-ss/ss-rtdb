@@ -157,6 +157,7 @@ export const vi: Record<MessageKey, string> = {
   'databases.column.retention': 'Số ngày lưu giữ (chỉ ghi)',
   'databases.column.day': 'Ngày',
   'databases.column.files': 'Tệp',
+  'databases.column.fileName': 'Tên tệp',
   'databases.column.bytes': 'Byte',
   'databases.sizeFiles': '{files} tệp',
   'databases.breakdown': 'phân đoạn {segments} · chỉ mục {index} · WAL {wal} · khác {other}',

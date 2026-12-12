@@ -274,6 +274,11 @@ Day         Files  Size
 20261017       16  610 MiB
 ```
 
+With `--json --by-day`, each `days[]` entry also includes a `files` array of
+`{"name","bytes"}` pairs. `name` is relative to the day directory (nested files
+use `/`) and the array is sorted by name; the human-readable table above stays
+aggregate-only.
+
 ### 2.11 `repair`
 
 ```bash
@@ -353,3 +358,4 @@ systemctl start ss-rtdb
 | 2026-10-18 | §2.4 `status` output gains `write.qualityDropped` (points discarded by the quality store policy) | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-06 | "First-run token" now applies only when `auth.enabled = true` is explicitly set (off by default, so the console signs in without credentials) | Tencent Hunyuan Hy |
+| 2026-12-12 | §2.10 documents that `size --by-day --json` adds `days[].files[]` with each file's relative name and byte size | Tencent Hunyuan Hy |

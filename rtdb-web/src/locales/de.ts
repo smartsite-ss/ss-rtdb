@@ -156,6 +156,7 @@ export const de: Record<MessageKey, string> = {
   'databases.column.retention': 'Aufbewahrungstage (nur schreiben)',
   'databases.column.day': 'Tag',
   'databases.column.files': 'Dateien',
+  'databases.column.fileName': 'Dateiname',
   'databases.column.bytes': 'Bytes',
   'databases.sizeFiles': '{files} Datei(en)',
   'databases.breakdown': 'Segmente {segments} · Index {index} · WAL {wal} · sonstige {other}',

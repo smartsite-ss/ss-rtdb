@@ -247,7 +247,7 @@ export type {
 
 /* ---------- On-disk measurement (management API + `rtdbctl size`) ---------- */
 export { measureDatabaseSize, readDatabaseRetentionDays } from './size.ts';
-export type { DatabaseSizeBreakdown, DatabaseSizeReport, DaySizeEntry } from './size.ts';
+export type { DatabaseSizeBreakdown, DatabaseSizeReport, DayFileEntry, DaySizeEntry } from './size.ts';
 
 /* ---------- Retention and operations (§2.9) ---------- */
 export {

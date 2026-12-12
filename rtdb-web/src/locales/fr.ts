@@ -157,6 +157,7 @@ export const fr: Record<MessageKey, string> = {
   'databases.column.retention': 'Jours de rétention (écriture seule)',
   'databases.column.day': 'Jour',
   'databases.column.files': 'Fichiers',
+  'databases.column.fileName': 'Nom du fichier',
   'databases.column.bytes': 'Octets',
   'databases.sizeFiles': '{files} fichier(s)',
   'databases.breakdown': 'segments {segments} · index {index} · WAL {wal} · autres {other}',

@@ -168,6 +168,8 @@ export class SegmentWriter {
   private readonly buffers = new Map<string, MetricBuffer>();
   /** Value type locked on the metric's first write (persists for the writer's lifetime; cross-process locking awaits the S4 recovery flow) */
   private readonly lockedValueTypes = new Map<string, ValueType>();
+  /** Incremented when a metric name is seen for the first time; Stats caches metric names by this generation */
+  private metricGeneration = 0;
   /** The most recently seen date number, used for the cross-day test (null = not written yet) */
   private latestSeenDateNumber: number | null = null;
 
@@ -383,6 +385,11 @@ export class SegmentWriter {
     return this.lockedValueTypes.get(metricName) ?? null;
   }
 
+  /** Generation that changes only when a new metric name first appears (used by stats caching) */
+  get metricNameGeneration(): number {
+    return this.metricGeneration;
+  }
+
   /** Names of metrics that currently still have an unblocked buffer (ascending; for queries to merge "accepted but not yet flushed" points) */
   bufferedMetricNames(): string[] {
     return [...this.buffers.keys()].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
@@ -502,7 +509,10 @@ export class SegmentWriter {
     const existing = this.buffers.get(metricName);
     if (existing !== undefined) return existing;
 
-    if (!this.lockedValueTypes.has(metricName)) this.lockedValueTypes.set(metricName, valueType);
+    if (!this.lockedValueTypes.has(metricName)) {
+      this.lockedValueTypes.set(metricName, valueType);
+      this.metricGeneration += 1;
+    }
     const buffer: MetricBuffer = {
       metricName,
       valueType,

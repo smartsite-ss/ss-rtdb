@@ -564,11 +564,19 @@ func sizeCommand(environment *Environment) (int, error) {
 		payload["breakdown"] = breakdown
 		days := make([]map[string]any, 0, len(report.Days))
 		for _, day := range report.Days {
+			files := make([]map[string]any, 0, len(day.Files))
+			for _, file := range day.Files {
+				files = append(files, map[string]any{
+					"name":  file.Name,
+					"bytes": file.Bytes,
+				})
+			}
 			days = append(days, map[string]any{
 				"dateNumber": day.DateNumber,
 				"dayLabel":   day.DayLabel,
 				"fileCount":  day.FileCount,
 				"totalBytes": day.TotalBytes,
+				"files":      files,
 			})
 		}
 		payload["days"] = days

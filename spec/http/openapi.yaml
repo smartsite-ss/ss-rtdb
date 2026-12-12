@@ -237,7 +237,7 @@ paths:
       summary: On-disk footprint, per-day breakdown and the retention override of one database.
       responses:
         200:
-          description: "`database`, `directory`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[]`."
+          description: "`database`, `directory`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes`."
           content:
             application/json:
               schema:

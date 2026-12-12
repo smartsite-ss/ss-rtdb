@@ -21,6 +21,14 @@ import (
 // queryLatencySampleWindow is the number of most recent query latencies kept for the percentiles.
 const queryLatencySampleWindow = 1024
 
+// statsCacheTTL bounds how long a today-directory measurement is reused by interleaved status scrapes.
+const statsCacheTTL = 1000 * time.Millisecond
+
+// invalidateBytesTodayCache marks the cached today-directory size stale. The caller must hold writeMu.
+func (e *Engine) invalidateBytesTodayCache() {
+	e.bytesTodayCache.valid = false
+}
+
 // DatabaseMetricStats is one metric's stored statistics inside a database.
 type DatabaseMetricStats struct {
 	Metric string
@@ -244,22 +252,22 @@ func (e *Engine) Stats(ctx context.Context) (EngineStats, error) {
 	stats := EngineStats{Databases: len(databases)}
 
 	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	metrics := 0
 	var bufferedPoints int64
 	var walPendingBytes int64
 	var outstandingBatches int
 	var walLastFsyncMs int64
 	for _, database := range databases {
-		snapshot, err := e.blockSnapshot(database)
+		metricNames, err := e.metricSnapshot(database)
 		if err != nil {
-			e.writeMu.Unlock()
 			return EngineStats{}, err
 		}
-		seen := make(map[string]struct{}, len(snapshot.Metrics())+8)
-		for _, metric := range snapshot.Metrics() {
+		seen := make(map[string]struct{}, len(metricNames)+8)
+		for _, metric := range metricNames {
 			seen[metric] = struct{}{}
 		}
-		metrics += len(snapshot.Metrics())
+		metrics += len(metricNames)
 		if context, ok := e.existingDatabase(database); ok {
 			for _, metric := range context.writer.bufferedMetricNames() {
 				if _, ok := seen[metric]; ok {
@@ -275,17 +283,25 @@ func (e *Engine) Stats(ctx context.Context) (EngineStats, error) {
 			}
 		}
 	}
-	today := format.DateNumberFromTimestamp(time.Now().UnixMilli())
-	var bytesToday int64
-	for _, database := range databases {
-		measured, err := retention.MeasureDirectory(retention.DayDirectoryPath(e.dataDir, database, today))
-		if err != nil {
-			e.writeMu.Unlock()
-			return EngineStats{}, err
+
+	nowMs := time.Now().UnixMilli()
+	today := format.DateNumberFromTimestamp(nowMs)
+	cache := &e.bytesTodayCache
+	if !cache.valid || cache.dateNumber != today || nowMs-cache.atMs > int64(statsCacheTTL/time.Millisecond) {
+		var bytesToday int64
+		for _, database := range databases {
+			measured, err := retention.MeasureDirectory(retention.DayDirectoryPath(e.dataDir, database, today))
+			if err != nil {
+				return EngineStats{}, err
+			}
+			bytesToday += measured.TotalBytes
 		}
-		bytesToday += measured.TotalBytes
+		cache.dateNumber = today
+		cache.atMs = nowMs
+		cache.value = bytesToday
+		cache.valid = true
 	}
-	e.writeMu.Unlock()
+	bytesToday := cache.value
 
 	stats.Metrics = metrics
 	stats.Write = WriteStats{

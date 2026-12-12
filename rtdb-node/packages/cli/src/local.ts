@@ -39,8 +39,8 @@ import { SegmentStore } from '../../core/src/segment-store.ts';
 
 /* ---------- Public types ---------- */
 
-/* `DatabaseSizeReport` / `DaySizeEntry` live in `core/size.ts` (shared with the server management API) */
-export type { DatabaseSizeReport, DaySizeEntry } from '../../core/src/size.ts';
+/* Size-report types live in `core/size.ts` (shared with the server management API) */
+export type { DatabaseSizeReport, DayFileEntry, DaySizeEntry } from '../../core/src/size.ts';
 
 export interface RepairSummary {
   database: string;

@@ -53,8 +53,18 @@ type Engine struct {
 
 	writeMu sync.Mutex
 
-	blockCache *index.Cache
-	snapshots  map[string]*snapshotEntry
+	blockCache      *index.Cache
+	snapshots       map[string]*snapshotEntry
+	metricSnapshots map[string]*metricSnapshotEntry
+
+	// bytesTodayCache avoids re-statting every day directory on interleaved /status and /metrics
+	// scrapes. The caller holds writeMu; writes and read-state invalidation clear it.
+	bytesTodayCache struct {
+		dateNumber uint32
+		atMs       int64
+		value      int64
+		valid      bool
+	}
 
 	statsMu      sync.Mutex
 	queryCount   int64
@@ -76,6 +86,10 @@ type database struct {
 	writer    *writer
 	wal       *wal.Log
 	summaries map[string]*types.MetricSummary
+
+	// metricGeneration changes only when a metric name first appears. Stats uses it to cache the
+	// metric-name set without rebuilding the full block map on every committed block.
+	metricGeneration int64
 
 	// retentionDays is the per-database override; hasRetentionOverride distinguishes "not configured"
 	// (inherit the global default) from an explicit 0 (keep forever).
@@ -116,16 +130,17 @@ func Open(ctx context.Context, options Options) (*Engine, error) {
 		return nil, err
 	}
 	engine := &Engine{
-		options:    normalized,
-		warnings:   warnings,
-		dataDir:    normalized.DataDir,
-		lock:       dataLock,
-		databases:  make(map[string]*database),
-		blockCache: index.NewCache(int64(normalized.CacheBlocks) * 64 * 1024),
-		snapshots:  make(map[string]*snapshotEntry),
-		stopCh:     make(chan struct{}),
-		doneCh:     make(chan struct{}),
-		openedAt:   time.Now().UnixMilli(),
+		options:         normalized,
+		warnings:        warnings,
+		dataDir:         normalized.DataDir,
+		lock:            dataLock,
+		databases:       make(map[string]*database),
+		blockCache:      index.NewCache(int64(normalized.CacheBlocks) * 64 * 1024),
+		snapshots:       make(map[string]*snapshotEntry),
+		metricSnapshots: make(map[string]*metricSnapshotEntry),
+		stopCh:          make(chan struct{}),
+		doneCh:          make(chan struct{}),
+		openedAt:        time.Now().UnixMilli(),
 	}
 	if err := engine.restore(); err != nil {
 		_ = dataLock.Release()
@@ -187,11 +202,13 @@ func (e *Engine) closeDatabaseContext(name string) error {
 	return firstErr
 }
 
-// invalidateReadState drops the cached block map and decoded blocks of one database (after retention
-// deleted days or restore replaced the directory). The caller must hold writeMu.
+// invalidateReadState drops the cached block map, metric names and decoded blocks of one database
+// (after retention deleted days or restore replaced the directory). The caller must hold writeMu.
 func (e *Engine) invalidateReadState(database string) {
 	delete(e.snapshots, database)
+	delete(e.metricSnapshots, database)
 	e.blockCache.InvalidateDatabase(database)
+	e.invalidateBytesTodayCache()
 }
 
 // openDatabase builds the writer, WAL and metric summaries of one database.
@@ -260,6 +277,7 @@ func (d *database) recordMetricSummary(metric string, timestampMin int64, timest
 	if !ok {
 		summary = &types.MetricSummary{Metric: metric, FirstTs: timestampMin, LastTs: timestampMax, ValueType: valueType}
 		d.summaries[metric] = summary
+		d.metricGeneration++
 		return
 	}
 	if timestampMin < summary.FirstTs {
@@ -378,6 +396,7 @@ func (e *Engine) flushLoop(interval time.Duration) {
 				for _, databaseContext := range e.databaseSnapshot() {
 					if _, err := databaseContext.writer.flushReady(); err == nil {
 						_ = databaseContext.tryCompleteBatches()
+						e.invalidateBytesTodayCache()
 					}
 				}
 			}
@@ -437,6 +456,7 @@ func (e *Engine) WriteBatch(ctx context.Context, database string, points []types
 	context.recordBatch(receipt.BatchID, deduped)
 	context.recordMetrics(deduped)
 	e.acceptedPoints += int64(accepted)
+	e.invalidateBytesTodayCache()
 	if e.firstWriteEpochMs == 0 {
 		e.firstWriteEpochMs = time.Now().UnixMilli()
 	}

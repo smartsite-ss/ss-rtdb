@@ -163,6 +163,9 @@ const MEBIBYTE = 1024 * 1024;
  */
 const CPU_SAMPLE_MIN_INTERVAL_MS = 1_000;
 
+/** Maximum age of the cached today-directory byte total before `stats()` re-statts the directories */
+const STATS_CACHE_TTL_MS = 1_000;
+
 /** Logical CPU count of the host — denominator of `cpu.systemPercent` (fixed for the process lifetime) */
 const HOST_CPU_COUNT = Math.max(1, availableParallelism());
 
@@ -389,6 +392,12 @@ interface DatabaseContext {
   outstandingBatches: OutstandingBatch[];
 }
 
+/** Cached metric-name set used by `stats()`; keyed by the writer's first-seen metric generation */
+interface MetricNameSnapshot {
+  generation: number;
+  names: Set<string>;
+}
+
 /* ---------- Engine ---------- */
 
 export class RtdbEngine {
@@ -427,6 +436,10 @@ export class RtdbEngine {
   private readonly retentionByDatabase = new Map<string, number>();
   /** Per-database quality store overrides (read from `quality.json`; `store` only, `onReject` stays global) */
   private readonly qualityStoreByDatabase = new Map<string, QualityStorePolicy>();
+  /** Metric names cached for `stats()`; avoids a full segment-index scan on every status scrape */
+  private readonly metricSnapshots = new Map<string, MetricNameSnapshot>();
+  /** Cached today-directory byte total (invalidated by writes, flushes and retention/restore) */
+  private bytesTodayCache: { dateNumber: number; atMs: number; value: number } | null = null;
 
   private flushTimer: NodeJS.Timeout | null = null;
   /** A sliced flush sweep is in progress (a tick that lands mid-sweep is skipped, not queued) */
@@ -627,6 +640,7 @@ export class RtdbEngine {
     this.recordBatch(context, receipt.batchId, deduped);
     this.duplicatePointCount += duplicateCount;
     this.acceptedPointCount += result.accepted;
+    this.invalidateBytesTodayCache();
     if (this.firstWriteEpochMs === 0) this.firstWriteEpochMs = Date.now();
     this.tryCompleteBatches(context);
     return { accepted: result.accepted };
@@ -1061,7 +1075,7 @@ export class RtdbEngine {
     this.requireOpen();
     const databaseNames = this.listDatabaseNamesSync();
     let metrics = 0;
-    for (const database of databaseNames) metrics += this.listMetricsSync(database).length;
+    for (const database of databaseNames) metrics += this.metricNamesForStats(database).size;
 
     let bufferedPoints = 0;
     let walPendingBytes = 0;
@@ -1080,10 +1094,21 @@ export class RtdbEngine {
       if (context.wal.lastFsyncMs > walLastFsyncMs) walLastFsyncMs = context.wal.lastFsyncMs;
     }
 
-    const todayDateNumber = dateNumberFromTimestamp(Date.now());
+    const nowMs = Date.now();
+    const todayDateNumber = dateNumberFromTimestamp(nowMs);
     let bytesToday = 0;
-    for (const database of databaseNames) {
-      bytesToday += this.store.measureDayDirectoryBytes(database, todayDateNumber);
+    const cachedBytes = this.bytesTodayCache;
+    if (
+      cachedBytes !== null &&
+      cachedBytes.dateNumber === todayDateNumber &&
+      nowMs - cachedBytes.atMs < STATS_CACHE_TTL_MS
+    ) {
+      bytesToday = cachedBytes.value;
+    } else {
+      for (const database of databaseNames) {
+        bytesToday += this.store.measureDayDirectoryBytes(database, todayDateNumber);
+      }
+      this.bytesTodayCache = { dateNumber: todayDateNumber, atMs: nowMs, value: bytesToday };
     }
 
     const cacheLookups = this.reader.blockCacheHitCount + this.reader.blockCacheMissCount;
@@ -1452,6 +1477,8 @@ export class RtdbEngine {
     this.tryCompleteBatches(context);
     context.wal.close();
     this.contexts.delete(database);
+    this.metricSnapshots.delete(database);
+    this.invalidateBytesTodayCache();
   }
 
   /** Register a batch's cumulative appended count into the ledger (FIFO) */
@@ -1524,6 +1551,7 @@ export class RtdbEngine {
           // ~4–5ms each and re-blocked the loop right after every yield)
           context.writer.flushMetrics(metricNames.slice(index, index + FLUSH_SLICE_METRICS), isLastSlice);
           this.tryCompleteBatches(context);
+          this.invalidateBytesTodayCache();
         } catch (error) {
           console.error('[ss-rtdb] Scheduled block flush failed:', error);
           break;
@@ -1630,6 +1658,8 @@ export class RtdbEngine {
     const context = this.contexts.get(database);
     if (context !== undefined) context.wal.releaseCommittedDayFile(dateNumber);
     this.reader.evictDatabase(database);
+    this.metricSnapshots.delete(database);
+    this.invalidateBytesTodayCache();
   }
 
   /* ---------- Internal: startup recovery ---------- */
@@ -2008,6 +2038,25 @@ export class RtdbEngine {
   }
 
   /* ---------- Internal: database and metric lists ---------- */
+
+  /** Mark the cached today-directory size stale. Called on every mutation that touches a day directory. */
+  private invalidateBytesTodayCache(): void {
+    this.bytesTodayCache = null;
+  }
+
+  /**
+   * Metric names for `stats()` only. The full `listMetricsSync()` scan is still used by the public
+   * management API; status needs just the set size, so it is cached until a new metric name appears
+   * (or retention/restore invalidates the disk view).
+   */
+  private metricNamesForStats(database: string): Set<string> {
+    const generation = this.contexts.get(database)?.writer.metricNameGeneration ?? 0;
+    const cached = this.metricSnapshots.get(database);
+    if (cached !== undefined && cached.generation === generation) return cached.names;
+    const names = new Set(this.listMetricsSync(database).map((summary) => summary.metricName));
+    this.metricSnapshots.set(database, { generation, names });
+    return names;
+  }
 
   private listDatabaseNamesSync(): string[] {
     const names = new Set(this.store.listDatabases());

@@ -157,6 +157,7 @@ export const ja: Record<MessageKey, string> = {
   'databases.column.retention': '保持日数（書き込み専用）',
   'databases.column.day': '日',
   'databases.column.files': 'ファイル',
+  'databases.column.fileName': 'ファイル名',
   'databases.column.bytes': 'バイト',
   'databases.sizeFiles': '{files} ファイル',
   'databases.breakdown': 'セグメント {segments} · インデックス {index} · WAL {wal} · その他 {other}',

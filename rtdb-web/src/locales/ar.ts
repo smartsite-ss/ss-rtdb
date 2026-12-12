@@ -154,6 +154,7 @@ export const ar: Record<MessageKey, string> = {
   'databases.column.retention': 'أيام الاحتفاظ (كتابة فقط)',
   'databases.column.day': 'اليوم',
   'databases.column.files': 'الملفات',
+  'databases.column.fileName': 'اسم الملف',
   'databases.column.bytes': 'البايتات',
   'databases.sizeFiles': '{files} ملف',
   'databases.breakdown': 'المقاطع {segments} · الفهرس {index} · WAL {wal} · أخرى {other}',

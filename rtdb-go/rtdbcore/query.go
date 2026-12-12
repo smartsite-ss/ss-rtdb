@@ -79,6 +79,33 @@ func (e *Engine) blockSnapshot(database string) (*index.Snapshot, error) {
 	return snapshot, nil
 }
 
+// metricSnapshotEntry is the metric-name set used by Stats. Unlike the block map it stays valid
+// while blocks are appended for metrics that are already known: Stats only needs the metric count.
+type metricSnapshotEntry struct {
+	metrics    []string
+	generation int64
+}
+
+// metricSnapshot returns the metric names of one database. The caller must hold writeMu, which
+// guards the cache. A new metric name or read-state invalidation rebuilds the set; additional
+// blocks of an existing metric do not.
+func (e *Engine) metricSnapshot(database string) ([]string, error) {
+	generation := int64(0)
+	if context, ok := e.existingDatabase(database); ok {
+		generation = context.metricGeneration
+	}
+	if entry, ok := e.metricSnapshots[database]; ok && entry.generation == generation {
+		return entry.metrics, nil
+	}
+	snapshot, err := index.Build(e.dataDir, database)
+	if err != nil {
+		return nil, err
+	}
+	metrics := snapshot.Metrics()
+	e.metricSnapshots[database] = &metricSnapshotEntry{metrics: metrics, generation: generation}
+	return metrics, nil
+}
+
 /* ---------- Block decoding ---------- */
 
 // segmentKey identifies a segment inside one database.

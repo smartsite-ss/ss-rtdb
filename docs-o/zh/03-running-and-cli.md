@@ -266,6 +266,10 @@ Day         Files  Size
 20261017       16  610 MiB
 ```
 
+`--json --by-day` 时，每个 `days[]` 条目还包含 `files` 数组，元素为
+`{"name","bytes"}`：`name` 是相对日目录的路径（嵌套文件用 `/` 分隔），数组按名称排序；
+上面的文本表格仍只显示按天汇总。
+
 ### 2.11 `repair`
 
 ```bash
@@ -344,3 +348,4 @@ systemctl start ss-rtdb
 | 2026-10-18 | §2.4 `status` 输出新增 `write.qualityDropped`（质量落盘策略丢弃的点数） | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
 | 2026-12-06 | 「首次运行令牌」改为显式开启 `auth.enabled = true` 才适用（默认关闭、控制台免登录） | Tencent Hunyuan Hy |
+| 2026-12-12 | §2.10 说明 `size --by-day --json` 的 `days[].files[]` 新增每个文件的相对名称与字节大小 | Tencent Hunyuan Hy |
