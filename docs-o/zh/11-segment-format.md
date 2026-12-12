@@ -238,7 +238,9 @@ codecId 已固定进格式，**不得复用或重排**：
    遇到 Footer / 损坏即停——掉电截断的段文件仍能读出全部完整块。
 2. 段内索引区缺失或与实际块区不一致 → 从实际块区重建，并原子重写 `.idx` 镜像。
 3. 读 WAL（当日 JSONL），解析出**尚未落段**的点（按批次完成状态判断），按写入顺序重放
-   进引擎（走正常写入路径，含去重与类型锁定）；遗留 WAL 注册为收养批次（§6.2）。
+   进引擎（走正常写入路径，含去重与类型锁定）；遗留 WAL 注册为收养批次（§6.2）。两个运行时
+   都按 64K 点分批重放，最后刷完剩余缓冲并完成收养批次后才开始监听；这样峰值启动内存有界，
+   不会为一大段崩溃窗口再分配一份完整的 WAL 副本。
 4. 全程持 `{dataDir}/lock` 独占锁；离线命令（`size` / `repair` / `restore` / `archive` /
    不带 `days` 的 `retention`）在服务运行时执行会返回 `E_DB_LOCKED`。
 
@@ -279,7 +281,7 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 写缓冲、成块触发、块编码 | `rtdb-node/packages/core/src/segment-writer.ts` |
 | codec 注册与自动选择 | `rtdb-node/packages/core/src/encoder/registry.ts`（及 `encoder/*-codec.ts`） |
 | WAL：行格式 / 批次 / 安全点 / 截断 | `rtdb-node/packages/core/src/wal.ts` |
-| 写入编排、批次账本、恢复重放 | `rtdb-node/packages/core/src/engine.ts` |
+| 写入编排、批次账本、恢复重放（64K 点分批） | `rtdb-node/packages/core/src/engine.ts`；`rtdb-go/rtdbcore/engine.go` |
 
 ---
 
@@ -292,3 +294,4 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 2026-10-18 | 质量位落地：§1 目录树补 `retention.json` / `quality.json`；§2.2 flags bit2 `qualityPresent` 由预留改为实装（块尾 `pointCount` B 质量数组，全 Good 零开销）；§4 CRC 链纳入质量数组；§5 写入链路新增质量落盘策略步骤（reject / drop）；§6 WAL `q` 语义更新；§8 常量表补 `qualityStore` / `qualityOnReject` 与质量值域 | DeepSeek-V4.1-Flash |
 | 2026-11-07 | §2.1 / §2.2 flags 的 backfill 位标注为格式预留；§5 第 9 步补「按数据日拆块」：跨日块会使日目录剪枝漏点，回补数据改落历史日目录的新容量段 | Tencent Hunyuan Hy |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
+| 2026-12-12 | §7 启动恢复补充 Go / Node 按 64K 点分批重放 WAL、最后刷完缓冲并完成收养批次后才监听；§9 实现索引列出两侧引擎文件 | DeepSeek-V4.1-Flash |

@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -415,5 +416,20 @@ func TestResolveAuthStorePath(t *testing.T) {
 	}
 	if got := resolveAuthStorePath("/etc/custom.json", "/data", "rtdb-users.json"); got != "/etc/custom.json" {
 		t.Fatalf("configured store path must win: got %q", got)
+	}
+}
+
+func TestIsServeShutdownError(t *testing.T) {
+	if !isServeShutdownError(nil) {
+		t.Fatal("nil serve error must be a clean exit")
+	}
+	if !isServeShutdownError(http.ErrServerClosed) {
+		t.Fatal("http.ErrServerClosed must be a clean exit")
+	}
+	if !isServeShutdownError(fmt.Errorf("accept tcp: %w", net.ErrClosed)) {
+		t.Fatal("wrapped net.ErrClosed must be a clean exit")
+	}
+	if isServeShutdownError(fmt.Errorf("listen failed")) {
+		t.Fatal("an unrelated serve error must fail")
 	}
 }

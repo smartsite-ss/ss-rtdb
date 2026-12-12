@@ -316,6 +316,18 @@ The plaintext token is **shown exactly once** at issue time (`token: …`); only
 no expiry when `--ttl` is omitted. `token list` shows the state column: `active` / `revoked` /
 `expired`.
 
+### Release upload with a private deploy config
+
+`bin\upload-rtdb.bat` builds the package and uploads the zip plus its `.sha256` over SCP. Besides CLI
+options and `RTDB_DEPLOY_*` environment variables, it reads `release/private/deploy.conf.json` (ignored
+by git, same shape as the ss-v7 deploy config) for `server.host|port|username|password`,
+`deploy.remoteRoot` and `release.tag|backend|targetOs|arch`. Explicit arguments win over the config.
+When no `--key` is supplied, `server.password` is passed to OpenSSH through `bin\lib\ssh-askpass.bat`;
+the password is never printed or stored outside the private config. Keep that directory out of version
+control. The generated `.sha256` file uses LF line endings so `sha256sum -c` works on Linux, and the
+zip is created with Windows `tar.exe` (bsdtar) so its entries use forward-slash relative paths and can
+be extracted directly on Linux.
+
 ---
 
 ## 3. Typical operator session
@@ -359,3 +371,7 @@ systemctl start ss-rtdb
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-06 | "First-run token" now applies only when `auth.enabled = true` is explicitly set (off by default, so the console signs in without credentials) | Tencent Hunyuan Hy |
 | 2026-12-12 | §2.10 documents that `size --by-day --json` adds `days[].files[]` with each file's relative name and byte size | Tencent Hunyuan Hy |
+| 2026-12-12 | §2 documents the gitignored private deploy config fallback and ssh-askpass password handling for `bin\upload-rtdb.bat` | Tencent Hunyuan Hy |
+| 2026-12-12 | `.sha256` files are now written with LF endings so Linux `sha256sum -c` verifies them correctly | Tencent Hunyuan Hy |
+| 2026-12-12 | Release zips are now written by Windows `tar.exe` with forward-slash entries, so Linux extraction keeps valid relative paths | Tencent Hunyuan Hy |
+| 2026-12-12 | Graceful `SIGINT`/`SIGTERM` shutdown now exits 0 when closing the listener returns a wrapped `net.ErrClosed` (previously systemd recorded the stop as failed) | DeepSeek-V4.1-Flash |

@@ -358,13 +358,14 @@ set "ZIP_FAILED=0"
 if "!PKG_ZIP!"=="1" if not "!PKG_TAG!"=="" (
     echo [INFO] creating the zip archive ...
     if exist "!TARGET!.zip" del /f /q "!TARGET!.zip" >nul 2>&1
-    REM Compress-Archive does not stop on errors by default (the script would report success on a
-    REM locked file), so force $ErrorActionPreference=Stop and verify the result. Antivirus scans and
-    REM a running instance of the package usually release the lock within a few seconds -> retry.
+    REM Use Windows bsdtar (tar.exe) instead of Compress-Archive: Compress-Archive writes
+    REM backslash separators into zip entries, which creates invalid paths when extracted on Linux.
+    REM The -C form stores relative paths with forward slashes and does not include the target
+    REM directory itself. Retry briefly because antivirus scans can lock packaged files.
     set "ZIP_OK=0"
     for /l %%A in (1,1,3) do (
         if "!ZIP_OK!"=="0" (
-            powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Compress-Archive -Path '!TARGET!\*' -DestinationPath '!TARGET!.zip' -Force"
+            tar.exe -a -cf "!TARGET!.zip" -C "!TARGET!" .
             if not errorlevel 1 if exist "!TARGET!.zip" set "ZIP_OK=1"
             if "!ZIP_OK!"=="0" (
                 echo [WARN] zip attempt %%A failed - retrying in 3s ...
@@ -373,11 +374,11 @@ if "!PKG_ZIP!"=="1" if not "!PKG_TAG!"=="" (
         )
     )
     if "!ZIP_OK!"=="0" (
-        echo [ERROR] cannot create !TARGET!.zip - a file inside the package is locked.
+        echo [ERROR] cannot create !TARGET!.zip - check that tar.exe is available and no file is locked.
         echo         Stop the server that runs this package ^(bin\stop.bat in the target^) and retry.
         set "ZIP_FAILED=1"
     ) else (
-        powershell -NoProfile -Command "$ErrorActionPreference='Stop'; (Get-FileHash -Algorithm SHA256 '!TARGET!.zip').Hash.ToLower() + '  ' + (Split-Path -Leaf '!TARGET!.zip') | Set-Content -Encoding ascii '!TARGET!.zip.sha256'"
+        powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $line=(Get-FileHash -Algorithm SHA256 '!TARGET!.zip').Hash.ToLower() + '  ' + (Split-Path -Leaf '!TARGET!.zip'); [IO.File]::WriteAllText('!TARGET!.zip.sha256', $line + [char]10, [Text.UTF8Encoding]::new($false))"
         if errorlevel 1 (
             echo [ERROR] cannot write !TARGET!.zip.sha256.
             set "ZIP_FAILED=1"

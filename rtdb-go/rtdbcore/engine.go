@@ -156,7 +156,8 @@ func (e *Engine) restore() error {
 	if err != nil {
 		return err
 	}
-	for _, databaseReport := range report.Databases {
+	for index := range report.Databases {
+		databaseReport := &report.Databases[index]
 		databaseContext, err := e.openDatabase(databaseReport.Database)
 		if err != nil {
 			e.closeDatabases()
@@ -167,6 +168,9 @@ func (e *Engine) restore() error {
 			e.closeDatabases()
 			return err
 		}
+		// Release this database's WAL slice before replaying the next database; otherwise every
+		// database's full WAL stays reachable until Open returns.
+		databaseReport.ReplayedEntries = nil
 	}
 	return nil
 }
@@ -292,32 +296,43 @@ func (d *database) recordMetricSummary(metric string, timestampMin int64, timest
 }
 
 // replay feeds recovered WAL entries back through the write path, then completes the adopted batch
-// so the safe point can truncate the WAL.
+// so the safe point can truncate the WAL. Entries are replayed in bounded chunks instead of one
+// giant slice: a large crash window (tens of millions of points) would otherwise allocate a second
+// full copy of the WAL in memory and can push a small host into swap thrash before the first block
+// is written. The adopted batch is completed once, after every chunk is durable.
+const replayChunkPoints = 64 * 1024
+
 func (d *database) replay(entries []wal.Entry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	points := make([]types.WritePoint, 0, len(entries))
-	for _, entry := range entries {
-		value, err := valueFromWAL(entry)
-		if err != nil {
+	for start := 0; start < len(entries); start += replayChunkPoints {
+		end := start + replayChunkPoints
+		if end > len(entries) {
+			end = len(entries)
+		}
+		points := make([]types.WritePoint, 0, end-start)
+		for _, entry := range entries[start:end] {
+			value, err := valueFromWAL(entry)
+			if err != nil {
+				return err
+			}
+			points = append(points, types.WritePoint{
+				Metric: entry.MetricName,
+				Point:  types.Point{Timestamp: entry.Timestamp, Value: value, Quality: entry.Quality},
+			})
+		}
+		if _, _, err := d.writer.checkBatch(points); err != nil {
 			return err
 		}
-		points = append(points, types.WritePoint{
-			Metric: entry.MetricName,
-			Point:  types.Point{Timestamp: entry.Timestamp, Value: value, Quality: entry.Quality},
-		})
-	}
-	if _, _, err := d.writer.checkBatch(points); err != nil {
-		return err
-	}
-	if _, err := d.writer.append(points); err != nil {
-		return err
+		if _, err := d.writer.append(points); err != nil {
+			return err
+		}
+		d.recordMetrics(points)
 	}
 	if _, err := d.writer.flushAll(); err != nil {
 		return err
 	}
-	d.recordMetrics(points)
 	d.wal.CompleteBatch(wal.AdoptedBatchID)
 	if _, err := d.wal.CommitSafePoint(); err != nil {
 		return err

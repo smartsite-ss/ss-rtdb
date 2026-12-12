@@ -11,6 +11,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -195,13 +196,19 @@ func serveCommand(environment *Environment) (int, error) {
 	}()
 	serveError := http.Serve(listener, instance.Handler())
 	shutdownFailure := engine.Close(ctx)
-	if serveError != nil && serveError != http.ErrServerClosed {
+	if !isServeShutdownError(serveError) {
 		return 1, serveError
 	}
 	if shutdownFailure != nil {
 		return 1, shutdownFailure
 	}
 	return 0, nil
+}
+
+// isServeShutdownError treats the normal signal-triggered listener close as a clean exit.
+// Closing the listener makes http.Serve return a wrapped net.ErrClosed, not http.ErrServerClosed.
+func isServeShutdownError(err error) bool {
+	return err == nil || err == http.ErrServerClosed || errors.Is(err, net.ErrClosed)
 }
 
 /* ---------- status ---------- */

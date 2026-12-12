@@ -186,6 +186,16 @@ function roundPercent(value: number): number {
  */
 const FLUSH_SLICE_METRICS = 2;
 
+/**
+ * Points converted and appended per startup replay chunk.
+ *
+ * A crash window can leave tens of millions of WAL entries. Building one `WritePoint[]` for the whole
+ * window doubles the peak memory (the recovered entries are already in memory) and can push a small
+ * host into swap thrash before the first block is written. Chunking keeps the transient array bounded;
+ * the adopted batch is still completed once, after every chunk is durable.
+ */
+const REPLAY_CHUNK_POINTS = 64 * 1024;
+
 /* ---------- Public types ---------- */
 
 /** Engine runtime metrics (status output, per Detailed Design §3.4; only `write.backfilled` remains deferred to M2) */
@@ -1487,6 +1497,15 @@ export class RtdbEngine {
     for (const point of points) {
       batchCounts.set(point.metricName, (batchCounts.get(point.metricName) ?? 0) + 1);
     }
+    this.recordBatchCounts(context, batchId, batchCounts);
+  }
+
+  /** Register pre-counted points; startup replay uses this so it never has to retain the whole batch */
+  private recordBatchCounts(
+    context: DatabaseContext,
+    batchId: number,
+    batchCounts: ReadonlyMap<string, number>,
+  ): void {
     const cumulativeByMetric = new Map<string, number>();
     for (const [metricName, count] of batchCounts) {
       const total = (context.appendedByMetric.get(metricName) ?? 0) + count;
@@ -1679,7 +1698,7 @@ export class RtdbEngine {
       else list.push(entry);
     }
 
-    const replayedWritePoints: WritePoint[] = [];
+    const replayedCounts = new Map<string, number>();
     for (const [metricName, entries] of byMetric) {
       let minTimestamp = Number.POSITIVE_INFINITY;
       let maxTimestamp = Number.NEGATIVE_INFINITY;
@@ -1697,26 +1716,36 @@ export class RtdbEngine {
         });
         for (const point of existing) existingTimestamps.add(point.timestamp);
       }
-      for (const entry of entries) {
-        if (existingTimestamps.has(entry.timestamp)) {
-          this.duplicatePointCount += 1;
-          continue;
+      for (let start = 0; start < entries.length; start += REPLAY_CHUNK_POINTS) {
+        const end = Math.min(start + REPLAY_CHUNK_POINTS, entries.length);
+        const replayedWritePoints: WritePoint[] = [];
+        for (let index = start; index < end; index += 1) {
+          const entry = entries[index]!;
+          if (existingTimestamps.has(entry.timestamp)) {
+            this.duplicatePointCount += 1;
+            continue;
+          }
+          replayedWritePoints.push({
+            metricName,
+            timestamp: entry.timestamp,
+            value: entry.value,
+            quality: entry.quality,
+          });
         }
-        replayedWritePoints.push({
-          metricName,
-          timestamp: entry.timestamp,
-          value: entry.value,
-          quality: entry.quality,
-        });
+        if (replayedWritePoints.length > 0) {
+          const result = context.writer.append(replayedWritePoints);
+          this.acceptedPointCount += result.accepted;
+          replayedCounts.set(metricName, (replayedCounts.get(metricName) ?? 0) + result.accepted);
+        }
       }
     }
 
-    if (replayedWritePoints.length > 0) {
-      const result = context.writer.append(replayedWritePoints);
-      this.acceptedPointCount += result.accepted;
-    }
-    this.recordBatch(context, WAL_ADOPTED_BATCH_ID, replayedWritePoints);
+    // Flush the remaining sub-block buffers before completing the adopted batch, so the WAL safe
+    // point can advance instead of holding the entire crash window for the next timer sweep.
+    context.writer.flushAll();
+    this.recordBatchCounts(context, WAL_ADOPTED_BATCH_ID, replayedCounts);
     this.tryCompleteBatches(context);
+    databaseReport.replayedEntries = [];
   }
 
   /** Read each database's `retention.json` override (databases missing it are not registered, falling back to the global default) */

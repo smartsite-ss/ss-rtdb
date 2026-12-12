@@ -45,7 +45,7 @@
 | 生成发布包（输出到 `release\ss-rtdb-<version>\`） | `bin\build-release.bat`（可指定版本：`bin\build-release.bat 0.2.0`） |
 | 生成单文件 exe（Node SEA，输出 `release\sea\rtdb-server.exe`） | `bin\build-sea.bat` |
 | 构建跨后端发布包（Node / Go，可输出 zip + sha256） | `bin\publish-rtdb.bat [--backend=node/go/node,go] [--target-os=win/linux] [--arch=amd64/arm64] [--tag=v0.2.0] [--zip]`（选项见脚本文件头；发布包默认引导管理员 `admin` / `admin`，写入 `SIGN-IN.txt`） |
-| 构建并上传发布包到服务器（SCP，可选 SSH 重启） | `bin\upload-rtdb.bat --host=<host> --user=<user> --dest=<dir> --tag=v0.2.0`（可加 `--backend=go --target-os=linux --restart`；`RTDB_DEPLOY_*` 环境变量可作默认值） |
+| 构建并上传发布包到服务器（SCP，可选 SSH 重启） | `bin\upload-rtdb.bat --host=<host> --user=<user> --dest=<dir> --tag=v0.2.0`（可加 `--backend=go --target-os=linux --restart`；`RTDB_DEPLOY_*` 环境变量或 gitignore 的 `release/private/deploy.conf.json` 可作默认值，口令经 `ssh-askpass` 读取；`.sha256` 为 LF 行尾便于 Linux `sha256sum -c`，zip 由 `tar.exe` 生成、`/` 路径分隔符可在 Linux 直接解压） |
 | 使用 CLI / rtdbctl 包装脚本 | `node packages/cli/src/main.ts status`、`npx rtdbctl status`、`bin\rtdbctl.bat status` |
 | 运行 Smart Site 模拟客户端（写入实时数据） | `npm run demo:smart-site -- --once --verify`；Windows 包装：`bin\demo-smart-site.bat list` / `bin\demo-smart-site.bat stream 60`（见文档 10） |
 | 启动演示服务器（读取 `demo/conf` 统一配置） | `bin\start-demo-server.bat`（端口被占用时 `set RTDB_PORT=6190`） |
@@ -408,3 +408,8 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-06 | §10 同步 `auth.enabled` 默认关闭（Web 免登录）与开启鉴权时的 `admin` / `admin` 引导账号；Node/Go 内置默认值、运行期配置、schema、登录表单与 16 种语言提示一并调整 | Tencent Hunyuan Hy |
 | 2026-12-07 | 新增 §4 第 13 条「功能新增与缺陷修复必须 Node / Go 双后端同步」：给出引擎 / 协议 / CLI / SDK 两侧路径映射、门禁三重验证、单边交付时须在《接口矩阵》标 `⬜` 并注明适用范围；§8 检查清单第 1/2/3/4/5/7 条同步改为双运行时口径 | DeepSeek-V4.1-Flash |
 | 2026-12-07 | 首部英文摘要补「Node / Go 双后端同变更集交付」提示；§3 布局补 `rtdb-go/`（rtdbcore / rtdbserver / internal / cmd / conformance），与 §4 第 13 条路径映射对齐 | DeepSeek-V4.1-Flash |
+| 2026-12-12 | §2 上传命令补充 gitignore 的 `release/private/deploy.conf.json` 私有部署配置与 `ssh-askpass` 口令读取；新增 `bin\lib\ssh-askpass.bat` | Tencent Hunyuan Hy |
+| 2026-12-12 | 修正 `bin\publish-rtdb.bat` 的 `.sha256` 为 LF 行尾，避免 Linux `sha256sum -c` 把 CR 当作文件名；同步 §2 命令说明 | Tencent Hunyuan Hy |
+| 2026-12-12 | `bin\publish-rtdb.bat` 改用 Windows `tar.exe` 生成 zip，条目使用 `/` 路径分隔符，避免 Linux 解压出反斜杠文件名；§2 命令说明同步 | Tencent Hunyuan Hy |
+| 2026-12-12 | 启动 WAL 重放改为 64K 点分批（Go `rtdbcore/engine.go`、Node `packages/core/src/engine.ts`），最后统一 flush 并完成收养批次；避免大崩溃窗口在内存中复制整份 WAL；文档 11 中英同步 | DeepSeek-V4.1-Flash |
+| 2026-12-12 | Go `rtdbctl serve` 优雅退出修正：关闭监听导致的 wrapped `net.ErrClosed` 视为正常，SIGINT/SIGTERM 退出码 0；文档 03 中英同步 | DeepSeek-V4.1-Flash |

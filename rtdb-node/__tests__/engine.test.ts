@@ -381,7 +381,7 @@ describe('引擎: WAL 批次与安全点', () => {
     }
   });
 
-  it('启动重放 WAL 残留（模拟崩溃）：未落盘点入缓冲可查，关闭刷段后落段可查', async () => {
+  it('启动重放 WAL 残留（模拟崩溃）：重放后刷段并推进安全点，重开仍可查', async () => {
     const dataDir = createDataDir();
     const database = 'crashdb';
     // 直接以底层 WAL 追加（不刷段、不取数据根锁），模拟上次崩溃遗留的未落段数据
@@ -398,7 +398,8 @@ describe('引擎: WAL 批次与安全点', () => {
       });
       assert.deepStrictEqual(series.points.map((point) => point.value), [1.5, 2.5], '重放点应立即可查');
       const stats = await engine.stats();
-      assert.ok(stats.wal.pendingBytes > 0, '采纳批次未完成前 WAL 保留');
+      assert.equal(stats.wal.pendingBytes, 0, '重放完成后安全点应截断 WAL');
+      assert.equal(stats.wal.outstandingBatches, 0);
     } finally {
       await engine.close();
     }
@@ -416,6 +417,31 @@ describe('引擎: WAL 批次与安全点', () => {
       assert.equal(metrics[0].metricName, 'crash.metric');
     } finally {
       await reopened.close();
+    }
+  });
+
+  it('replays a large crash window in bounded chunks and advances the safe point', async () => {
+    const dataDir = createDataDir();
+    const database = 'chunkdb';
+    const store = new SegmentStore({ dataDir });
+    const wal = new WriteAheadLog({ store, database });
+    const values = Array.from({ length: 70_000 }, (_, index) => index);
+    wal.append(pointsFrom('chunk.metric', values, DAY_BASE, 1));
+    wal.close();
+
+    const engine = await openEngine(dataDir);
+    try {
+      const stats = await engine.stats();
+      assert.equal(stats.wal.pendingBytes, 0, 'all replay chunks should be durable before open returns');
+      assert.equal(stats.wal.outstandingBatches, 0);
+      const count = await engine.queryCount(database, 'chunk.metric', {
+        start: DAY_BASE,
+        end: DAY_BASE + values.length,
+        exact: true,
+      });
+      assert.equal(count, values.length);
+    } finally {
+      await engine.close();
     }
   });
 });

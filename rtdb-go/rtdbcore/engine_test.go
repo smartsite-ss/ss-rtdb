@@ -410,6 +410,41 @@ func TestEngineReplaysWalAfterRestart(t *testing.T) {
 	}
 }
 
+// TestEngineReplaysWalInBoundedChunks writes more entries than one replay chunk and verifies that
+// the chunked path persists every point before Open returns.
+func TestEngineReplaysWalInBoundedChunks(t *testing.T) {
+	dataDir := t.TempDir()
+	base := dayTimestamp(4)
+	total := replayChunkPoints + 1
+	log, err := wal.Open(wal.Options{DataDir: dataDir, Database: "plant"})
+	if err != nil {
+		t.Fatalf("open wal: %v", err)
+	}
+	points := make([]wal.Point, 0, total)
+	for index := 0; index < total; index++ {
+		points = append(points, wal.Point{
+			MetricName: "chunked.replay",
+			Timestamp:  base + int64(index),
+			Value:      float64(index),
+		})
+	}
+	if _, err := log.Append(points); err != nil {
+		t.Fatalf("append wal: %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatalf("close wal: %v", err)
+	}
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close engine: %v", err)
+	}
+	persisted := readDatabasePoints(t, dataDir, "plant")
+	if len(persisted) != total {
+		t.Fatalf("persisted %d chunked replay points, want %d", len(persisted), total)
+	}
+}
+
 func TestEngineSetRetentionPersists(t *testing.T) {
 	dataDir := t.TempDir()
 	engine := openEngine(t, DefaultOptions(dataDir))

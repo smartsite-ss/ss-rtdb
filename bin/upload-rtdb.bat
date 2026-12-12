@@ -36,6 +36,10 @@ REM
 REM  Environment fallbacks: RTDB_DEPLOY_HOST, RTDB_DEPLOY_USER, RTDB_DEPLOY_DEST,
 REM  RTDB_DEPLOY_PORT, RTDB_DEPLOY_KEY, RTDB_DEPLOY_RESTART_CMD.
 REM
+REM  Private fallback: release/private/deploy.conf.json (gitignored) supplies
+REM  server.host/port/username, deploy.remoteRoot and release.tag/backend/targetOs/arch.
+REM  server.password is read by bin\lib\ssh-askpass.bat when no --key is given.
+REM
 REM  Examples:
 REM    bin\upload-rtdb.bat --host=10.0.0.5 --user=deploy --dest=/opt/ss-rtdb --tag=v0.2.0
 REM    bin\upload-rtdb.bat --host=10.0.0.5 --user=root --dest=/opt/ss-rtdb --tag=v0.2.0 ^
@@ -64,6 +68,21 @@ set "U_RESTART=0"
 set "U_RESTART_CMD=%RTDB_DEPLOY_RESTART_CMD%"
 set "U_HELP=0"
 set "U_ARGS=%*"
+
+REM ------------------------------------------------------------------ private config fallback
+REM  The private file is gitignored (release/private/) and mirrors the ss-v7 deploy.conf.json shape.
+set "U_PRIVATE_CONFIG=%ROOT%\release\private\deploy.conf.json"
+if not exist "%U_PRIVATE_CONFIG%" goto :private_config_done
+for %%F in ("%U_PRIVATE_CONFIG%") do set "U_PRIVATE_CONFIG=%%~fF"
+if "!U_HOST!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.server.host"`) do set "U_HOST=%%v"
+if "!U_USER!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.server.username"`) do set "U_USER=%%v"
+if "!U_PORT!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.server.port"`) do set "U_PORT=%%v"
+if "!U_DEST!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.deploy.remoteRoot"`) do set "U_DEST=%%v"
+if "!U_TAG!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.release.tag"`) do set "U_TAG=%%v"
+if "!U_BACKEND!"=="node" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.release.backend"`) do if not "%%v"=="" set "U_BACKEND=%%v"
+if "!U_OS!"=="win" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.release.targetOs"`) do if not "%%v"=="" set "U_OS=%%v"
+if "!U_ARCH!"=="amd64" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.release.arch"`) do if not "%%v"=="" set "U_ARCH=%%v"
+:private_config_done
 
 :parse_args
 if "!U_ARGS!"=="" goto :args_done
@@ -104,6 +123,13 @@ if "!U_USER!"=="" goto :usage
 if "!U_DEST!"=="" goto :usage
 if "!U_TAG!"=="" goto :usage
 if "!U_PORT!"=="" set "U_PORT=22"
+
+REM  Use the private config password through OpenSSH askpass when no identity file was supplied.
+if exist "%U_PRIVATE_CONFIG%" if "!U_KEY!"=="" (
+    set "SSH_ASKPASS=%~dp0lib\ssh-askpass.bat"
+    set "SSH_ASKPASS_REQUIRE=force"
+    set "DISPLAY=:0"
+)
 
 call "%~dp0lib\check-env.bat" node
 if errorlevel 1 exit /b 1

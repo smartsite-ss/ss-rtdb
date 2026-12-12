@@ -306,6 +306,16 @@ rtdbctl token revoke 7f3c9a1e...
 所属用户的角色（用户不存在时为 `write`），省略 `--ttl` 表示永不过期。`token list` 会显示状态列：
 `active` / `revoked` / `expired`。
 
+### 使用私有部署配置上传发布包
+
+`bin\upload-rtdb.bat` 构建发布包并通过 SCP 上传 zip 与 `.sha256`。除命令行参数与 `RTDB_DEPLOY_*`
+环境变量外，脚本还会读取 `release/private/deploy.conf.json`（已被 git 忽略，结构与 ss-v7 部署配置一致）
+中的 `server.host|port|username|password`、`deploy.remoteRoot` 与 `release.tag|backend|targetOs|arch`；
+显式参数优先于配置文件。未提供 `--key` 时，`server.password` 由 `bin\lib\ssh-askpass.bat` 交给
+OpenSSH，不会打印，也不会写入私有配置以外的位置。该目录必须保持不入库。生成的 `.sha256`
+使用 LF 行尾，便于在 Linux 上执行 `sha256sum -c`；zip 由 Windows `tar.exe`（bsdtar）生成，条目使用
+`/` 相对路径分隔符，可在 Linux 直接解压。
+
 ---
 
 ## 3. 典型运维流程
@@ -349,3 +359,7 @@ systemctl start ss-rtdb
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
 | 2026-12-06 | 「首次运行令牌」改为显式开启 `auth.enabled = true` 才适用（默认关闭、控制台免登录） | Tencent Hunyuan Hy |
 | 2026-12-12 | §2.10 说明 `size --by-day --json` 的 `days[].files[]` 新增每个文件的相对名称与字节大小 | Tencent Hunyuan Hy |
+| 2026-12-12 | §2 说明 `bin\upload-rtdb.bat` 的 gitignore 私有部署配置回退与 `ssh-askpass` 口令传递方式 | Tencent Hunyuan Hy |
+| 2026-12-12 | 修正 `.sha256` 行尾为 LF，避免 Linux `sha256sum -c` 将 CR 计入文件名 | Tencent Hunyuan Hy |
+| 2026-12-12 | 发布 zip 改用 Windows `tar.exe` 生成，条目使用 `/` 路径分隔符，避免 Linux 解压出反斜杠文件名 | Tencent Hunyuan Hy |
+| 2026-12-12 | 修正优雅退出：`SIGINT`/`SIGTERM` 关闭监听返回 wrapped `net.ErrClosed` 时按成功退出（原 systemd 会记为 failed） | DeepSeek-V4.1-Flash |
