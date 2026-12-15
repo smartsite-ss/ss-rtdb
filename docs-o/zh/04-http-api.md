@@ -402,14 +402,17 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 #     "fileCount": 42,
 #     "totalBytes": 1932735283,
 #     "files": [
-#       { "name": "20261017-001.idx", "bytes": 120000000 },
-#       { "name": "20261017-001.seg", "bytes": 1812735283 }
+#       { "name": "20261017-001.idx", "bytes": 120000000, "modifiedAt": 1792251600000 },
+#       { "name": "20261017-001.seg", "bytes": 1812735283, "modifiedAt": 1792251600000 }
 #     ]
 #   }]
 # }
 ```
 
 数据库不存在返回 `404 E_DB_NOT_FOUND`；库名非法返回 `400 E_INVALID_POINT`。
+
+`days[].files[].modifiedAt` 是文件的修改时间（毫秒 epoch），控制台在文件弹窗里按本地时间
+`YYYY-MM-DD HH:mm:ss` 展示；据此可区分"早已封口的日目录"与"仍在追加的活跃段"。
 
 ---
 
@@ -788,3 +791,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-06 | 明确 `auth.enabled` 默认 `false`，本机实例默认免令牌；开启鉴权后的引导管理员口令改为 `admin` / `admin`，§7.3 登录示例同步 | Tencent Hunyuan Hy |
 | 2026-12-09 | §8 `GET /api/v1/status` 新增 `build` 段（`backend` / `version` / `builtAt`），客户端据此识别运行时与已部署版本；`GET /health` 报告同一版本号但去掉前导 `v`；同步更新 `spec/http/status.schema.json` 与打包的 API 文档摘要 | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §5.1 数据库详情的按天明细新增 `days[].files[].name|bytes`（文件相对名称与字节大小）；API 文档 / OpenAPI 摘要同步 | Tencent Hunyuan Hy |
+| 2026-12-15 | §5.1 数据库详情的按天明细新增 `days[].files[].modifiedAt`（文件最后修改时间，毫秒 epoch，Node / Go 双侧一致）；`spec/api/api-docs.json` 摘要同步 | DeepSeek-V4.1-Flash |

@@ -375,9 +375,9 @@ func TestDatabaseDetailMatchesNodeShape(t *testing.T) {
 		t.Fatalf("create day directory: %v", err)
 	}
 	files := map[string]int{
-		filepath.Join(dayDirectory, "20261207-001.seg"):        10,
-		filepath.Join(dayDirectory, "20261207-001.idx"):        5,
-		filepath.Join(databaseDirectory, "20261207.wal"):       3,
+		filepath.Join(dayDirectory, "20261207-001.seg"):         10,
+		filepath.Join(dayDirectory, "20261207-001.idx"):         5,
+		filepath.Join(databaseDirectory, "20261207.wal"):        3,
 		filepath.Join(databaseDirectory, "retention.notes.txt"): 2,
 	}
 	for path, size := range files {
@@ -442,6 +442,11 @@ func TestDatabaseDetailMatchesNodeShape(t *testing.T) {
 		want, exists := wantFiles[name]
 		if !exists || file["bytes"] != want {
 			t.Errorf("file %q = %v bytes, want %v", name, file["bytes"], want)
+		}
+		// modification time (ms epoch) must be present and plausible; the console renders it verbatim
+		modifiedAt, ok := file["modifiedAt"].(float64)
+		if !ok || modifiedAt <= 0 {
+			t.Errorf("file %q modifiedAt = %v, want a positive ms epoch", name, file["modifiedAt"])
 		}
 		delete(wantFiles, name)
 	}

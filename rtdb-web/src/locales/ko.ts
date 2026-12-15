@@ -159,6 +159,7 @@ export const ko: Record<MessageKey, string> = {
   'databases.column.files': '파일',
   'databases.column.fileName': '파일 이름',
   'databases.column.bytes': '바이트',
+  'databases.column.modifiedAt': '수정 시간',
   'databases.sizeFiles': '파일 {files}개',
   'databases.breakdown': '세그먼트 {segments} · 인덱스 {index} · WAL {wal} · 기타 {other}',
   'databases.statusDefault': '기본값',

@@ -156,6 +156,7 @@ export const ar: Record<MessageKey, string> = {
   'databases.column.files': 'الملفات',
   'databases.column.fileName': 'اسم الملف',
   'databases.column.bytes': 'البايتات',
+  'databases.column.modifiedAt': 'آخر تعديل',
   'databases.sizeFiles': '{files} ملف',
   'databases.breakdown': 'المقاطع {segments} · الفهرس {index} · WAL {wal} · أخرى {other}',
   'databases.statusDefault': 'default',

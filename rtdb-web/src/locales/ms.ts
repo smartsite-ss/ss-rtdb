@@ -155,6 +155,7 @@ export const ms: Record<MessageKey, string> = {
   'databases.column.files': 'Fail',
   'databases.column.fileName': 'Nama fail',
   'databases.column.bytes': 'Bait',
+  'databases.column.modifiedAt': 'Diubah',
   'databases.sizeFiles': '{files} fail',
   'databases.breakdown': 'segmen {segments} · indeks {index} · WAL {wal} · lain {other}',
   'databases.statusDefault': 'default',

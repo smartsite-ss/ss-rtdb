@@ -22,7 +22,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { RtdbAdminApiClient, RtdbDatabaseDaySize, RtdbDatabaseReport } from '../api';
 import { describeError, useAsyncAction } from '../async';
-import { formatBytes } from '../format';
+import { formatBytes, formatDateTime } from '../format';
 import { t } from '../i18n';
 
 const props = defineProps<{ client: RtdbAdminApiClient }>();
@@ -79,6 +79,14 @@ function openDayFiles(database: string, day: RtdbDatabaseDaySize): void {
 
 function closeDayFiles(): void {
   fileDialog.value = null;
+}
+
+/**
+ * File modification time for the dialog: the local `YYYY-MM-DD HH:mm:ss` used everywhere else in the console.
+ * A server that does not report `modifiedAt` yields a dash instead of the 1970 epoch.
+ */
+function formatModifiedAt(milliseconds: number | undefined): string {
+  return milliseconds === undefined || milliseconds <= 0 ? '—' : formatDateTime(milliseconds);
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -299,12 +307,14 @@ watch(
             <tr>
               <th>{{ t('databases.column.fileName') }}</th>
               <th>{{ t('databases.column.bytes') }}</th>
+              <th>{{ t('databases.column.modifiedAt') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="file in fileDialog.day.files" :key="file.name">
               <td class="mono break-all">{{ file.name }}</td>
               <td class="mono">{{ formatBytes(file.bytes) }}</td>
+              <td class="mono time-cell">{{ formatModifiedAt(file.modifiedAt) }}</td>
             </tr>
           </tbody>
         </table>
@@ -343,5 +353,10 @@ watch(
 .files-list {
   max-height: 60vh;
   overflow: auto;
+}
+
+/* The modification time is a single `YYYY-MM-DD HH:mm:ss` token: never break it across two lines */
+.time-cell {
+  white-space: nowrap;
 }
 </style>

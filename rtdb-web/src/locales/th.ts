@@ -159,6 +159,7 @@ export const th: Record<MessageKey, string> = {
   'databases.column.files': 'ไฟล์',
   'databases.column.fileName': 'ชื่อไฟล์',
   'databases.column.bytes': 'ไบต์',
+  'databases.column.modifiedAt': 'แก้ไขเมื่อ',
   'databases.sizeFiles': '{files} ไฟล์',
   'databases.breakdown': 'เซกเมนต์ {segments} · ดัชนี {index} · WAL {wal} · อื่น ๆ {other}',
   'databases.statusDefault': 'ค่าเริ่มต้น',

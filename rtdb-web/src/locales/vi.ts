@@ -159,6 +159,7 @@ export const vi: Record<MessageKey, string> = {
   'databases.column.files': 'Tệp',
   'databases.column.fileName': 'Tên tệp',
   'databases.column.bytes': 'Byte',
+  'databases.column.modifiedAt': 'Sửa đổi',
   'databases.sizeFiles': '{files} tệp',
   'databases.breakdown': 'phân đoạn {segments} · chỉ mục {index} · WAL {wal} · khác {other}',
   'databases.statusDefault': 'mặc định',

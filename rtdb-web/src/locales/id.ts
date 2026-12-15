@@ -159,6 +159,7 @@ export const id: Record<MessageKey, string> = {
   'databases.column.files': 'Berkas',
   'databases.column.fileName': 'Nama berkas',
   'databases.column.bytes': 'Byte',
+  'databases.column.modifiedAt': 'Diubah',
   'databases.sizeFiles': '{files} berkas',
   'databases.breakdown': 'segmen {segments} · indeks {index} · WAL {wal} · lainnya {other}',
   'databases.statusDefault': 'default',

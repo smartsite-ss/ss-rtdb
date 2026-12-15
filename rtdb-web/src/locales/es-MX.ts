@@ -159,6 +159,7 @@ export const esMX: Record<MessageKey, string> = {
   'databases.column.files': 'Archivos',
   'databases.column.fileName': 'Nombre de archivo',
   'databases.column.bytes': 'Bytes',
+  'databases.column.modifiedAt': 'Modificado',
   'databases.sizeFiles': '{files} archivo(s)',
   'databases.breakdown': 'segmentos {segments} · índice {index} · WAL {wal} · otros {other}',
   'databases.statusDefault': 'predeterminado',

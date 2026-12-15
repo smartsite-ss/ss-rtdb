@@ -786,8 +786,8 @@ func parseDayNumber(text string) (uint32, bool) {
 
 // databaseDetailPayload is the wire shape of GET /api/v1/databases/:db. The field names must stay
 // identical to the Node runtime (see docs-o 04 §5.1): the console reads `breakdown.segmentBytes|indexBytes|
-// walBytes|otherBytes` and `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes`,
-// so a nested array of `{kind,bytes}` pairs would render as `undefined`.
+// walBytes|otherBytes` and `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes|
+// files[].modifiedAt`, so a nested array of `{kind,bytes}` pairs would render as `undefined`.
 type databaseDetailPayload struct {
 	Database      string             `json:"database"`
 	Directory     string             `json:"directory"`
@@ -815,10 +815,12 @@ type databaseDayEntry struct {
 	Files      []databaseFileEntry `json:"files"`
 }
 
-// databaseFileEntry is one file inside a day directory; `name` is relative to that directory.
+// databaseFileEntry is one file inside a day directory; `name` is relative to that directory and
+// `modifiedAt` is the file's modification time (ms epoch), which the console shows next to the size.
 type databaseFileEntry struct {
-	Name  string `json:"name"`
-	Bytes int64  `json:"bytes"`
+	Name       string `json:"name"`
+	Bytes      int64  `json:"bytes"`
+	ModifiedAt int64  `json:"modifiedAt"`
 }
 
 // databaseDetail measures one database directory through the shared core counter (no data-root lock;
@@ -832,7 +834,11 @@ func (s *Server) databaseDetail(database string) (databaseDetailPayload, error) 
 	for _, day := range report.Days {
 		files := make([]databaseFileEntry, 0, len(day.Files))
 		for _, file := range day.Files {
-			files = append(files, databaseFileEntry{Name: file.Name, Bytes: file.Bytes})
+			files = append(files, databaseFileEntry{
+				Name:       file.Name,
+				Bytes:      file.Bytes,
+				ModifiedAt: file.ModifiedAt,
+			})
 		}
 		days = append(days, databaseDayEntry{
 			DateNumber: day.DateNumber,

@@ -25,6 +25,9 @@ const (
 type DayFileEntry struct {
 	Name  string
 	Bytes int64
+	// ModifiedAt is the file's modification time (ms epoch). The console lists it next to the size so an
+	// operator can tell a long-sealed day from one that is still being appended to.
+	ModifiedAt int64
 }
 
 // DaySizeEntry is one day directory's footprint plus its individual files.
@@ -143,7 +146,11 @@ func measureDayFiles(dayDirectory string) ([]DayFileEntry, error) {
 			if err != nil {
 				return rtdberrors.Wrap(rtdberrors.CodeIO, err, "retention: relative path %s", entryPath)
 			}
-			files = append(files, DayFileEntry{Name: filepath.ToSlash(relative), Bytes: info.Size()})
+			files = append(files, DayFileEntry{
+				Name:       filepath.ToSlash(relative),
+				Bytes:      info.Size(),
+				ModifiedAt: info.ModTime().UnixMilli(),
+			})
 		}
 		return nil
 	}

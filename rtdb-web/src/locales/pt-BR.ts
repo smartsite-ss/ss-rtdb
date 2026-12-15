@@ -159,6 +159,7 @@ export const ptBR: Record<MessageKey, string> = {
   'databases.column.files': 'Arquivos',
   'databases.column.fileName': 'Nome do arquivo',
   'databases.column.bytes': 'Bytes',
+  'databases.column.modifiedAt': 'Modificado',
   'databases.sizeFiles': '{files} arquivo(s)',
   'databases.breakdown': 'segmentos {segments} · índice {index} · WAL {wal} · outros {other}',
   'databases.statusDefault': 'padrão',

@@ -159,6 +159,7 @@ export const fr: Record<MessageKey, string> = {
   'databases.column.files': 'Fichiers',
   'databases.column.fileName': 'Nom du fichier',
   'databases.column.bytes': 'Octets',
+  'databases.column.modifiedAt': 'Modifié',
   'databases.sizeFiles': '{files} fichier(s)',
   'databases.breakdown': 'segments {segments} · index {index} · WAL {wal} · autres {other}',
   'databases.statusDefault': 'par défaut',

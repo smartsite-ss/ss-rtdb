@@ -156,6 +156,7 @@ export const zhTW: Record<MessageKey, string> = {
   'databases.column.files': '檔案',
   'databases.column.fileName': '檔案名稱',
   'databases.column.bytes': '位元組',
+  'databases.column.modifiedAt': '修改時間',
   'databases.sizeFiles': '{files} 個檔案',
   'databases.breakdown': '區段 {segments} · 索引 {index} · WAL {wal} · 其他 {other}',
   'databases.statusDefault': '預設',

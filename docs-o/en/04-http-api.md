@@ -421,14 +421,18 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 #     "fileCount": 42,
 #     "totalBytes": 1932735283,
 #     "files": [
-#       { "name": "20261017-001.idx", "bytes": 120000000 },
-#       { "name": "20261017-001.seg", "bytes": 1812735283 }
+#       { "name": "20261017-001.idx", "bytes": 120000000, "modifiedAt": 1792251600000 },
+#       { "name": "20261017-001.seg", "bytes": 1812735283, "modifiedAt": 1792251600000 }
 #     ]
 #   }]
 # }
 ```
 
 Unknown databases return `404 E_DB_NOT_FOUND`; invalid names return `400 E_INVALID_POINT`.
+
+`days[].files[].modifiedAt` is the file's modification time (ms epoch); the console renders it as a local
+`YYYY-MM-DD HH:mm:ss` in the file dialog, which tells a long-sealed day directory apart from a segment that is
+still being appended to.
 
 ---
 
@@ -832,3 +836,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-06 | Documented that `auth.enabled` defaults to `false` so a local instance needs no token; when authentication is enabled the bootstrap administrator is `admin` / `admin`, with the §7.3 login example updated | Tencent Hunyuan Hy |
 | 2026-12-09 | §8 `GET /api/v1/status` gains `build` (`backend` / `version` / `builtAt`) so clients can identify the runtime and the deployed release; `GET /health` reports the same version without the leading `v`; `spec/http/status.schema.json` and the packaged API-docs summary updated | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §5.1 database detail adds `days[].files[].name|bytes` (relative file name and byte size) to the per-day footprint; API-docs / OpenAPI summaries updated | Tencent Hunyuan Hy |
+| 2026-12-15 | §5.1 database detail adds `days[].files[].modifiedAt` (file mtime in ms epoch, identical on Node and Go) to the per-day footprint; the `spec/api/api-docs.json` summary was updated | DeepSeek-V4.1-Flash |

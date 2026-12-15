@@ -159,6 +159,7 @@ export const ja: Record<MessageKey, string> = {
   'databases.column.files': 'ファイル',
   'databases.column.fileName': 'ファイル名',
   'databases.column.bytes': 'バイト',
+  'databases.column.modifiedAt': '更新日時',
   'databases.sizeFiles': '{files} ファイル',
   'databases.breakdown': 'セグメント {segments} · インデックス {index} · WAL {wal} · その他 {other}',
   'databases.statusDefault': '既定',

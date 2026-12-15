@@ -216,6 +216,11 @@ export interface RtdbSessionInfo {
 export interface RtdbDatabaseDayFile {
   name: string;
   bytes: number;
+  /**
+   * Modification time in ms epoch. Older servers do not send it, so the console falls back to a dash instead
+   * of rendering `1970-01-01`.
+   */
+  modifiedAt?: number;
 }
 
 /** Footprint of one day directory inside a database (`yyyyMMdd`) */

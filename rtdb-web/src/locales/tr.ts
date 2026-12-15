@@ -159,6 +159,7 @@ export const tr: Record<MessageKey, string> = {
   'databases.column.files': 'Dosyalar',
   'databases.column.fileName': 'Dosya adı',
   'databases.column.bytes': 'Bayt',
+  'databases.column.modifiedAt': 'Değiştirilme',
   'databases.sizeFiles': '{files} dosya',
   'databases.breakdown': 'segmentler {segments} · dizin {index} · WAL {wal} · diğer {other}',
   'databases.statusDefault': 'varsayılan',

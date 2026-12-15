@@ -30,6 +30,11 @@ import { SegmentStore } from './segment-store.ts';
 export interface DayFileEntry {
   name: string;
   bytes: number;
+  /**
+   * Modification time (ms epoch). The console lists it next to the size so an operator can tell a long-sealed
+   * day from one that is still being appended to.
+   */
+  modifiedAt: number;
 }
 
 /** Footprint of one day directory (`yyyyMMdd/`) */
@@ -116,7 +121,11 @@ function measureDayFiles(dayDirectory: string): DayFileEntry[] {
       const name = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
       const entryPath = join(currentDirectory, entry.name);
       if (entry.isDirectory()) collect(entryPath, name);
-      else if (entry.isFile()) files.push({ name, bytes: statSync(entryPath).size });
+      else if (entry.isFile()) {
+        // One stat call serves both the size and the modification time the console displays.
+        const stats = statSync(entryPath);
+        files.push({ name, bytes: stats.size, modifiedAt: stats.mtimeMs });
+      }
     }
   };
   collect(dayDirectory, '');
