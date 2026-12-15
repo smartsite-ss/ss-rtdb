@@ -20,9 +20,11 @@
  *      buffer to disk, then accept the new points (day directory boundary integrity)
  *   4. `close()`: full flush + seal the current day's segment
  *
- * Out-of-order backfill: `commitBlock` splits every drained slice by **data day**, so yesterday's late points
+ * Out-of-order backfill: every drained slice is split by **data day** (`stageBlock`), so yesterday's late points
  * and today's points never share a block or a day directory. Sealed segments stay immutable — a late day is
- * appended as a new capacity segment under that day's directory rather than rewriting history.
+ * appended as a new capacity segment under that day's directory rather than rewriting history. A flush stages
+ * all of its blocks before appending them in day order, which keeps a day boundary to one segment roll instead
+ * of one per metric.
  *
  * Validation scope: **reject the whole batch** — any illegal point throws E_INVALID_POINT (with the in-batch
  * index) and does not modify any buffer state; metric first-write locking (value type mismatch throws
@@ -576,29 +578,97 @@ export class SegmentWriter {
   /* ---------- Internals: block formation ---------- */
 
   /**
-   * Flush the buffered head points to disk.
+   * Stage blocks for the buffered head points.
    *
    * `drainAll=false` (primary trigger): forms a block only when the remaining point count reaches one full
    * target block, leaving the remainder for next time;
    * `drainAll=true` (fallback / full flush): forms a block even when the remaining point count is below the
    * target block, until the buffer is emptied.
+   *
+   * The buffer head is truncated later, once every staged block of the flush reached the segment
+   * (`appendStaged`), so an encoding failure leaves the buffers untouched.
    */
   private drainBuffer(
     buffer: MetricBuffer,
     drainAll: boolean,
-    result: WriterFlushResult,
+    staged: StagedBlock[],
+    truncations: StagedTruncation[],
   ): void {
-    while (buffer.timestamps.length > 0) {
-      if (!drainAll && buffer.timestamps.length < this.blockTargetPoints) break;
-      const count = Math.min(this.blockTargetPoints, buffer.timestamps.length);
-      this.commitBlock(buffer, count, result);
+    const total = buffer.timestamps.length;
+    let consumed = 0;
+    let releasedBytes = 0;
+    while (consumed < total) {
+      const remaining = total - consumed;
+      if (!drainAll && remaining < this.blockTargetPoints) break;
+      const count = Math.min(this.blockTargetPoints, remaining);
+      releasedBytes += this.stageBlock(buffer, consumed, count, staged);
+      consumed += count;
     }
-    if (buffer.timestamps.length === 0) this.buffers.delete(buffer.metricName);
+    if (consumed > 0) truncations.push({ buffer, points: consumed, releasedBytes });
   }
 
   /**
-   * Encode and remove `count` points from the buffer, appending to the active segment (the store completes
-   * rolling / cross-day sealing if needed).
+   * Append the blocks staged by one flush in data-day order, then truncate the buffer heads they cover.
+   *
+   * Ordering matters at a day boundary: a block never spans days, so a flush whose buffers hold both the ending
+   * and the new day produces one block per day and per metric. Appending them metric by metric seals the active
+   * segment on every single block — one tiny single-block segment per metric in each day directory, once per
+   * flush. Appending all older-day blocks first and all newer-day blocks last reduces that to one roll per day
+   * transition.
+   *
+   * The caller releases the pooled block bytes afterwards (`releaseStaged`), so an append failure still returns
+   * every borrowed buffer. A failed append leaves the heads buffered (the WAL still covers those points); the
+   * blocks already appended in the same call stay on disk, which can duplicate those points until the caller
+   * surfaces the I/O error.
+   */
+  private appendStaged(
+    staged: StagedBlock[],
+    truncations: StagedTruncation[],
+    result: WriterFlushResult,
+  ): void {
+    if (staged.length > 1) staged.sort((left, right) => left.day - right.day);
+    for (const item of staged) {
+      // Every block now lives on a single day, so timestampMin picks the correct day directory.
+      const opened = this.store.openActiveSegment(
+        this.database,
+        item.block.timestampMin,
+        item.block.blockBytes.length,
+      );
+      if (opened.sealed !== null) result.sealedSegments.push(opened.sealed);
+
+      // Set the segment header flag when the block has zlib whole-block wrapping (must be done before sealing, otherwise the in-memory header covered by the Footer CRC does not match the actual one)
+      if (item.block.valueCodecId === CODEC_ID.zlibWrap) {
+        this.store.setSegmentHeaderFlag(this.database, SEGMENT_HEADER_FLAG.zlibBlock);
+      }
+
+      this.store.appendBlock(this.database, item.block.blockBytes, {
+        metricName: item.metricName,
+        pointCount: item.block.pointCount,
+        timestampMin: item.block.timestampMin,
+        timestampMax: item.block.timestampMax,
+      });
+      this.blocksSinceSegmentFsync += 1;
+      result.blockCount += 1;
+      result.pointCount += item.block.pointCount;
+    }
+    for (const truncation of truncations) {
+      const buffer = truncation.buffer;
+      buffer.timestamps.splice(0, truncation.points);
+      buffer.values.splice(0, truncation.points);
+      buffer.qualities.splice(0, truncation.points);
+      buffer.bytes -= truncation.releasedBytes;
+      if (buffer.timestamps.length === 0) this.buffers.delete(buffer.metricName);
+    }
+  }
+
+  /** Return every staged block's borrowed bytes to the pool (the store copies the bytes while appending) */
+  private releaseStaged(staged: readonly StagedBlock[]): void {
+    for (const item of staged) this.bufferPool.release(item.block.blockBytes);
+  }
+
+  /**
+   * Encode the `count` points at `offset` (split by data day, stably sorted by timestamp) into staged blocks and
+   * report the watermark bytes those points occupy.
    *
    * The drained points are **split by data day before encoding**: a block must never contain points from two
    * day directories. The read side prunes by day directory (`SegmentReader.locateBlocks`), so a block spanning
@@ -606,19 +676,18 @@ export class SegmentWriter {
    * day — the "write now, backfill yesterday, write now again" loss. Splitting also keeps sealed segments
    * immutable: an out-of-order day is appended as a fresh capacity segment in its own day directory instead
    * of rewriting or re-sorting an already sealed one.
-   *
-   * Block bytes are borrowed from `bufferPool` and returned immediately after `appendBlock` (the store does not
-   * hold the block bytes, it only registers index metadata); if an error is thrown between borrow and return
-   * due to rolling / sealing / IO failure, `finally` guarantees the buffer is still returned (no pool entry
-   * leak).
    */
-  private commitBlock(buffer: MetricBuffer, count: number, result: WriterFlushResult): void {
-    const timestamps = buffer.timestamps.splice(0, count);
-    const values = buffer.values.splice(0, count);
-    const qualities = buffer.qualities.splice(0, count);
+  private stageBlock(
+    buffer: MetricBuffer,
+    offset: number,
+    count: number,
+    staged: StagedBlock[],
+  ): number {
+    const timestamps = buffer.timestamps.slice(offset, offset + count);
+    const values = buffer.values.slice(offset, offset + count);
+    const qualities = buffer.qualities.slice(offset, offset + count);
     let releasedBytes = 0;
     for (const value of values) releasedBytes += pointCostBytes(buffer.valueType, value);
-    buffer.bytes -= releasedBytes;
 
     // Defensive fallback: the arrival window is recorded on append; a null here can only come from a
     // path that bypassed `append` (kept for safety), stamped with the flush time instead.
@@ -648,30 +717,13 @@ export class SegmentWriter {
         receivedMin,
         receivedMax,
       );
-
-      try {
-        // Every block now lives on a single day, so timestampMin picks the correct day directory.
-        const opened = this.store.openActiveSegment(this.database, block.timestampMin, block.blockBytes.length);
-        if (opened.sealed !== null) result.sealedSegments.push(opened.sealed);
-
-        // Set the segment header flag when the block has zlib whole-block wrapping (must be done before sealing, otherwise the in-memory header covered by the Footer CRC does not match the actual one)
-        if (block.valueCodecId === CODEC_ID.zlibWrap) {
-          this.store.setSegmentHeaderFlag(this.database, SEGMENT_HEADER_FLAG.zlibBlock);
-        }
-
-        this.store.appendBlock(this.database, block.blockBytes, {
-          metricName: buffer.metricName,
-          pointCount: block.pointCount,
-          timestampMin: block.timestampMin,
-          timestampMax: block.timestampMax,
-        });
-        this.blocksSinceSegmentFsync += 1;
-      } finally {
-        this.bufferPool.release(block.blockBytes);
-      }
-      result.blockCount += 1;
-      result.pointCount += block.pointCount;
+      staged.push({
+        metricName: buffer.metricName,
+        day: dateNumberFromTimestamp(block.timestampMin),
+        block,
+      });
     }
+    return releasedBytes;
   }
 }
 
@@ -818,6 +870,21 @@ interface EncodedSegmentBlock {
   timestampMin: number;
   timestampMax: number;
   valueCodecId: number;
+}
+
+/** One encoded block staged by a flush, waiting for its append slot (see `appendStaged`) */
+interface StagedBlock {
+  metricName: string;
+  /** Data day of the block, taken from its earliest timestamp; flushes append old days first */
+  day: number;
+  block: EncodedSegmentBlock;
+}
+
+/** Buffer head consumed by one metric's staged blocks; applied once every staged block reached the segment */
+interface StagedTruncation {
+  buffer: MetricBuffer;
+  points: number;
+  releasedBytes: number;
 }
 
 /**

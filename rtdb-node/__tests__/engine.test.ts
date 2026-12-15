@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { RtdbEngine } from '../packages/core/src/engine.ts';
+import { RtdbEngine, SAFE_POINT_STALL_SWEEPS } from '../packages/core/src/engine.ts';
 import { ERROR_CODE, isRtdbError } from '../packages/core/src/errors.ts';
 import { dateNumberFromTimestamp } from '../packages/core/src/format.ts';
 import { SegmentStore } from '../packages/core/src/segment-store.ts';
@@ -1206,3 +1206,53 @@ function readRetentionDays(dataDir: string, database: string): number {
   const parsed = JSON.parse(text) as { retentionDays?: unknown };
   return parsed.retentionDays as number;
 }
+
+/* ---------- WAL safe point: releasing a stall ---------- */
+
+describe('engine: releasing a stalled WAL safe point', () => {
+  it('force-flushes the batch that survived SAFE_POINT_STALL_SWEEPS sweeps without losing its points', async () => {
+    const dataDir = createDataDir();
+    const database = 'stalldb';
+    // Stretch the fallback interval: every sweep in this test is driven explicitly, so the background
+    // ticker cannot add sweeps behind the counter.
+    const engine = await openEngine(dataDir, { flushIntervalMs: 60_000 });
+    const sweep = (engine as unknown as { flushSweep: () => Promise<void> }).flushSweep.bind(engine);
+    try {
+      // A single point is far below blockMinPoints, so the fallback flush never drains it and the FIFO
+      // head batch can never complete on its own.
+      await engine.writeBatch(database, pointsFrom('stall.idle', [1], DAY_BASE));
+      let stats = await engine.stats();
+      assert.equal(stats.wal.outstandingBatches, 1, 'the single-point batch must stay in the ledger');
+      assert.ok(stats.wal.pendingBytes > 0, 'an unflushed batch must keep its WAL bytes');
+      assert.equal(stats.write.bufferedPoints, 1, 'the point must still be buffered');
+
+      for (let round = 1; round < SAFE_POINT_STALL_SWEEPS; round += 1) {
+        await sweep();
+        stats = await engine.stats();
+        assert.equal(stats.wal.outstandingBatches, 1, `sweep ${round} must not release the safe point early`);
+        assert.ok(stats.wal.pendingBytes > 0, `sweep ${round} must keep the WAL bytes`);
+        assert.equal(stats.write.bufferedPoints, 1, `sweep ${round} must not form a block`);
+      }
+
+      await sweep();
+      stats = await engine.stats();
+      assert.equal(stats.wal.outstandingBatches, 0, 'the head batch must complete at the threshold');
+      assert.equal(stats.wal.pendingBytes, 0, 'the safe point must truncate the WAL');
+      assert.equal(stats.write.bufferedPoints, 0, 'the blocking metric must be force-flushed');
+    } finally {
+      await engine.close();
+    }
+
+    const reopened = await openEngine(dataDir);
+    try {
+      const series = await reopened.queryRange(database, 'stall.idle', { start: DAY_BASE, end: DAY_BASE });
+      assert.deepStrictEqual(
+        series.points,
+        [{ timestamp: DAY_BASE, value: 1 }],
+        'the force-flushed point must stay queryable',
+      );
+    } finally {
+      await reopened.close();
+    }
+  });
+});

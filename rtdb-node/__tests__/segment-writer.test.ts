@@ -9,7 +9,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -635,6 +635,39 @@ describe('段写入器: 段文件 fsync 与 WAL 安全点顺序', () => {
       assert.equal(spy.calls(), 0, '关闭 fsyncSegments 后不应调用段 fsync');
     } finally {
       fixture.writer.close();
+    }
+  });
+});
+
+/* ---------- Cross-day block append order ---------- */
+
+describe('segment writer: cross-day flush appends in data-day order', () => {
+  it('rolls one segment per day directory when a single flush spans two days', () => {
+    const fixture = createFixture({ blockMinPoints: 64, blockTargetPoints: 4096 });
+    const firstDay = new Date(2026, 0, 5, 23, 0, 0).getTime();
+    const secondDay = new Date(2026, 0, 6, 1, 0, 0).getTime();
+    const metrics = ['m.day1', 'm.day2', 'm.day3', 'm.day4'];
+    for (const metricName of metrics) {
+      fixture.writer.append([
+        { metricName, timestamp: firstDay, value: 1 },
+        { metricName, timestamp: secondDay, value: 2 },
+      ]);
+    }
+
+    // close() = flushAll + seal the active segment, so both day directories keep one sealed segment
+    const flushed = fixture.writer.close();
+    assert.equal(flushed.blockCount, metrics.length * 2, 'every metric must produce one block per day');
+
+    for (const timestamp of [firstDay, secondDay]) {
+      const dayLabel = String(dateNumberFromTimestamp(timestamp));
+      const dayDirectory = join(fixture.dataDir, DATABASE, dayLabel);
+      const names = readdirSync(dayDirectory);
+      const segments = names.filter((name) => name.endsWith('.seg'));
+      const indexes = names.filter((name) => name.endsWith('.idx'));
+      assert.equal(segments.length, 1, `day ${dayLabel} must hold exactly one segment (one roll per day boundary)`);
+      assert.equal(indexes.length, 1, `day ${dayLabel} must hold exactly one index`);
+      const content = readSealedSegment(join(dayDirectory, segments[0]), join(dayDirectory, indexes[0]));
+      assert.equal(content.blocks.length, metrics.length, `day ${dayLabel} must hold one block per metric`);
     }
   });
 });

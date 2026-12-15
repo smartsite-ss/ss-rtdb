@@ -209,7 +209,7 @@ systemctl start ss-rtdb
 
 | 信号 | 原因 |
 | ---- | ---- |
-| `wal.pendingBytes` / `wal.pendingPoints` 持续增长 | 下游跟不上；很快会出现 `429` |
+| `wal.pendingBytes` / `wal.pendingPoints` 持续增长 | 下游跟不上；很快会出现 `429`。若 `wal.outstandingBatches` 同时单调增长且没有 `429`，是队首批次被停更指标的少量缓冲钉住（引擎连续 12 次兜底 sweep 后自动解卡，见 11 §6.2） |
 | `write.pointsPerSec` 远低于写入速率 | 背压或客户端变慢 |
 | `cache.blockHitRate` 下降 | 提高 `cache.blocks` |
 | `query.p99Ms` 上升 | 考虑更大的块或更多的 `cache.blocks` |
@@ -306,3 +306,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-11-07 | §1 目录树移除未实装的 `.bfill` 旁路文件、补「乱序回补」口径；§8 恢复与回补说明改为按数据日拆块 + 历史日新容量段（已封口段不重写） | Tencent Hunyuan Hy |
 | 2026-10-18 | §3 备份新增按天时间段（`rtdbctl backup --from/--to`、API `startDay`/`endDay`、`manifest.json`）；§4 恢复区分替换式（整库）与合并式（时间段，范围外数据不删） | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §9 补充状态端点统计快照口径：指标数按首次写入代缓存、新增指标/保留/恢复后重建，`segments.bytesToday` 缓存不超过 1 秒并在写入/刷盘/保留/恢复时失效 | Tencent Hunyuan Hy |
+| 2026-12-15 | §9 告警表补充 `wal.outstandingBatches` 单调增长这一判别：队首批次可能被停更指标的少量缓冲钉住（引擎自动解卡，见 11 §6.2） | DeepSeek-V4.1-Flash |

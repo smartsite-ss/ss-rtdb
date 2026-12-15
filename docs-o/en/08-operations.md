@@ -229,7 +229,7 @@ Suggested alerts on `GET /api/v1/status`:
 
 | Signal | Why |
 | ------ | --- |
-| `wal.pendingBytes` / `wal.pendingPoints` growing | Sink cannot keep up; expect `429`s soon |
+| `wal.pendingBytes` / `wal.pendingPoints` growing | Sink cannot keep up; expect `429`s soon. If `wal.outstandingBatches` grows monotonically with no `429`s, the FIFO head is pinned by the small buffer of an idle metric (the engine releases it automatically after 12 consecutive fallback sweeps, see 11 §6.2) |
 | `write.pointsPerSec` far below the ingest rate | Backpressure or client slowdown |
 | `cache.blockHitRate` dropping | Raise `cache.blocks` |
 | `query.p99Ms` rising | Consider larger blocks or more `cache.blocks` |
@@ -330,3 +330,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-11-07 | §1 removes the unimplemented `.bfill` sidecar from the directory tree and documents out-of-order backfill; §8 recovery and backfill wording changed to day-split blocks plus a fresh segment in the historical day directory (sealed segments are never rewritten) | Tencent Hunyuan Hy |
 | 2026-10-18 | §3 backup gains a day range (`rtdbctl backup --from/--to`, API `startDay`/`endDay`, `manifest.json`); §4 restore now distinguishes replacement (full) from merge (day range, data outside the range is kept) | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §9 documents the status statistics snapshot: the metric count is cached by first-seen generation and rebuilt on new metrics or retention/restore; `segments.bytesToday` is cached for at most 1 second and invalidated on writes, flushes and retention/restore | Tencent Hunyuan Hy |
+| 2026-12-15 | §9 alert table adds the `wal.outstandingBatches` growth signal: the FIFO head can be pinned by an idle metric's small buffer (released automatically, see 11 §6.2) | DeepSeek-V4.1-Flash |

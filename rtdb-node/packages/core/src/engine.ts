@@ -187,6 +187,17 @@ function roundPercent(value: number): number {
 const FLUSH_SLICE_METRICS = 2;
 
 /**
+ * Consecutive fallback sweeps after which a stalled WAL safe point is broken by force-flushing its blockers.
+ *
+ * The safe point only moves past a batch once every metric of that batch reached a segment. A metric that
+ * stopped reporting keeps fewer than `blockMinPoints` buffered, the fallback flush never drains it, the FIFO
+ * head never completes, and every WAL byte written after that batch is retained forever. At the default 5 s
+ * cadence twelve sweeps are about one minute: long enough for a slow metric to reach `blockMinPoints` on its
+ * own, short enough that an idle metric cannot pin the retained WAL for hours.
+ */
+export const SAFE_POINT_STALL_SWEEPS = 12;
+
+/**
  * Points converted and appended per startup replay chunk.
  *
  * A crash window can leave tens of millions of WAL entries. Building one `WritePoint[]` for the whole
@@ -400,6 +411,8 @@ interface DatabaseContext {
   appendedByMetric: Map<string, number>;
   /** FIFO outstanding batches */
   outstandingBatches: OutstandingBatch[];
+  /** Consecutive fallback sweeps in which the FIFO head stayed incomplete; reset whenever it advances */
+  stallSweeps: number;
 }
 
 /** Cached metric-name set used by `stats()`; keyed by the writer's first-seen metric generation */
@@ -1466,6 +1479,7 @@ export class RtdbEngine {
       }),
       appendedByMetric: new Map<string, number>(),
       outstandingBatches: [],
+      stallSweeps: 0,
     };
     this.contexts.set(database, context);
     return context;
@@ -1538,6 +1552,44 @@ export class RtdbEngine {
     return true;
   }
 
+  /**
+   * Break a WAL safe point that has not advanced for `SAFE_POINT_STALL_SWEEPS` sweeps.
+   *
+   * Reaching a segment requires every metric of a batch, so one metric that stopped reporting with fewer than
+   * `blockMinPoints` buffered keeps the FIFO head — and every WAL byte after it — retained indefinitely. Once the
+   * sweep threshold is reached the blocking metrics are drained below the block minimum, which completes the
+   * queue and lets the safe point truncate the WAL again.
+   */
+  private breakSafePointStall(context: DatabaseContext): void {
+    const head = context.outstandingBatches[0];
+    if (head === undefined || this.isBatchCompleted(context, head)) {
+      context.stallSweeps = 0;
+      return;
+    }
+    context.stallSweeps += 1;
+    if (context.stallSweeps < SAFE_POINT_STALL_SWEEPS) return;
+    context.stallSweeps = 0;
+
+    const blocked = new Set<string>();
+    for (const batch of context.outstandingBatches) {
+      for (const metricName of batch.cumulativeByMetric.keys()) {
+        if (!this.isMetricDurable(context, batch, metricName)) blocked.add(metricName);
+      }
+    }
+    if (blocked.size === 0) return;
+    context.writer.forceFlushMetrics([...blocked]);
+    this.tryCompleteBatches(context);
+    this.invalidateBytesTodayCache();
+  }
+
+  /** Whether one metric of a batch already reached the batch's cumulative point count in a segment */
+  private isMetricDurable(context: DatabaseContext, batch: OutstandingBatch, metricName: string): boolean {
+    const cumulative = batch.cumulativeByMetric.get(metricName) ?? 0;
+    const appended = context.appendedByMetric.get(metricName) ?? 0;
+    const pending = context.writer.pendingPointsOf(metricName);
+    return appended - pending >= cumulative;
+  }
+
   /** 5s fallback: flush metrics that have reached the lower bound per database, and advance the batch safe point */
   private runFlushTimer(): void {
     if (!this.opened || this.flushSweepActive) return;
@@ -1577,6 +1629,7 @@ export class RtdbEngine {
         }
         if (!isLastSlice) await yieldToEventLoop();
       }
+      this.breakSafePointStall(context);
     }
   }
 

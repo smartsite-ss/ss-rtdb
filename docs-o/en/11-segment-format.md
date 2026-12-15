@@ -207,7 +207,13 @@ One `append` call = one batch; the full pipeline:
    a query on the later day. Out-of-order backfill (write now → backfill yesterday → write now again)
    therefore lands in two day directories, and late points for a historical day become a fresh capacity
    segment there — sealed segments are never rewritten or re-sorted.
-10. **Append to segment**: `appendBlock` writes the whole block bytes plus an index entry.
+10. **Append to segment**: a flush encodes all of its blocks first and then appends them with
+    `appendBlock` (whole block bytes plus an index entry) **in ascending data-day order**. Around
+    midnight one flush holds both the ending and the new day; appending metric by metric makes every
+    block whose day differs from the active segment's day seal that segment, leaving one few-KB
+    single-block segment per metric in each day directory (130–360 per database per day, under 1 MB in
+    total, but the file count accumulates every day). Day ordering keeps a flush to a single roll at the
+    day boundary.
 11. **fsync the segment → advance the WAL safe point** (order must not be swapped): with
     `fsyncPolicy='wal'` every committed block triggers an fsync of the active segment file, and only
     **then** may batches complete and the safe point advance (§6) — guaranteeing that "data released
@@ -244,6 +250,14 @@ One `append` call = one batch; the full pipeline:
 - **Adopted batch** (`WAL_ADOPTED_BATCH_ID = 0`): if the day's WAL already has content on open
   (leftover from a crash), it is registered wholesale as one incomplete batch so the taking-over
   instance keeps advancing the safe point; otherwise the leftover lines would never be released.
+- **Releasing a stalled safe point**: the safe point only moves past a batch once *every* metric of
+  that batch reached a segment, while the fallback flush only drains metrics with ≥ `blockMinPoints`
+  buffered. A metric that stops reporting keeps a small tail that never becomes a block, so the FIFO
+  head never completes and **every WAL byte after that batch** (including batches that reached storage
+  long ago) stays retained — the reason the public demo instance accumulated 1 GB within a day. When
+  the head has not advanced for 12 consecutive fallback sweeps (5 s each by default, about a minute),
+  the engine force-flushes the metrics blocking the queue (below `blockMinPoints` if needed); the queue
+  then drains and truncation resumes.
 
 ### 6.3 Why the WAL "fills up and resets" (the sawtooth is normal)
 
@@ -253,6 +267,9 @@ complete, the safe point reaches the file head → `truncate(0)`. The segment da
 cycle is only ~140 KB (6 MB of JSONL ↔ 140 KB of segment bytes, tens-fold compression), so **"WAL
 reset to zero with only a small segment growth" is data conservation, not data loss**. Judge stored
 volume by `count` / `/api/v1/status`.
+The sawtooth assumes the FIFO head keeps completing; once a metric stops reporting (see the safe-point
+release in §6.2), the WAL grows monotonically instead, and `wal.pendingBytes` plus
+`wal.outstandingBatches` rising together is the symptom.
 
 ---
 
@@ -325,3 +342,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-11-07 | §2.1 / §2.2 mark the backfill flag bits as reserved; §5 step 9 documents the data-day block split — a cross-day block makes day-directory pruning lose points, so backfilled data becomes a fresh segment in the historical day directory | Tencent Hunyuan Hy |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §7 startup recovery documents 64K-point chunked WAL replay in Go and Node, with a final buffer flush and adopted-batch completion before the listener opens; §9 implementation index lists both engine files | DeepSeek-V4.1-Flash |
+| 2026-12-15 | §5 step 10 now encodes a whole flush first and appends in ascending data-day order, so a midnight boundary no longer leaves one single-block segment per metric; §6.2 adds the safe-point stall release (force-flush the blocking metrics after 12 fallback sweeps without progress) and §6.3 the monotonic-growth symptom | DeepSeek-V4.1-Flash |
