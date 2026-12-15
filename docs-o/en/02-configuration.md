@@ -71,6 +71,7 @@ their default:
 
   "admin": { "enabled": true, "staticDir": "", "exposePaths": false },
   "cors": { "allowedOrigins": [] },
+  "monitor": { "diskPath": "", "diskWarnPercent": 70, "diskCriticalPercent": 80 },
 
   "write": {
     "walEnabled": true,
@@ -129,6 +130,9 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `admin.staticDir` | `""` | Override the console asset directory; empty = auto-discovered `rtdb-web/dist` (or `admin/dist` in a release / SEA layout). |
 | `admin.exposePaths` | `false` | `false`: `GET /api/v1/databases/:db` reports the directory **relative to the working directory** (`rtdb-data/plant_a`); `true`: the resolved absolute path (host layout is disclosed). |
 | `cors.allowedOrigins` | `[]` | Opt-in CORS origins; `["*"]` allows any. Empty disables CORS entirely. |
+| `monitor.diskPath` | `""` | Disk monitoring path; empty = monitor the filesystem holding `dataDir` (e.g. `dataDir=/home/ss-rtdb/rtdb-data` monitors the `/home` partition). |
+| `monitor.diskWarnPercent` | `70` | Disk usage warning threshold (%); usage at or above it (but below the critical threshold) yields `status.disk.state='warning'`. |
+| `monitor.diskCriticalPercent` | `80` | Disk usage critical threshold (%); usage at or above it yields `status.disk.state='critical'`. |
 | `compat.influx.enabled` | `true` | Master switch for the InfluxDB compatibility surface (`/write`, `/api/v2/write`, `/api/v3/write_lp`, `/ping`, `/query`). |
 | `compat.influx.metricPrefix` | `""` | Prefix of folded metric names; use `influx.` during migration to separate them from native metrics. |
 | `compat.influx.tagFolding` | `metric` | `metric` folds tags into the name; `ignore` drops them (explicitly lossy). |
@@ -171,6 +175,8 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `cache.fdGroups` | 4 | 256 |
 | `retentionDays` | 0 | 3 650 |
 | `storage.segment.maxPerDay` | 1 | 1 000 |
+| `monitor.diskWarnPercent` | 1 | 100 |
+| `monitor.diskCriticalPercent` | 1 | 100 |
 
 ### Compatibility layer (`compat.influx`)
 
@@ -352,3 +358,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-10-18 | Added `quality.store` / `quality.onReject` (with the per-database `quality.json` override) and the `RTDB_QUALITY_STORE` / `RTDB_QUALITY_ON_REJECT` environment variables | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-06 | `auth.enabled` now defaults to `false` so the Web console enters `open access` without signing in; the bootstrap administrator is `admin` / `admin`. Configuration example, §3 key table, §6.4 and the Node/Go built-in defaults were updated | Tencent Hunyuan Hy |
+| 2026-12-15 | §2 / §3 add the `monitor` section: `diskPath` (empty = filesystem holding `dataDir`), `diskWarnPercent` (default 70) and `diskCriticalPercent` (default 80), with the 1..100 clamp range; disk monitoring endpoints are in 04 §8 and the operations baseline in 08 §9 | DeepSeek-V4.1-Flash |

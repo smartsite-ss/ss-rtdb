@@ -417,6 +417,18 @@ func (c *Client) QueryAt(ctx context.Context, database string, metricName string
 	return decodeAtPoints(points)
 }
 
+// DiskStatus describes the host filesystem usage exposed by the status `disk` block.
+type DiskStatus struct {
+	Path            string
+	TotalBytes      int64
+	UsedBytes       int64
+	AvailableBytes  int64
+	UsedPercent     float64
+	WarnPercent     int64
+	CriticalPercent int64
+	State           string
+}
+
 // StatusReport mirrors the GET /api/v1/status report (SDKN-09).
 type StatusReport struct {
 	UptimeMs  int64
@@ -439,7 +451,9 @@ type StatusReport struct {
 		OpenFiles  int64
 		BytesToday int64
 	}
-	Cpu struct {
+	// Disk is nil when the server reports no disk block (older servers) or cannot measure the path.
+	Disk *DiskStatus
+	Cpu  struct {
 		Percent       float64
 		SystemPercent float64
 		UserMs        float64
@@ -526,6 +540,18 @@ func (c *Client) Status(ctx context.Context) (StatusReport, error) {
 	if segments := section("segments"); segments != nil {
 		report.Segments.OpenFiles, _ = numberToInt64(segments["openFiles"], "segments.openFiles")
 		report.Segments.BytesToday, _ = numberToInt64(segments["bytesToday"], "segments.bytesToday")
+	}
+	if disk := section("disk"); disk != nil {
+		status := &DiskStatus{}
+		status.Path, _ = disk["path"].(string)
+		status.TotalBytes, _ = numberToInt64(disk["totalBytes"], "disk.totalBytes")
+		status.UsedBytes, _ = numberToInt64(disk["usedBytes"], "disk.usedBytes")
+		status.AvailableBytes, _ = numberToInt64(disk["availableBytes"], "disk.availableBytes")
+		status.UsedPercent, _ = numberToFloat(disk["usedPercent"])
+		status.WarnPercent, _ = numberToInt64(disk["warnPercent"], "disk.warnPercent")
+		status.CriticalPercent, _ = numberToInt64(disk["criticalPercent"], "disk.criticalPercent")
+		status.State, _ = disk["state"].(string)
+		report.Disk = status
 	}
 	if cpu := section("cpu"); cpu != nil {
 		report.Cpu.Percent, _ = numberToFloat(cpu["percent"])

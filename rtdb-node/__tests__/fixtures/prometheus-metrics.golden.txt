@@ -40,6 +40,21 @@ rtdb_segments_open_files 9
 # HELP rtdb_segments_bytes_today Bytes occupied by the current day directories across all databases.
 # TYPE rtdb_segments_bytes_today gauge
 rtdb_segments_bytes_today 1048576
+# HELP rtdb_disk_total_bytes Filesystem capacity of the monitored disk path in bytes.
+# TYPE rtdb_disk_total_bytes gauge
+rtdb_disk_total_bytes 100000000000
+# HELP rtdb_disk_used_bytes Filesystem bytes in use on the monitored disk path (reserved blocks excluded).
+# TYPE rtdb_disk_used_bytes gauge
+rtdb_disk_used_bytes 76000000000
+# HELP rtdb_disk_available_bytes Filesystem bytes available to unprivileged users on the monitored disk path.
+# TYPE rtdb_disk_available_bytes gauge
+rtdb_disk_available_bytes 24000000000
+# HELP rtdb_disk_used_percent Filesystem used percentage of the monitored disk path (matches df Use%).
+# TYPE rtdb_disk_used_percent gauge
+rtdb_disk_used_percent 76
+# HELP rtdb_disk_state Disk monitoring state: 0=ok, 1=warning, 2=critical, 3=unavailable.
+# TYPE rtdb_disk_state gauge
+rtdb_disk_state 1
 # HELP rtdb_process_cpu_percent Process CPU usage since the previous sample, percent of one core.
 # TYPE rtdb_process_cpu_percent gauge
 rtdb_process_cpu_percent 12.5

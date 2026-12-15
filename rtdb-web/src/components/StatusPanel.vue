@@ -18,6 +18,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { RtdbAdminApiClient, RtdbStatusReport } from '../api';
 import { useAsyncAction } from '../async';
 import { backendDisplayName, buildDateMillis } from '../build-info';
+import { resolveDiskAlert } from '../disk';
 import { formatBytes, formatDateTime, formatDuration, formatNumber, formatPercent, localDayString } from '../format';
 import { t } from '../i18n';
 import type { MessageKey } from '../locales/en';
@@ -112,6 +113,29 @@ const groups = computed<StatGroup[]>(() => {
       ],
     },
     {
+      titleKey: 'status.group.disk',
+      entries:
+        report.disk === null || report.disk === undefined
+          ? [
+              { label: t('status.label.diskUsage'), value: '—' },
+              { label: t('status.label.diskUsed'), value: '—' },
+              { label: t('status.label.diskAvailable'), value: '—' },
+              { label: t('status.label.diskTotal'), value: '—' },
+              { label: t('status.label.diskPath'), value: '—' },
+            ]
+          : [
+              {
+                label: t('status.label.diskUsage'),
+                value: formatNumber(report.disk.usedPercent),
+                unit: t('status.unit.percent'),
+              },
+              { label: t('status.label.diskUsed'), value: formatBytes(report.disk.usedBytes) },
+              { label: t('status.label.diskAvailable'), value: formatBytes(report.disk.availableBytes) },
+              { label: t('status.label.diskTotal'), value: formatBytes(report.disk.totalBytes) },
+              { label: t('status.label.diskPath'), value: report.disk.path },
+            ],
+    },
+    {
       titleKey: 'status.group.runtime',
       entries: [
         { label: t('status.label.cpuUsage'), value: formatNumber(report.cpu.percent), unit: t('status.unit.percent') },
@@ -147,6 +171,22 @@ const groups = computed<StatGroup[]>(() => {
       ],
     },
   ];
+});
+
+/** Disk banner shown above the groups when the monitoring path reached a configured threshold */
+const diskAlert = computed<{ level: 'warning' | 'critical'; message: string } | null>(() => {
+  const disk = statusReport.value?.disk ?? null;
+  const alert = resolveDiskAlert(disk);
+  if (alert === null || disk === null) return null;
+  const key = alert.level === 'critical' ? 'status.disk.critical' : 'status.disk.warning';
+  return {
+    level: alert.level,
+    message: t(key, {
+      path: disk.path,
+      percent: formatNumber(disk.usedPercent),
+      threshold: alert.thresholdPercent,
+    }),
+  };
 });
 
 /** Backend name for the build section; servers without a build block report the "not yet" placeholder. */
@@ -216,6 +256,14 @@ watch(
     </div>
 
     <p v-if="errorMessage.length > 0" class="alert error">{{ errorMessage }}</p>
+    <p
+      v-if="diskAlert !== null"
+      class="alert"
+      :class="diskAlert.level === 'critical' ? 'error' : 'warning'"
+      role="status"
+    >
+      {{ diskAlert.message }}
+    </p>
 
     <template v-if="groups.length > 0">
       <section v-for="group in groups" :key="group.titleKey" class="stat-section">

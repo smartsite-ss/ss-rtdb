@@ -48,7 +48,18 @@ const compat = {
   cardinalityWarn: true,
 };
 
-const rendered = encodePrometheusMetrics({ stats, tagsIgnored: 4, compat });
+const disk = {
+  path: '/var/lib/ss-rtdb',
+  totalBytes: 100_000_000_000,
+  usedBytes: 76_000_000_000,
+  availableBytes: 24_000_000_000,
+  usedPercent: 76,
+  warnPercent: 70,
+  criticalPercent: 80,
+  state: 'warning' as const,
+};
+
+const rendered = encodePrometheusMetrics({ stats, tagsIgnored: 4, compat, disk });
 
 interface EmittedFamily {
   name: string;

@@ -202,6 +202,35 @@
         }
       }
     },
+    "monitor": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "diskPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path whose filesystem usage is reported in GET /api/v1/status disk.path and disk.*. Empty measures the configured dataDir (same mount as the data root in the default layout)."
+        },
+        "diskWarnPercent": {
+          "type": "integer",
+          "default": 70,
+          "minimum": 1,
+          "maximum": 100,
+          "x-clamp": true,
+          "x-unit": "percent",
+          "description": "Used-percent threshold at or above which disk.state is warning (and the console shows a warning banner)."
+        },
+        "diskCriticalPercent": {
+          "type": "integer",
+          "default": 80,
+          "minimum": 1,
+          "maximum": 100,
+          "x-clamp": true,
+          "x-unit": "percent",
+          "description": "Used-percent threshold at or above which disk.state is critical (and the console shows a critical banner)."
+        }
+      }
+    },
     "compat": {
       "type": "object",
       "additionalProperties": true,
@@ -479,6 +508,6 @@
     "RTDB_CONFIG": "config file path (replaces conf/rtdb-server.json)"
   },
   "x-env-notes": {
-    "unmappedKeys": "write.*, storage.*, cache.*, query.*, http.*, auth.mode, auth.tokenFile, auth.passwordHash, auth.write, auth.query, admin.staticDir, archiveDir and archiveBeforeDelete have no environment variable and can only be set through the config file or explicit API options."
+    "unmappedKeys": "write.*, storage.*, cache.*, query.*, http.*, monitor.*, auth.mode, auth.tokenFile, auth.passwordHash, auth.write, auth.query, admin.staticDir, archiveDir and archiveBeforeDelete have no environment variable and can only be set through the config file or explicit API options."
   }
 }

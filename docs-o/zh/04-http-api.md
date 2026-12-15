@@ -76,7 +76,7 @@
 
 | 方法 | 路径 | 权限域 | 用途 |
 | ---- | ---- | ------ | ---- |
-| `GET` | `/api/v1/status` | none | 运行时指标 |
+| `GET` | `/api/v1/status` | none | 运行时指标（含 `disk` 磁盘占用） |
 | `GET` | `/metrics` | none | Prometheus 暴露格式 |
 | `GET` | `/healthz` | none | 存活探针（`{"status":"ok"}`） |
 | `GET` | `/health` | none | InfluxDB 形状健康探针（`{"status":"pass",...}`） |
@@ -578,6 +578,9 @@ curl http://127.0.0.1:6180/metrics      # Prometheus 文本暴露格式
   "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "qualityDropped": 0, "tagsIgnored": 0 },
   "wal":    { "pendingBytes": 0, "outstandingBatches": 0, "pendingPoints": 0, "lastFsyncMs": 1760691600000 },
   "segments": { "openFiles": 3, "bytesToday": 610000000 },
+  "disk":   { "path": "/home/ss-rtdb/rtdb-data", "totalBytes": 68719476736, "usedBytes": 52000000000,
+              "availableBytes": 14000000000, "usedPercent": 78.8, "warnPercent": 70,
+              "criticalPercent": 80, "state": "warning" },
   "cpu":    { "percent": 12.5, "systemPercent": 1.56, "userMs": 15230, "systemMs": 3210 },
   "memory": { "rssMb": 96.4, "heapTotalMb": 40.1, "heapUsedMb": 18.2, "externalMb": 6.1,
               "systemTotalMb": 8192, "systemPercent": 1.18, "heapPercent": 45.39 },
@@ -602,6 +605,16 @@ curl http://127.0.0.1:6180/metrics      # Prometheus 文本暴露格式
 
 `GET /health` 报告同一个版本号但去掉前导 `v`（`0.2.3`），保持 Grafana / Telegraf 使用的
 InfluxDB 形状探针不变。
+
+`disk` 报告监控路径所在文件系统（`monitor.diskPath`，留空时为 `dataDir`）的容量与阈值状态：
+
+- `usedBytes = totalBytes - free`（扣除文件系统保留块），`usedPercent = usedBytes / (usedBytes + availableBytes) × 100`，
+  与 `df` 的 `Use%` 同口径并保留两位小数；`warnPercent` / `criticalPercent` 回显生效阈值（默认 70 / 80）。
+- `state`：使用率达到 `criticalPercent` 或超过时 `critical`，达到 `warnPercent` 时 `warning`，否则 `ok`。
+- 路径不可测（如挂载点失效）时 `disk` 为 `null`；早于该字段上线的服务端不返回 `disk`。
+- `/metrics` 同步暴露 `rtdb_disk_total_bytes`、`rtdb_disk_used_bytes`、`rtdb_disk_available_bytes`、
+  `rtdb_disk_used_percent` 与 `rtdb_disk_state`（`0=ok` / `1=warning` / `2=critical` / `3=不可用`，
+  不可用时前四者为 0）。
 
 `cpu` / `memory` 是**当前进程**的资源占用（不是全系统）：
 
@@ -792,3 +805,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-09 | §8 `GET /api/v1/status` 新增 `build` 段（`backend` / `version` / `builtAt`），客户端据此识别运行时与已部署版本；`GET /health` 报告同一版本号但去掉前导 `v`；同步更新 `spec/http/status.schema.json` 与打包的 API 文档摘要 | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §5.1 数据库详情的按天明细新增 `days[].files[].name|bytes`（文件相对名称与字节大小）；API 文档 / OpenAPI 摘要同步 | Tencent Hunyuan Hy |
 | 2026-12-15 | §5.1 数据库详情的按天明细新增 `days[].files[].modifiedAt`（文件最后修改时间，毫秒 epoch，Node / Go 双侧一致）；`spec/api/api-docs.json` 摘要同步 | DeepSeek-V4.1-Flash |
+| 2026-12-15 | §8 `GET /api/v1/status` 新增 `disk` 段（监控路径的容量、使用率与 `ok`/`warning`/`critical` 状态，不可测为 `null`），`/metrics` 新增 5 个 `rtdb_disk_*` 指标族；`spec/http/status.schema.json` 与打包 API 文档摘要同步 | DeepSeek-V4.1-Flash |

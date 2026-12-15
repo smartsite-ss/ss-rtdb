@@ -234,6 +234,7 @@ Suggested alerts on `GET /api/v1/status`:
 | `cache.blockHitRate` dropping | Raise `cache.blocks` |
 | `query.p99Ms` rising | Consider larger blocks or more `cache.blocks` |
 | `segments.bytesToday` | Capacity planning / retention sizing |
+| `disk.usedPercent` / `disk.state` | Filesystem holding the monitoring path approaching or crossing its thresholds (70% warning / 80% critical by default via `monitor.diskWarnPercent` / `monitor.diskCriticalPercent`); clean up or expand ahead of time |
 | `gc.maxMs` | Long GC pauses → check heap pressure |
 
 `/api/v1/status` and `/metrics` share the engine statistics snapshot: the metric count is cached by
@@ -260,6 +261,60 @@ ExecStart=/usr/bin/node packages/server/src/main.ts
 ExecStop=/bin/kill -TERM $MAINPID
 Restart=on-failure
 WatchdogSec=0
+```
+
+### 9.1 Disk alerts and monitoring baselines
+
+Disk alerts come from the `monitor` section (thresholds clamped to 1..100):
+
+| Key | Default | Effect |
+| --- | ------- | ------ |
+| `monitor.diskPath` | `""` | Monitored path; empty = the filesystem holding `dataDir` (production `dataDir=/home/ss-rtdb/rtdb-data` monitors the `/home` partition) |
+| `monitor.diskWarnPercent` | `70` | Reaching this usage yields `status.disk.state='warning'` and `rtdb_disk_state=1` on `/metrics` |
+| `monitor.diskCriticalPercent` | `80` | Reaching this usage yields `status.disk.state='critical'` and `rtdb_disk_state=2`; an unmeasurable path reports `rtdb_disk_state=3` |
+
+`usedPercent` is `usedBytes / (usedBytes + availableBytes)` (the same convention as `df Use%`).
+
+Suggested baselines for `GET /api/v1/status` and `/metrics`:
+
+| Signal | Baseline / rule | Action |
+| ------ | --------------- | ------ |
+| `disk.usedPercent` (`rtdb_disk_used_percent`) | Normal below `diskWarnPercent` (default 70%); `warning` 70–80%; `critical` ≥ 80% | Clean up archives / history or expand; with `retentionDays` disabled data grows without bound |
+| `wal.outstandingBatches` (`rtdb_wal_outstanding_batches`) | Steady state returns to 0 within each flush interval (default `write.flushIntervalMs=5000`); short bursts are normal. If it stays >0 with no `429`s, the FIFO head is pinned by an idle metric's small buffer (the engine force-releases it after 12 consecutive fallback sweeps, see 11 §6.2); watch `wal.pendingBytes` and safe-point log hints alongside | When it stays elevated, check disk / flush latency and metric activity |
+| `segments.bytesToday` (`rtdb_segments_bytes_today`) | Cumulative bytes written today, reset daily; baseline = the previous day's total and recent hourly average (production observation on 2026-12-15: 171 MB for the previous day, ~206.8 MB by 13:15 today ≈ 15.7 MB/h ≈ 376 MB/day) | Compare against available space to estimate remaining days (14 GB available ≈ 37 days) and set retention and disk alerts accordingly |
+
+Production disk snapshot on 2026-12-15: `/home/ss-rtdb` ~4.0 GB (including the undeleted `discarded-wal-20261212` archive of ~3.0 GB), `/` 59 GB at 76% used with ~14 GB available; six active system databases wrote ~206.8 MB that day. Note that `retentionDays:0` keeps data forever and the Go runtime currently has no automatic retention sweep timer, so capacity planning must rely on the baseline alerts above.
+
+Prometheus alert rule example:
+
+```yaml
+groups:
+  - name: ss-rtdb-disk
+    rules:
+      - alert: RtdbDiskWarning
+        expr: rtdb_disk_state == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "ss-rtdb disk usage crossed the warning threshold"
+      - alert: RtdbDiskCritical
+        expr: rtdb_disk_state == 2
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "ss-rtdb disk usage crossed the critical threshold"
+      - alert: RtdbDiskMetricsUnavailable
+        expr: rtdb_disk_state == 3
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "ss-rtdb cannot measure the monitored disk path"
+      - alert: RtdbWalSafePointStalled
+        expr: min_over_time(rtdb_wal_outstanding_batches[10m]) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "ss-rtdb WAL outstanding batches never returned to 0"
 ```
 
 ## 10. Sizing and tuning
@@ -331,3 +386,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-10-18 | §3 backup gains a day range (`rtdbctl backup --from/--to`, API `startDay`/`endDay`, `manifest.json`); §4 restore now distinguishes replacement (full) from merge (day range, data outside the range is kept) | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §9 documents the status statistics snapshot: the metric count is cached by first-seen generation and rebuilt on new metrics or retention/restore; `segments.bytesToday` is cached for at most 1 second and invalidated on writes, flushes and retention/restore | Tencent Hunyuan Hy |
 | 2026-12-15 | §9 alert table adds the `wal.outstandingBatches` growth signal: the FIFO head can be pinned by an idle metric's small buffer (released automatically, see 11 §6.2) | DeepSeek-V4.1-Flash |
+| 2026-12-15 | §9 alert table adds `disk.usedPercent` / `disk.state`; new §9.1 "Disk alerts and monitoring baselines" covers the `monitor` thresholds (70% / 80% defaults), the `wal.outstandingBatches` return-to-zero baseline, the `segments.bytesToday` write-volume baseline with the 2026-12-15 production snapshot, and a Prometheus alert rule example | DeepSeek-V4.1-Flash |

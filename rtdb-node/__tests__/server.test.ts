@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import { ERROR_CODE, RtdbError } from '../packages/core/src/errors.ts';
@@ -106,7 +106,7 @@ async function readErrorBody(response: Response): Promise<ErrorBody> {
 
 describe('server: 生命周期与 status', () => {
   it('start 返回绑定地址；/status 在认证开启时仍免认证；stop 后可重复关闭', async () => {
-    const { server, baseUrl } = await startTestServer({
+    const { server, baseUrl, dataDir } = await startTestServer({
       auth: { enabled: true, mode: 'token', token: TOKEN, tokenFile: join(rootDirectory, 'unused.token') },
     });
     assert.equal(server.address?.port, Number(new URL(baseUrl).port));
@@ -121,6 +121,16 @@ describe('server: 生命周期与 status', () => {
       write: { pointsPerSec: number; buffered: number; duplicates: number; tagsIgnored: number };
       wal: { pendingBytes: number; outstandingBatches: number };
       segments: { openFiles: number };
+      disk: {
+        path: string;
+        totalBytes: number;
+        usedBytes: number;
+        availableBytes: number;
+        usedPercent: number;
+        warnPercent: number;
+        criticalPercent: number;
+        state: string;
+      } | null;
       cache: { blocks: number };
     };
     assert.equal(typeof body.uptimeMs, 'number');
@@ -131,6 +141,22 @@ describe('server: 生命周期与 status', () => {
     assert.equal(typeof body.wal.pendingBytes, 'number');
     assert.equal(typeof body.segments.openFiles, 'number');
     assert.equal(typeof body.cache.blocks, 'number');
+
+    // Disk monitoring block: measures the data root filesystem by default with the configured thresholds.
+    assert.ok(body.disk !== null);
+    assert.equal(body.disk.path, resolve(dataDir));
+    assert.ok(body.disk.totalBytes > 0);
+    assert.ok(body.disk.usedPercent >= 0 && body.disk.usedPercent <= 100);
+    assert.equal(body.disk.warnPercent, 70);
+    assert.equal(body.disk.criticalPercent, 80);
+    assert.ok(['ok', 'warning', 'critical'].includes(body.disk.state));
+
+    // /metrics exposes the same disk snapshot as Prometheus families.
+    const metricsResponse = await fetch(`${baseUrl}/metrics`);
+    assert.equal(metricsResponse.status, 200);
+    const metricsText = await metricsResponse.text();
+    assert.match(metricsText, /rtdb_disk_used_percent \d/);
+    assert.match(metricsText, /rtdb_disk_state [0123]/);
 
     // Runtime identity for the console: backend / version / release date.
     assert.equal(body.build.backend, 'node');
@@ -1959,6 +1985,11 @@ const EXPECTED_PROMETHEUS_METRIC_NAMES = [
   'rtdb_wal_last_fsync_timestamp_seconds',
   'rtdb_segments_open_files',
   'rtdb_segments_bytes_today',
+  'rtdb_disk_total_bytes',
+  'rtdb_disk_used_bytes',
+  'rtdb_disk_available_bytes',
+  'rtdb_disk_used_percent',
+  'rtdb_disk_state',
   'rtdb_process_cpu_percent',
   'rtdb_process_cpu_system_percent',
   'rtdb_process_cpu_user_seconds_total',
@@ -2081,10 +2112,30 @@ describe('server: Prometheus /metrics 与 /healthz（S14）', () => {
       gc: { count: 3, totalMs: 250, maxMs: 12 },
       query: { count: 9, p50Ms: 1, p95Ms: 2, p99Ms: 3, maxMs: 4 },
     };
-    const families = parsePrometheusText(encodePrometheusMetrics({ stats, tagsIgnored: 6 }));
+    const families = parsePrometheusText(
+      encodePrometheusMetrics({
+        stats,
+        tagsIgnored: 6,
+        disk: {
+          path: '/var/lib/ss-rtdb',
+          totalBytes: 1_000,
+          usedBytes: 760,
+          availableBytes: 240,
+          usedPercent: 76,
+          warnPercent: 70,
+          criticalPercent: 80,
+          state: 'warning',
+        },
+      }),
+    );
 
     assert.equal(families.size, EXPECTED_PROMETHEUS_METRIC_NAMES.length);
     assert.equal(prometheusSampleValue(families, 'rtdb_uptime_seconds'), 12.5);
+    assert.equal(prometheusSampleValue(families, 'rtdb_disk_total_bytes'), 1_000);
+    assert.equal(prometheusSampleValue(families, 'rtdb_disk_used_bytes'), 760);
+    assert.equal(prometheusSampleValue(families, 'rtdb_disk_available_bytes'), 240);
+    assert.equal(prometheusSampleValue(families, 'rtdb_disk_used_percent'), 76);
+    assert.equal(prometheusSampleValue(families, 'rtdb_disk_state'), 1);
     assert.equal(prometheusSampleValue(families, 'rtdb_wal_last_fsync_timestamp_seconds'), 2);
     assert.equal(prometheusSampleValue(families, 'rtdb_process_cpu_percent'), 12.5);
     assert.equal(prometheusSampleValue(families, 'rtdb_process_cpu_system_percent'), 1.25);

@@ -71,6 +71,16 @@ export interface CorsConfig {
   allowedOrigins: string[];
 }
 
+/** Operational monitoring thresholds reported by `GET /api/v1/status` (`disk` block) */
+export interface MonitorConfig {
+  /** Filesystem path to measure (empty = the configured `dataDir`); both share one mount in the default layout */
+  diskPath: string;
+  /** Used-percent threshold at or above which `disk.state` becomes `warning` (1..100) */
+  diskWarnPercent: number;
+  /** Used-percent threshold at or above which `disk.state` becomes `critical` (1..100) */
+  diskCriticalPercent: number;
+}
+
 /** InfluxDB compatibility: how tags/fields are folded into a metric name */
 export type InfluxTagFolding = 'metric' | 'ignore';
 export type InfluxFieldFolding = 'metric' | 'reject';
@@ -131,6 +141,7 @@ export interface ServerConfig {
   auth: AuthConfig;
   admin: AdminConfig;
   cors: CorsConfig;
+  monitor: MonitorConfig;
   compat: CompatConfig;
   write: {
     walEnabled: boolean;
@@ -198,6 +209,7 @@ export const SERVER_CONFIG_DEFAULTS: ServerConfig = {
   },
   admin: { enabled: true, staticDir: '', exposePaths: false },
   cors: { allowedOrigins: [] },
+  monitor: { diskPath: '', diskWarnPercent: 70, diskCriticalPercent: 80 },
   compat: {
     influx: {
       enabled: true,
@@ -328,6 +340,7 @@ function normalizeServerConfig(raw: JsonObject): ServerConfig {
   const quality = readObject(raw, 'quality');
   const admin = readObject(raw, 'admin');
   const cors = readObject(raw, 'cors');
+  const monitor = readObject(raw, 'monitor');
   const compat = readObject(raw, 'compat');
   const influxCompat = readObject(compat, 'influx');
   const write = readObject(raw, 'write');
@@ -374,6 +387,11 @@ function normalizeServerConfig(raw: JsonObject): ServerConfig {
       exposePaths: asBoolean(admin.exposePaths, defaults.admin.exposePaths),
     },
     cors: { allowedOrigins: asStringList(cors.allowedOrigins, defaults.cors.allowedOrigins) },
+    monitor: {
+      diskPath: asString(monitor.diskPath, defaults.monitor.diskPath),
+      diskWarnPercent: clampPercent(monitor.diskWarnPercent, defaults.monitor.diskWarnPercent),
+      diskCriticalPercent: clampPercent(monitor.diskCriticalPercent, defaults.monitor.diskCriticalPercent),
+    },
     compat: {
       influx: {
         enabled: asBoolean(influxCompat.enabled, defaults.compat.influx.enabled),
@@ -574,6 +592,12 @@ function asStringList(value: unknown, fallback: readonly string[]): string[] {
 function asInteger(value: unknown, fallback: number): number {
   const numeric = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(numeric) ? Math.trunc(numeric) : fallback;
+}
+
+/** Integer percentage clamped to 1..100 (out-of-range values saturate instead of disabling the monitor) */
+function clampPercent(value: unknown, fallback: number): number {
+  const clamped = Math.min(100, Math.max(1, asInteger(value, fallback)));
+  return Number.isFinite(clamped) ? clamped : fallback;
 }
 
 function asBoolean(value: unknown, fallback: boolean): boolean {

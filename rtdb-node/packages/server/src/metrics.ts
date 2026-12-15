@@ -21,6 +21,7 @@
 
 import { metricDefinition } from './metrics-catalog.ts';
 
+import type { DiskUsageSnapshot } from './disk-usage.ts';
 import type { EngineStats } from '../../core/src/engine.ts';
 
 /* ---------- Constants ---------- */
@@ -40,6 +41,8 @@ export interface PrometheusMetricsInput {
   tagsIgnored: number;
   /** InfluxDB compatibility counters (null when the compatibility layer is disabled) */
   compat?: InfluxCompatCounters | null;
+  /** Disk usage of the monitored filesystem (null = unavailable; emitted as zero bytes and state 3) */
+  disk?: DiskUsageSnapshot | null;
 }
 
 /** Minimal structural copy of the compat counters to keep `metrics.ts` free of handler imports */
@@ -89,6 +92,13 @@ export function encodePrometheusMetrics(input: PrometheusMetricsInput): string {
 
   appendFamily(lines, 'rtdb_segments_open_files', [{ value: stats.segments.openFiles }]);
   appendFamily(lines, 'rtdb_segments_bytes_today', [{ value: stats.segments.bytesToday }]);
+
+  const disk = input.disk ?? null;
+  appendFamily(lines, 'rtdb_disk_total_bytes', [{ value: disk === null ? 0 : disk.totalBytes }]);
+  appendFamily(lines, 'rtdb_disk_used_bytes', [{ value: disk === null ? 0 : disk.usedBytes }]);
+  appendFamily(lines, 'rtdb_disk_available_bytes', [{ value: disk === null ? 0 : disk.availableBytes }]);
+  appendFamily(lines, 'rtdb_disk_used_percent', [{ value: disk === null ? 0 : disk.usedPercent }]);
+  appendFamily(lines, 'rtdb_disk_state', [{ value: disk === null ? 3 : diskStateCode(disk.state) }]);
 
   appendFamily(lines, 'rtdb_process_cpu_percent', [{ value: stats.cpu.percent }]);
   appendFamily(lines, 'rtdb_process_cpu_system_percent', [{ value: stats.cpu.systemPercent }]);
@@ -143,6 +153,14 @@ function appendFamily(lines: string[], name: string, samples: readonly Prometheu
       lines.push(`${name}{${sample.labels}} ${formatMetricValue(sample.value)}`);
     }
   }
+}
+
+/** Numeric encoding of `disk.state` for Prometheus (`unknown` when measurement is unavailable) */
+function diskStateCode(state: DiskUsageSnapshot['state']): number {
+  if (state === 'ok') return 0;
+  if (state === 'warning') return 1;
+  if (state === 'critical') return 2;
+  return 3;
 }
 
 /** Render a sample value; the text format uses the Gleam-style `NaN` / `+Inf` / `-Inf` spellings */

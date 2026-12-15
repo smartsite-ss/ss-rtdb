@@ -50,7 +50,9 @@ func (s *Server) handleStatus(writer http.ResponseWriter, request *http.Request)
 			"openFiles":  0,
 			"bytesToday": stats.SegmentsBytesToday,
 		},
-		"cpu": s.cpuSnapshot(),
+		// Filesystem usage of monitor.diskPath (else dataDir) with the configured warning/critical thresholds.
+		"disk": s.diskUsageBody(),
+		"cpu":  s.cpuSnapshot(),
 		"memory": map[string]any{
 			"rssMb":         memory.rssMb,
 			"heapTotalMb":   memory.heapTotalMb,
@@ -213,6 +215,20 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 		sample("rtdb_wal_last_fsync_timestamp_seconds", 0)
 	}
 	sample("rtdb_segments_bytes_today", stats.SegmentsBytesToday)
+	disk := s.diskUsageSnapshot()
+	if disk == nil {
+		sample("rtdb_disk_total_bytes", 0)
+		sample("rtdb_disk_used_bytes", 0)
+		sample("rtdb_disk_available_bytes", 0)
+		sample("rtdb_disk_used_percent", 0)
+		sample("rtdb_disk_state", 3)
+	} else {
+		sample("rtdb_disk_total_bytes", disk.TotalBytes)
+		sample("rtdb_disk_used_bytes", disk.UsedBytes)
+		sample("rtdb_disk_available_bytes", disk.AvailableBytes)
+		sample("rtdb_disk_used_percent", disk.UsedPercent)
+		sample("rtdb_disk_state", diskStateCode(disk.State))
+	}
 	sample("rtdb_process_cpu_percent", 0)
 	sample("rtdb_process_resident_memory_bytes", uint64(memory.rssMb*1_000_000))
 	sample("rtdb_process_heap_total_bytes", uint64(memory.heapTotalMb*1_000_000))

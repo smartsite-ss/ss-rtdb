@@ -283,6 +283,25 @@ func TestStatusRemoteJSON(t *testing.T) {
 	}
 }
 
+func TestStatusRemoteTableIncludesDisk(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"uptimeMs":100,"databases":1,"metrics":2,` +
+			`"disk":{"path":"/home","totalBytes":100,"usedBytes":76,"availableBytes":24,"usedPercent":76,` +
+			`"warnPercent":70,"criticalPercent":80,"state":"warning"}}`))
+	}))
+	t.Cleanup(server.Close)
+	code, stdout, stderr := runCapture(t, nil, "status", "--url", server.URL, "--token", "tok-9")
+	if code != 0 {
+		t.Fatalf("status exit=%d stderr=%q", code, stderr)
+	}
+	for _, want := range []string{"disk.path: /home", "disk.usedPercent: 76 %", "disk.state: warning"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("status output missing %q: %q", want, stdout)
+		}
+	}
+}
+
 func TestUserListRemoteTable(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

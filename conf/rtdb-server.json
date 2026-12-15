@@ -35,6 +35,11 @@
   "cors": {
     "allowedOrigins": []
   },
+  "monitor": {
+    "diskPath": "",
+    "diskWarnPercent": 70,
+    "diskCriticalPercent": 80
+  },
 
   "write": {
     "walEnabled": true,

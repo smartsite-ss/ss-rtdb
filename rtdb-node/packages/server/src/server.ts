@@ -33,6 +33,7 @@ import type { InfluxCompatContext, InfluxCompatStats } from './compat/influx/con
 import { InfluxCompatRouter } from './compat/influx/router.ts';
 import { reportedDatabaseDirectory, toEngineOptions, validateServerConfig } from './config.ts';
 import type { ServerConfig } from './config.ts';
+import { measureDiskUsage } from './disk-usage.ts';
 import { HttpFailure, SERVER_ERROR_CODE, toHttpErrorResponse } from './http-error.ts';
 import { decodeWritePointBatch, encodeAggregateWindows, encodeAtPoints, encodeMetricSummaries, encodePoint, encodeSeries } from './json-codec.ts';
 import { parseLineProtocol } from './line-protocol.ts';
@@ -619,6 +620,8 @@ export class RtdbServer {
         lastFsyncMs: stats.wal.lastFsyncMs,
       },
       segments: { openFiles: stats.segments.openFiles, bytesToday: stats.segments.bytesToday },
+      // Filesystem usage of monitor.diskPath (else dataDir) with the configured warning/critical thresholds.
+      disk: measureDiskUsage(this.config),
       cpu: {
         percent: stats.cpu.percent,
         systemPercent: stats.cpu.systemPercent,
@@ -661,6 +664,7 @@ export class RtdbServer {
       stats,
       tagsIgnored: this.tagsIgnoredCount,
       compat: this.config.compat.influx.enabled ? this.influxCompatStats : null,
+      disk: measureDiskUsage(this.config),
     });
     this.sendText(response, 200, body, PROMETHEUS_METRICS_CONTENT_TYPE);
   }

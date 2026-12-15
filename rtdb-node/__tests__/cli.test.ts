@@ -168,9 +168,27 @@ describe('cli: 端到端（SDK 写 → CLI 查 → backup → restore）', () =>
         await runCli(['status', '--url', running.baseUrl, '--json'], { io: statusSink.io, env }),
         0,
       );
-      const status = JSON.parse(statusSink.lines.join('\n')) as { databases: number; write: { buffered: number } };
+      const status = JSON.parse(statusSink.lines.join('\n')) as {
+        databases: number;
+        write: { buffered: number };
+        disk: { usedPercent: number; state: string } | null;
+      };
       assert.equal(typeof status.databases, 'number');
       assert.equal(typeof status.write.buffered, 'number');
+      assert.ok(status.disk !== null);
+      assert.equal(typeof status.disk.usedPercent, 'number');
+      assert.ok(['ok', 'warning', 'critical'].includes(status.disk.state));
+
+      // 1b) status (human-readable) includes the disk lines
+      const statusTextSink = createIo();
+      assert.equal(
+        await runCli(['status', '--url', running.baseUrl], { io: statusTextSink.io, env }),
+        0,
+      );
+      const statusText = statusTextSink.lines.join('\n');
+      assert.ok(statusText.includes('disk.path'));
+      assert.ok(statusText.includes('disk.usedPercent'));
+      assert.ok(statusText.includes('disk.state'));
 
       // 2) SDK 写入 demo（f64 / i64 混写）
       const liveClient = new RtdbClient({ baseUrl: running.baseUrl });

@@ -53,6 +53,10 @@ type Config struct {
 
 	CorsAllowedOrigins []string
 
+	MonitorDiskPath        string
+	MonitorDiskWarnPercent int
+	MonitorDiskCriticalPct int
+
 	CompatInfluxEnabled               bool
 	CompatInfluxMetricPrefix          string
 	CompatInfluxTagFolding            string
@@ -116,6 +120,10 @@ var defaults = Config{
 	AdminStaticDir:   "",
 	AdminExposePaths: false,
 
+	MonitorDiskPath:        "",
+	MonitorDiskWarnPercent: 70,
+	MonitorDiskCriticalPct: 80,
+
 	CompatInfluxEnabled:         true,
 	CompatInfluxTagFolding:      "metric",
 	CompatInfluxFieldFolding:    "metric",
@@ -154,21 +162,23 @@ type bounds struct {
 }
 
 var clamps = map[string]bounds{
-	"retentionDays":      {0, 3650},
-	"blockTargetPoints":  {4096, 65536},
-	"blockMinPoints":     {64, 65536},
-	"flushIntervalMs":    {200, 60000},
-	"maxBufferBytes":     {16_777_216, 2_147_483_648},
-	"maxPendingPoints":   {100_000, 10_000_000},
-	"cacheBlocks":        {16, 4096},
-	"cacheFdGroups":      {4, 256},
-	"segmentMaxPerDay":   {1, 1000},
-	"segmentMaxBytes":    {16_777_216, 4_294_967_296},
-	"maxBodyBytes":       {1, 1 << 31},
-	"maxBatch":           {1, 10_000_000},
-	"cardinalityWarn":    {0, 10_000_000},
-	"defaultLimit":       {1, 10_000_000},
-	"compatMaxBodyBytes": {1, 1 << 31},
+	"retentionDays":       {0, 3650},
+	"blockTargetPoints":   {4096, 65536},
+	"blockMinPoints":      {64, 65536},
+	"flushIntervalMs":     {200, 60000},
+	"maxBufferBytes":      {16_777_216, 2_147_483_648},
+	"maxPendingPoints":    {100_000, 10_000_000},
+	"cacheBlocks":         {16, 4096},
+	"cacheFdGroups":       {4, 256},
+	"segmentMaxPerDay":    {1, 1000},
+	"segmentMaxBytes":     {16_777_216, 4_294_967_296},
+	"maxBodyBytes":        {1, 1 << 31},
+	"maxBatch":            {1, 10_000_000},
+	"cardinalityWarn":     {0, 10_000_000},
+	"defaultLimit":        {1, 10_000_000},
+	"compatMaxBodyBytes":  {1, 1 << 31},
+	"monitorDiskWarn":     {1, 100},
+	"monitorDiskCritical": {1, 100},
 }
 
 // Default returns a copy of the built-in defaults (the Load starting point).
@@ -252,6 +262,12 @@ type configFile struct {
 	Cors *struct {
 		AllowedOrigins *[]string `json:"allowedOrigins"`
 	} `json:"cors"`
+
+	Monitor *struct {
+		DiskPath        *string `json:"diskPath"`
+		DiskWarnPercent *int    `json:"diskWarnPercent"`
+		DiskCriticalPct *int    `json:"diskCriticalPercent"`
+	} `json:"monitor"`
 
 	Compat *struct {
 		Influx *struct {
@@ -395,6 +411,17 @@ func applyConfigFile(config *Config, raw []byte) error {
 	if file.Cors != nil && file.Cors.AllowedOrigins != nil {
 		config.CorsAllowedOrigins = *file.Cors.AllowedOrigins
 	}
+	if file.Monitor != nil {
+		if file.Monitor.DiskPath != nil {
+			config.MonitorDiskPath = *file.Monitor.DiskPath
+		}
+		if file.Monitor.DiskWarnPercent != nil {
+			config.MonitorDiskWarnPercent = *file.Monitor.DiskWarnPercent
+		}
+		if file.Monitor.DiskCriticalPct != nil {
+			config.MonitorDiskCriticalPct = *file.Monitor.DiskCriticalPct
+		}
+	}
 	if file.Compat != nil && file.Compat.Influx != nil {
 		influx := file.Compat.Influx
 		if influx.Enabled != nil {
@@ -525,6 +552,8 @@ func (c *Config) normalize(explicitConfig bool) {
 	clampInt64("cardinalityWarn", &c.CompatInfluxCardinalityWarn)
 	clampInt("defaultLimit", &c.QueryDefaultLimit)
 	clampInt64("compatMaxBodyBytes", &c.CompatInfluxMaxBodyBytes)
+	clampInt("monitorDiskWarn", &c.MonitorDiskWarnPercent)
+	clampInt("monitorDiskCritical", &c.MonitorDiskCriticalPct)
 }
 
 // validate rejects unknown enum values and conflicting options (CFG-12).

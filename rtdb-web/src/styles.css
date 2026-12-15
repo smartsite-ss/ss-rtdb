@@ -1258,6 +1258,12 @@ table.data-table {
   background: rgba(22, 163, 74, 0.06);
 }
 
+.alert.warning {
+  color: var(--warning);
+  border-color: rgba(217, 119, 6, 0.3);
+  background: rgba(217, 119, 6, 0.06);
+}
+
 .alert code {
   font-family: var(--mono);
 }

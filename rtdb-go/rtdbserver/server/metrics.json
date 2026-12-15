@@ -153,6 +153,56 @@
       "goHelp": "Bytes written into today's segments."
     },
     {
+      "name": "rtdb_disk_total_bytes",
+      "type": "gauge",
+      "help": "Filesystem capacity of the monitored disk path in bytes.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
+      "name": "rtdb_disk_used_bytes",
+      "type": "gauge",
+      "help": "Filesystem bytes in use on the monitored disk path (reserved blocks excluded).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
+      "name": "rtdb_disk_available_bytes",
+      "type": "gauge",
+      "help": "Filesystem bytes available to unprivileged users on the monitored disk path.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
+      "name": "rtdb_disk_used_percent",
+      "type": "gauge",
+      "help": "Filesystem used percentage of the monitored disk path (matches df Use%).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
+      "name": "rtdb_disk_state",
+      "type": "gauge",
+      "help": "Disk monitoring state: 0=ok, 1=warning, 2=critical, 3=unavailable.",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
       "name": "rtdb_process_cpu_percent",
       "type": "gauge",
       "help": "Process CPU usage since the previous sample, percent of one core.",

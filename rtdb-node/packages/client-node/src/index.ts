@@ -18,6 +18,7 @@ export type {
   BackupReport,
   CountQueryOptions,
   CreateUserRequest,
+  DiskStatusReport,
   IssueTokenRequest,
   IssuedTokenResult,
   LastQueryOptions,

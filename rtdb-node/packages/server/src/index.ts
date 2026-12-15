@@ -44,9 +44,14 @@ export type {
   AuthConfig,
   DeepPartial,
   LoadServerConfigOptions,
+  MonitorConfig,
   PartialServerConfig,
   ServerConfig,
 } from './config.ts';
+
+/* ---------- Disk monitoring (`status.disk` / `/metrics` disk families) ---------- */
+export { classifyDiskState, measureDiskUsage } from './disk-usage.ts';
+export type { DiskState, DiskUsageSnapshot } from './disk-usage.ts';
 
 /* ---------- Protocol codec (§3.1) ---------- */
 export { decodeWritePointBatch, encodeAggregateWindows, encodeAtPoints, encodeMetricSummaries, encodePoint, encodeSeries } from './json-codec.ts';

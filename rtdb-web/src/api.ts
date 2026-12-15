@@ -84,6 +84,17 @@ export interface RtdbAtPoint {
   state: 'exact' | 'interpolated' | 'extrapolated' | 'no-data';
 }
 
+export interface RtdbStatusDisk {
+  path: string;
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  usedPercent: number;
+  warnPercent: number;
+  criticalPercent: number;
+  state: 'ok' | 'warning' | 'critical';
+}
+
 export interface RtdbStatusReport {
   uptimeMs: number;
   databases: number;
@@ -100,6 +111,8 @@ export interface RtdbStatusReport {
   };
   wal: { pendingBytes: number; outstandingBatches: number; pendingPoints: number; lastFsyncMs: number };
   segments: { openFiles: number; bytesToday: number };
+  /** Disk usage for the monitoring path; absent on older servers, null when unmeasurable */
+  disk?: RtdbStatusDisk | null;
   cpu: { percent: number; systemPercent: number; userMs: number; systemMs: number };
   memory: {
     rssMb: number;

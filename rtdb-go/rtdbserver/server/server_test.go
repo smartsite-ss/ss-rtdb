@@ -176,7 +176,7 @@ func TestObservabilityEndpointsAreExempt(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("status = %d %v", status, payload)
 	}
-	for _, key := range []string{"uptimeMs", "databases", "metrics", "build", "write", "wal", "segments", "cpu", "memory", "cache", "gc", "query", "compat"} {
+	for _, key := range []string{"uptimeMs", "databases", "metrics", "build", "write", "wal", "segments", "disk", "cpu", "memory", "cache", "gc", "query", "compat"} {
 		if _, ok := payload[key]; !ok {
 			t.Errorf("status missing key %q", key)
 		}

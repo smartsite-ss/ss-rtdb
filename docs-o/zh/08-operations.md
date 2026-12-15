@@ -214,6 +214,7 @@ systemctl start ss-rtdb
 | `cache.blockHitRate` 下降 | 提高 `cache.blocks` |
 | `query.p99Ms` 上升 | 考虑更大的块或更多的 `cache.blocks` |
 | `segments.bytesToday` | 容量规划 / 保留策略容量估算 |
+| `disk.usedPercent` / `disk.state` | 监控路径所在文件系统接近或超过阈值（默认 70% 预警 / 80% 紧急，由 `monitor.diskWarnPercent` / `monitor.diskCriticalPercent` 配置）；应提前清理或扩容 |
 | `gc.maxMs` | GC 长停顿 → 检查堆压力 |
 
 `/api/v1/status` 与 `/metrics` 共用引擎统计快照：指标数按指标首次出现的代缓存，新增指标或保留 /
@@ -238,6 +239,60 @@ ExecStart=/usr/bin/node packages/server/src/main.ts
 ExecStop=/bin/kill -TERM $MAINPID
 Restart=on-failure
 WatchdogSec=0
+```
+
+### 9.1 磁盘告警与监控基线
+
+磁盘告警来自 `monitor` 配置段（阈值 1..100 钳制）：
+
+| 配置项 | 默认值 | 作用 |
+| ------ | ------ | ---- |
+| `monitor.diskPath` | `""` | 监控路径；留空 = `dataDir` 所在文件系统（线上 `dataDir=/home/ss-rtdb/rtdb-data` 即 `/home` 分区） |
+| `monitor.diskWarnPercent` | `70` | 使用率达到即 `status.disk.state='warning'`，`/metrics` 的 `rtdb_disk_state=1` |
+| `monitor.diskCriticalPercent` | `80` | 使用率达到即 `status.disk.state='critical'`，`rtdb_disk_state=2`；路径不可测为 `rtdb_disk_state=3` |
+
+`usedPercent` 按 `usedBytes / (usedBytes + availableBytes)` 计算（与 `df Use%` 同口径）。
+
+建议基线（`GET /api/v1/status` 与 `/metrics` 的稳态口径）：
+
+| 指标 | 基线 / 判定 | 处置 |
+| ---- | ----------- | ---- |
+| `disk.usedPercent`（`rtdb_disk_used_percent`） | 正常 < `diskWarnPercent`（默认 70%）；`warning` 70–80%；`critical` ≥ 80% | 清理归档 / 历史数据或扩容；`retentionDays` 未启用时数据无上限增长 |
+| `wal.outstandingBatches`（`rtdb_wal_outstanding_batches`） | 稳态在每次刷盘周期（默认 `write.flushIntervalMs=5000`）内回落到 0；短时积压属正常。若持续 >0 且无 `429`，说明队首批次被停更指标的少量缓冲钉住（引擎连续 12 次兜底 sweep 后强制解卡，见 11 §6.2），应同时观察 `wal.pendingBytes` 与日志中的安全点提示 | 持续积压时检查磁盘 / 刷盘延迟与指标活跃度 |
+| `segments.bytesToday`（`rtdb_segments_bytes_today`） | 今日累计写入容量，按日重置；基线取前一日总量与近期小时均值（生产实例 2026-12-15 观测：前一日 171 MB，当日截至 13:15 约 206.8 MB ≈ 15.7 MB/h ≈ 376 MB/天） | 与可用空间对比估算剩余天数（14 GB 可用 ≈ 37 天），据此设置保留天数与磁盘告警 |
+
+生产实例 2026-12-15 磁盘快照：`/home/ss-rtdb` 约 4.0 GB（其中 `discarded-wal-20261212` 归档约 3.0 GB 未删除），`/` 59 GB 已用 76%、剩余约 14 GB；6 个活跃系统库当日写入约 206.8 MB。注意 `retentionDays:0`（永久保留）且 Go 运行时当前未启用自动保留清理定时器，容量规划必须依赖上述基线告警。
+
+Prometheus 告警规则示例：
+
+```yaml
+groups:
+  - name: ss-rtdb-disk
+    rules:
+      - alert: RtdbDiskWarning
+        expr: rtdb_disk_state == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "ss-rtdb disk usage crossed the warning threshold"
+      - alert: RtdbDiskCritical
+        expr: rtdb_disk_state == 2
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "ss-rtdb disk usage crossed the critical threshold"
+      - alert: RtdbDiskMetricsUnavailable
+        expr: rtdb_disk_state == 3
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "ss-rtdb cannot measure the monitored disk path"
+      - alert: RtdbWalSafePointStalled
+        expr: min_over_time(rtdb_wal_outstanding_batches[10m]) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "ss-rtdb WAL outstanding batches never returned to 0"
 ```
 
 ## 10. 容量估算与调优
@@ -307,3 +362,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-10-18 | §3 备份新增按天时间段（`rtdbctl backup --from/--to`、API `startDay`/`endDay`、`manifest.json`）；§4 恢复区分替换式（整库）与合并式（时间段，范围外数据不删） | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §9 补充状态端点统计快照口径：指标数按首次写入代缓存、新增指标/保留/恢复后重建，`segments.bytesToday` 缓存不超过 1 秒并在写入/刷盘/保留/恢复时失效 | Tencent Hunyuan Hy |
 | 2026-12-15 | §9 告警表补充 `wal.outstandingBatches` 单调增长这一判别：队首批次可能被停更指标的少量缓冲钉住（引擎自动解卡，见 11 §6.2） | DeepSeek-V4.1-Flash |
+| 2026-12-15 | §9 告警表新增 `disk.usedPercent` / `disk.state`；新增 §9.1「磁盘告警与监控基线」：`monitor` 阈值（默认 70% / 80%）、`wal.outstandingBatches` 回落基线、`segments.bytesToday` 写入量基线与线上 2026-12-15 快照、Prometheus 告警规则示例 | DeepSeek-V4.1-Flash |

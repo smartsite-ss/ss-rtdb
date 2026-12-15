@@ -243,6 +243,19 @@ func statusCommand(environment *Environment) (int, error) {
 		{"wal.pendingBytes", formatBytes(report.Wal.PendingBytes)},
 		{"wal.outstandingBatches", strconv.FormatInt(report.Wal.OutstandingBatches, 10)},
 	}
+	if report.Disk != nil {
+		lines = append(lines,
+			[2]string{"disk.path", report.Disk.Path},
+			[2]string{"disk.usedPercent", fmt.Sprintf("%v %%", report.Disk.UsedPercent)},
+			[2]string{"disk.state", report.Disk.State},
+		)
+	} else {
+		lines = append(lines,
+			[2]string{"disk.path", "-"},
+			[2]string{"disk.usedPercent", "-"},
+			[2]string{"disk.state", "-"},
+		)
+	}
 	printRecord(environment.Out, false, lines, report)
 	return 0, nil
 }

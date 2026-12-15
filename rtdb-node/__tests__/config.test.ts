@@ -103,6 +103,37 @@ describe('server: 配置加载', () => {
     assert.deepEqual(invalid.quality, SERVER_CONFIG_DEFAULTS.quality);
   });
 
+  it('monitor section: disk thresholds default to 70 / 80, are configurable and clamp to 1..100', () => {
+    const bare = join(tempRoot, 'runtime-monitor-bare');
+    mkdirSync(bare, { recursive: true });
+    const defaults = inWorkingDirectory(bare, () => loadServerConfig({ env: {} }));
+    assert.deepEqual(defaults.monitor, { diskPath: '', diskWarnPercent: 70, diskCriticalPercent: 80 });
+
+    const workspace = createWorkspace('runtime-monitor', {
+      monitor: { diskPath: '/home', diskWarnPercent: 65, diskCriticalPercent: 85 },
+    });
+    const loaded = inWorkingDirectory(workspace, () => loadServerConfig({ env: {} }));
+    assert.deepEqual(loaded.monitor, { diskPath: '/home', diskWarnPercent: 65, diskCriticalPercent: 85 });
+
+    const clamped = inWorkingDirectory(workspace, () =>
+      loadServerConfig({
+        env: {},
+        overrides: { monitor: { diskWarnPercent: 0, diskCriticalPercent: 150 } },
+      }),
+    );
+    assert.equal(clamped.monitor.diskWarnPercent, 1);
+    assert.equal(clamped.monitor.diskCriticalPercent, 100);
+
+    const invalid = inWorkingDirectory(workspace, () =>
+      loadServerConfig({
+        env: {},
+        overrides: { monitor: { diskPath: 123 as unknown as string, diskWarnPercent: 'bad' as unknown as number } },
+      }),
+    );
+    assert.equal(invalid.monitor.diskPath, '');
+    assert.equal(invalid.monitor.diskWarnPercent, 70);
+  });
+
   it('默认只报告相对于工作目录的路径，admin.exposePaths=true 才给绝对目录', () => {
     const workspace = join(tempRoot, 'runtime-paths');
     mkdirSync(workspace, { recursive: true });

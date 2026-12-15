@@ -295,6 +295,14 @@ describe('client: 六方法与 i64 vt 双向编解码', () => {
       assert.ok(status.memory.heapPercent >= 0 && status.memory.heapPercent <= 100);
       assert.equal(typeof status.gc.count, 'number');
       assert.ok(status.query.count >= 0);
+      // Disk block: measured on the dataDir filesystem with the default 70 / 80 thresholds.
+      assert.ok(status.disk !== null);
+      assert.ok(status.disk.path.length > 0);
+      assert.ok(status.disk.totalBytes > 0);
+      assert.ok(status.disk.usedPercent >= 0 && status.disk.usedPercent <= 100);
+      assert.equal(status.disk.warnPercent, 70);
+      assert.equal(status.disk.criticalPercent, 80);
+      assert.ok(['ok', 'warning', 'critical'].includes(status.disk.state));
     } finally {
       await server.stop();
     }

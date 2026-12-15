@@ -62,6 +62,9 @@ func TestLoadDefaults(t *testing.T) {
 		{"http.maxBodyBytes", config.HTTPMaxBodyBytes, int64(67_108_864)},
 		{"log.level", config.LogLevel, "info"},
 		{"quality.store", config.QualityStore, "all"},
+		{"monitor.diskPath", config.MonitorDiskPath, ""},
+		{"monitor.diskWarnPercent", config.MonitorDiskWarnPercent, 70},
+		{"monitor.diskCriticalPercent", config.MonitorDiskCriticalPct, 80},
 	}
 	for _, check := range checks {
 		if check.got != check.want {
@@ -70,6 +73,37 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if len(config.CorsAllowedOrigins) != 0 {
 		t.Errorf("cors.allowedOrigins = %v, want empty", config.CorsAllowedOrigins)
+	}
+}
+
+func TestMonitorSectionAndClamp(t *testing.T) {
+	clearEnv(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rtdb-server.json")
+	content := `{"monitor": {"diskPath": "/home", "diskWarnPercent": 65, "diskCriticalPercent": 85}}`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	config, _, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if config.MonitorDiskPath != "/home" || config.MonitorDiskWarnPercent != 65 || config.MonitorDiskCriticalPct != 85 {
+		t.Fatalf("monitor section not applied: path=%q warn=%d critical=%d",
+			config.MonitorDiskPath, config.MonitorDiskWarnPercent, config.MonitorDiskCriticalPct)
+	}
+
+	outOfRange := filepath.Join(dir, "out-of-range.json")
+	if err := os.WriteFile(outOfRange, []byte(`{"monitor": {"diskWarnPercent": 0, "diskCriticalPercent": 150}}`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	clamped, _, err := Load(outOfRange)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if clamped.MonitorDiskWarnPercent != 1 || clamped.MonitorDiskCriticalPct != 100 {
+		t.Fatalf("monitor clamp: warn=%d critical=%d, want 1/100",
+			clamped.MonitorDiskWarnPercent, clamped.MonitorDiskCriticalPct)
 	}
 }
 

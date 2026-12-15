@@ -78,7 +78,7 @@ Every non-2xx response is JSON:
 
 | Method | Path | Scope | Purpose |
 | ------ | ---- | ----- | ------- |
-| `GET` | `/api/v1/status` | none | Runtime metrics |
+| `GET` | `/api/v1/status` | none | Runtime metrics (including the `disk` block) |
 | `GET` | `/metrics` | none | Prometheus exposition |
 | `GET` | `/healthz` | none | Liveness probe (`{"status":"ok"}`) |
 | `GET` | `/health` | none | InfluxDB-shaped health probe (`{"status":"pass",...}`) |
@@ -607,6 +607,9 @@ curl http://127.0.0.1:6180/metrics      # Prometheus text exposition
   "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "qualityDropped": 0, "tagsIgnored": 0 },
   "wal":    { "pendingBytes": 0, "outstandingBatches": 0, "pendingPoints": 0, "lastFsyncMs": 1760691600000 },
   "segments": { "openFiles": 3, "bytesToday": 610000000 },
+  "disk":   { "path": "/home/ss-rtdb/rtdb-data", "totalBytes": 68719476736, "usedBytes": 52000000000,
+              "availableBytes": 14000000000, "usedPercent": 78.8, "warnPercent": 70,
+              "criticalPercent": 80, "state": "warning" },
   "cpu":    { "percent": 12.5, "systemPercent": 1.56, "userMs": 15230, "systemMs": 3210 },
   "memory": { "rssMb": 96.4, "heapTotalMb": 40.1, "heapUsedMb": 18.2, "externalMb": 6.1,
               "systemTotalMb": 8192, "systemPercent": 1.18, "heapPercent": 45.39 },
@@ -632,6 +635,20 @@ which package is deployed:
 
 `GET /health` reports the same version without the leading `v` (`0.2.3`), which keeps the InfluxDB-shaped
 probe stable for Grafana / Telegraf.
+
+`disk` reports the capacity and threshold state of the filesystem holding the monitoring path
+(`monitor.diskPath`, or `dataDir` when empty):
+
+- `usedBytes = totalBytes - free` (reserved blocks excluded), and
+  `usedPercent = usedBytes / (usedBytes + availableBytes) × 100`, matching `df`'s `Use%` to two decimals;
+  `warnPercent` / `criticalPercent` echo the effective thresholds (defaults 70 / 80).
+- `state`: `critical` when usage reaches or exceeds `criticalPercent`, `warning` when it reaches
+  `warnPercent`, otherwise `ok`.
+- When the path cannot be measured (e.g. a dead mount) `disk` is `null`; servers older than this field
+  omit `disk` entirely.
+- `/metrics` exposes `rtdb_disk_total_bytes`, `rtdb_disk_used_bytes`, `rtdb_disk_available_bytes`,
+  `rtdb_disk_used_percent` and `rtdb_disk_state` (`0=ok` / `1=warning` / `2=critical` / `3=unavailable`;
+  the four size/percent gauges are 0 while unavailable).
 
 `cpu` / `memory` describe **this process** (not the whole machine):
 
@@ -837,3 +854,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-09 | §8 `GET /api/v1/status` gains `build` (`backend` / `version` / `builtAt`) so clients can identify the runtime and the deployed release; `GET /health` reports the same version without the leading `v`; `spec/http/status.schema.json` and the packaged API-docs summary updated | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §5.1 database detail adds `days[].files[].name|bytes` (relative file name and byte size) to the per-day footprint; API-docs / OpenAPI summaries updated | Tencent Hunyuan Hy |
 | 2026-12-15 | §5.1 database detail adds `days[].files[].modifiedAt` (file mtime in ms epoch, identical on Node and Go) to the per-day footprint; the `spec/api/api-docs.json` summary was updated | DeepSeek-V4.1-Flash |
+| 2026-12-15 | §8 `GET /api/v1/status` gains a `disk` block (monitored path capacity, usage and `ok`/`warning`/`critical` state, `null` when unmeasurable) and `/metrics` gains the five `rtdb_disk_*` families; `spec/http/status.schema.json` and the packaged API-docs summary were updated | DeepSeek-V4.1-Flash |

@@ -13,6 +13,7 @@
     "write",
     "wal",
     "segments",
+    "disk",
     "cpu",
     "memory",
     "cache",
@@ -140,6 +141,71 @@
           "minimum": 0,
           "x-unit": "bytes",
           "description": "Bytes of today's day directories across all databases (.seg + .idx + .wal)."
+        }
+      }
+    },
+    "disk": {
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "description": "Filesystem usage of monitor.diskPath (empty = dataDir); null when the filesystem cannot be measured. Thresholds come from monitor.diskWarnPercent / monitor.diskCriticalPercent (defaults 70 / 80); state is critical >= criticalPercent, warning >= warnPercent, else ok.",
+      "required": [
+        "path",
+        "totalBytes",
+        "usedBytes",
+        "availableBytes",
+        "usedPercent",
+        "warnPercent",
+        "criticalPercent",
+        "state"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Absolute path whose filesystem was measured (monitor.diskPath, else dataDir)."
+        },
+        "totalBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "bytes",
+          "description": "Filesystem capacity in bytes (blocks * block size; includes root-reserved blocks)."
+        },
+        "usedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "bytes",
+          "description": "Used bytes ((blocks - free blocks) * block size)."
+        },
+        "availableBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "bytes",
+          "description": "Bytes available to unprivileged users (bavail * block size)."
+        },
+        "usedPercent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "x-unit": "percent",
+          "description": "usedBytes / (usedBytes + availableBytes) * 100, rounded to 2 decimals (matches df Use%)."
+        },
+        "warnPercent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "x-unit": "percent",
+          "description": "Configured monitor.diskWarnPercent threshold."
+        },
+        "criticalPercent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "x-unit": "percent",
+          "description": "Configured monitor.diskCriticalPercent threshold."
+        },
+        "state": {
+          "type": "string",
+          "enum": ["ok", "warning", "critical"],
+          "description": "Threshold state of usedPercent: ok < warnPercent, warning >= warnPercent, critical >= criticalPercent."
         }
       }
     },

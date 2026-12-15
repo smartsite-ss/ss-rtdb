@@ -66,6 +66,7 @@ ss-rtdb/            （仓库根目录，或发布包的根目录）
 
   "admin": { "enabled": true, "staticDir": "", "exposePaths": false },
   "cors": { "allowedOrigins": [] },
+  "monitor": { "diskPath": "", "diskWarnPercent": 70, "diskCriticalPercent": 80 },
 
   "write": {
     "walEnabled": true,
@@ -124,6 +125,9 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `admin.staticDir` | `""` | 覆盖控制台静态资源目录；留空 = 自动探测 `rtdb-web/dist`（发布包 / SEA 布局则为 `admin/dist`）。 |
 | `admin.exposePaths` | `false` | `false`：`GET /api/v1/databases/:db` 返回**相对工作目录**的路径（如 `rtdb-data/plant_a`）；`true`：返回解析后的绝对路径（会暴露主机目录结构）。 |
 | `cors.allowedOrigins` | `[]` | 显式开启的 CORS 来源；`["*"]` 允许任意。留空则完全关闭 CORS。 |
+| `monitor.diskPath` | `""` | 磁盘监控路径；留空 = 监测 `dataDir` 所在文件系统（如 `dataDir=/home/ss-rtdb/rtdb-data` 即监测 `/home` 分区）。 |
+| `monitor.diskWarnPercent` | `70` | 磁盘使用率预警阈值（%）；使用率达到该值且低于紧急阈值时 `status.disk.state='warning'`。 |
+| `monitor.diskCriticalPercent` | `80` | 磁盘使用率紧急阈值（%）；达到或超过该值时 `status.disk.state='critical'`。 |
 | `compat.influx.enabled` | `true` | InfluxDB 兼容层总开关（`/write`、`/api/v2/write`、`/api/v3/write_lp`、`/ping`、`/query`）。 |
 | `compat.influx.metricPrefix` | `""` | 折叠后指标名前缀；迁移期可设为 `influx.` 与原生指标区分。 |
 | `compat.influx.tagFolding` | `metric` | `metric` = tag 折叠进指标名；`ignore` = 丢弃 tag（显式降级，存在丢数风险）。 |
@@ -166,6 +170,8 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `cache.fdGroups` | 4 | 256 |
 | `retentionDays` | 0 | 3 650 |
 | `storage.segment.maxPerDay` | 1 | 1 000 |
+| `monitor.diskWarnPercent` | 1 | 100 |
+| `monitor.diskCriticalPercent` | 1 | 100 |
 
 ### 兼容层（`compat.influx`）
 
@@ -337,3 +343,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-10-18 | 新增 `quality.store` / `quality.onReject` 配置项（含库级 `quality.json` 覆盖）与 `RTDB_QUALITY_STORE` / `RTDB_QUALITY_ON_REJECT` 环境变量 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
 | 2026-12-06 | `auth.enabled` 默认改为 `false`（Web 控制台免登录进入 `open access`），引导管理员口令统一为 `admin` / `admin`；同步配置示例、§3 键表、§6.4 与 Node/Go 内置默认值 | Tencent Hunyuan Hy |
+| 2026-12-15 | §2 / §3 新增 `monitor` 配置段：`diskPath`（留空 = `dataDir` 所在文件系统）、`diskWarnPercent`（默认 70）、`diskCriticalPercent`（默认 80），并补钳制范围 1..100；磁盘监控接口见 04 §8、运维基线见 08 §9 | DeepSeek-V4.1-Flash |

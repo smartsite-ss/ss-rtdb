@@ -86,11 +86,11 @@
       "group": "observability",
       "method": "GET",
       "path": "/api/v1/status",
-      "summary": "Runtime metrics and counters (uptime, write rate, WAL, process CPU / memory usage, cache, query latency, compat counters) plus the build identity (backend, version, release date).",
+      "summary": "Runtime metrics and counters (uptime, write rate, WAL, process CPU / memory usage, cache, query latency, compat counters), the build identity (backend, version, release date) and the monitored filesystem usage (`disk` block: path, capacity, used / available bytes, used percent, thresholds and state).",
       "scope": "none",
       "success": {
         "status": 200,
-        "description": "JSON status snapshot."
+        "description": "JSON status snapshot (disk is null when the filesystem cannot be measured)."
       },
       "notes": [
         "Always public, even when `auth.enabled` is true."

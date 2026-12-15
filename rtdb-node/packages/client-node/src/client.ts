@@ -147,6 +147,18 @@ export interface BackupReport {
   days: number[] | null;
 }
 
+/** Host filesystem usage for the configured monitoring path */
+export interface DiskStatusReport {
+  path: string;
+  totalBytes: number;
+  usedBytes: number;
+  availableBytes: number;
+  usedPercent: number;
+  warnPercent: number;
+  criticalPercent: number;
+  state: 'ok' | 'warning' | 'critical';
+}
+
 /** `status()` report (Detailed Design §3.4; the runtime metrics reported by the server) */
 export interface StatusReport {
   uptimeMs: number;
@@ -174,6 +186,8 @@ export interface StatusReport {
     /** Bytes occupied by today's day directories */
     bytesToday: number;
   };
+  /** Host disk usage for the monitoring path; `null` when unavailable or against older servers */
+  disk: DiskStatusReport | null;
   cpu: {
     /** Usage since the previous sample, percent of one core (may exceed 100) */
     percent: number;
@@ -437,6 +451,7 @@ export class RtdbClient {
     const write = requireObject(record.write, 'status.write');
     const wal = requireObject(record.wal, 'status.wal');
     const segments = requireObject(record.segments, 'status.segments');
+    const disk = record.disk === null || record.disk === undefined ? null : parseDiskReport(record.disk);
     const cpu = requireObject(record.cpu, 'status.cpu');
     const memory = requireObject(record.memory, 'status.memory');
     const cache = requireObject(record.cache, 'status.cache');
@@ -463,6 +478,7 @@ export class RtdbClient {
         openFiles: readIntegerField(segments, 'openFiles'),
         bytesToday: readIntegerField(segments, 'bytesToday'),
       },
+      disk,
       cpu: {
         percent: readNumberField(cpu, 'percent'),
         systemPercent: readNumberField(cpu, 'systemPercent'),
@@ -763,6 +779,28 @@ function readTokenInfo(value: unknown, label: string): TokenInfo {
     createdAt: readIntegerField(record, 'createdAt'),
     expiresAt: readNullableIntegerField(record, 'expiresAt'),
     revokedAt: readNullableIntegerField(record, 'revokedAt'),
+  };
+}
+
+/** Validate and decode the status `disk` section (used only when the server reports it) */
+function parseDiskReport(value: unknown): DiskStatusReport {
+  const record = requireObject(value, 'status.disk');
+  const state = record.state;
+  if (state !== 'ok' && state !== 'warning' && state !== 'critical') {
+    throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, `Response field status.disk.state is not a valid state: ${String(state)}`);
+  }
+  if (typeof record.path !== 'string') {
+    throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, `Response field status.disk.path must be a string: ${String(record.path)}`);
+  }
+  return {
+    path: record.path,
+    totalBytes: readIntegerField(record, 'totalBytes'),
+    usedBytes: readIntegerField(record, 'usedBytes'),
+    availableBytes: readIntegerField(record, 'availableBytes'),
+    usedPercent: readNumberField(record, 'usedPercent'),
+    warnPercent: readIntegerField(record, 'warnPercent'),
+    criticalPercent: readIntegerField(record, 'criticalPercent'),
+    state,
   };
 }
 

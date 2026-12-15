@@ -458,7 +458,9 @@ func TestStatusDecodesReport(t *testing.T) {
 	client, _ := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"uptimeMs":1234,"databases":2,"metrics":7,` +
 			`"write":{"pointsPerSec":100.5,"buffered":3,"duplicates":1},` +
-			`"wal":{"pendingBytes":10,"outstandingBatches":1,"pendingPoints":5,"lastFsyncMs":2}}`))
+			`"wal":{"pendingBytes":10,"outstandingBatches":1,"pendingPoints":5,"lastFsyncMs":2},` +
+			`"disk":{"path":"/home","totalBytes":1000,"usedBytes":760,"availableBytes":240,` +
+			`"usedPercent":76,"warnPercent":70,"criticalPercent":80,"state":"warning"}}`))
 	}, Options{})
 
 	report, err := client.Status(context.Background())
@@ -473,5 +475,33 @@ func TestStatusDecodesReport(t *testing.T) {
 	}
 	if report.Wal.PendingBytes != 10 || report.Wal.OutstandingBatches != 1 {
 		t.Fatalf("wal section: %+v", report.Wal)
+	}
+	if report.Disk == nil {
+		t.Fatal("disk section must decode when present")
+	}
+	disk := report.Disk
+	if disk.Path != "/home" || disk.TotalBytes != 1000 || disk.UsedBytes != 760 || disk.AvailableBytes != 240 {
+		t.Fatalf("disk sizes: %+v", disk)
+	}
+	if disk.UsedPercent != 76 || disk.WarnPercent != 70 || disk.CriticalPercent != 80 || disk.State != "warning" {
+		t.Fatalf("disk thresholds/state: %+v", disk)
+	}
+}
+
+func TestStatusMissingOrNullDiskDecodesNil(t *testing.T) {
+	for _, body := range []string{
+		`{"uptimeMs":1,"databases":0,"metrics":0}`,
+		`{"uptimeMs":1,"databases":0,"metrics":0,"disk":null}`,
+	} {
+		client, _ := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}, Options{})
+		report, err := client.Status(context.Background())
+		if err != nil {
+			t.Fatalf("Status failed for %s: %v", body, err)
+		}
+		if report.Disk != nil {
+			t.Fatalf("disk must decode to nil for %s: %+v", body, report.Disk)
+		}
 	}
 }

@@ -146,6 +146,9 @@ function statusLines(report: StatusReport): Array<[string, string]> {
     ['wal.outstandingBatches', String(report.wal.outstandingBatches)],
     ['segments.openFiles', String(report.segments.openFiles)],
     ['cache.blocks', String(report.cache.blocks)],
+    ['disk.path', report.disk === null ? '-' : report.disk.path],
+    ['disk.usedPercent', report.disk === null ? '-' : `${formatNumber(report.disk.usedPercent)} %`],
+    ['disk.state', report.disk === null ? '-' : report.disk.state],
   ];
 }
 
