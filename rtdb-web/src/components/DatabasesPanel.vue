@@ -19,8 +19,8 @@
  * per-database detail (`null` = the global default applies).
  */
 
-import { computed, onMounted, ref, watch } from 'vue';
-import type { RtdbAdminApiClient, RtdbDatabaseReport } from '../api';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { RtdbAdminApiClient, RtdbDatabaseDaySize, RtdbDatabaseReport } from '../api';
 import { describeError, useAsyncAction } from '../async';
 import { formatBytes } from '../format';
 import { t } from '../i18n';
@@ -35,6 +35,8 @@ const reportFailures = ref<Record<string, string>>({});
 const filterText = ref('');
 const retentionDraft = ref<Record<string, string>>({});
 const expanded = ref<Record<string, boolean>>({});
+/** Day selected in the per-day table; its file list opens in a dialog instead of an inline block */
+const fileDialog = ref<{ database: string; day: RtdbDatabaseDaySize } | null>(null);
 
 interface DatabaseRow {
   database: string;
@@ -67,6 +69,20 @@ function breakdownText(report: RtdbDatabaseReport): string {
 
 function toggleExpanded(database: string): void {
   expanded.value = { ...expanded.value, [database]: expanded.value[database] !== true };
+}
+
+/** openDayFiles opens the file dialog for one day; a day without files stays inert */
+function openDayFiles(database: string, day: RtdbDatabaseDaySize): void {
+  if (day.files.length === 0) return;
+  fileDialog.value = { database, day };
+}
+
+function closeDayFiles(): void {
+  fileDialog.value = null;
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && fileDialog.value !== null) closeDayFiles();
 }
 
 async function loadDatabases(): Promise<void> {
@@ -111,6 +127,11 @@ async function applyRetention(database: string): Promise<void> {
 
 onMounted(() => {
   void loadDatabases();
+  window.addEventListener('keydown', handleKeydown);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown);
 });
 
 watch(
@@ -221,6 +242,7 @@ watch(
               <tr v-if="row.report !== null && expanded[row.database] === true" class="detail-row">
                 <td colspan="6">
                   <div class="toolbar-note">{{ breakdownText(row.report) }}</div>
+                  <div class="toolbar-note">{{ t('databases.filesHint') }}</div>
                   <div v-if="row.report.days.length > 0" class="table-wrap">
                     <table class="data-table">
                       <thead>
@@ -231,31 +253,21 @@ watch(
                         </tr>
                       </thead>
                       <tbody>
-                        <template v-for="day in row.report.days" :key="day.dateNumber">
-                          <tr>
-                            <td class="mono">{{ day.dayLabel }}</td>
-                            <td class="mono">{{ day.fileCount }}</td>
-                            <td class="mono">{{ formatBytes(day.totalBytes) }}</td>
-                          </tr>
-                          <tr v-if="(day.files ?? []).length > 0" class="file-detail-row">
-                            <td colspan="3">
-                              <table class="data-table file-table">
-                                <thead>
-                                  <tr>
-                                    <th>{{ t('databases.column.fileName') }}</th>
-                                    <th>{{ t('databases.column.bytes') }}</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  <tr v-for="file in day.files ?? []" :key="file.name">
-                                    <td class="mono break-all">{{ file.name }}</td>
-                                    <td class="mono">{{ formatBytes(file.bytes) }}</td>
-                                  </tr>
-                                </tbody>
-                              </table>
-                            </td>
-                          </tr>
-                        </template>
+                        <tr
+                          v-for="day in row.report.days"
+                          :key="day.dateNumber"
+                          :class="{ 'day-row': day.files.length > 0 }"
+                          :role="day.files.length > 0 ? 'button' : undefined"
+                          :tabindex="day.files.length > 0 ? 0 : undefined"
+                          :title="day.files.length > 0 ? t('databases.filesHint') : t('databases.dayEmpty')"
+                          @click="openDayFiles(row.database, day)"
+                          @keydown.enter="openDayFiles(row.database, day)"
+                          @keydown.space.prevent="openDayFiles(row.database, day)"
+                        >
+                          <td class="mono">{{ day.dayLabel }}</td>
+                          <td class="mono">{{ day.fileCount }}</td>
+                          <td class="mono">{{ formatBytes(day.totalBytes) }}</td>
+                        </tr>
                       </tbody>
                     </table>
                   </div>
@@ -270,6 +282,38 @@ watch(
       <p v-else class="empty-hint">{{ t('databases.emptyFiltered') }}</p>
     </div>
   </section>
+
+  <div v-if="fileDialog !== null" class="modal-backdrop" @click.self="closeDayFiles()">
+    <div class="modal files-modal">
+      <h2>{{ t('databases.filesTitle', { day: fileDialog.day.dayLabel }) }}</h2>
+      <div class="toolbar-note">
+        <span class="mono break-all">{{ fileDialog.database }}</span>
+        ·
+        {{ t('databases.sizeFiles', { files: fileDialog.day.fileCount }) }}
+        ·
+        {{ formatBytes(fileDialog.day.totalBytes) }}
+      </div>
+      <div class="files-list table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{ t('databases.column.fileName') }}</th>
+              <th>{{ t('databases.column.bytes') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="file in fileDialog.day.files" :key="file.name">
+              <td class="mono break-all">{{ file.name }}</td>
+              <td class="mono">{{ formatBytes(file.bytes) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="modal-actions">
+        <button @click="closeDayFiles()">{{ t('databases.filesClose') }}</button>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -283,13 +327,21 @@ watch(
   background: rgba(47, 124, 246, 0.04);
 }
 
-.file-detail-row > td {
-  background: rgba(47, 124, 246, 0.02);
-  padding-top: 0;
+/* A day row with files is a drill-down target: the file list opens in a dialog */
+.day-row {
+  cursor: pointer;
 }
 
-.file-table {
-  margin: 2px 0 10px 18px;
-  font-size: 0.92em;
+.day-row:hover > td {
+  background: rgba(47, 124, 246, 0.06);
+}
+
+.files-modal {
+  max-width: 720px;
+}
+
+.files-list {
+  max-height: 60vh;
+  overflow: auto;
 }
 </style>

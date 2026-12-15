@@ -166,6 +166,9 @@ export const ru: Record<MessageKey, string> = {
   'databases.detailToggle': 'Дни',
   'databases.detailFailed': 'недоступно',
   'databases.dayEmpty': 'Каталога дня пока нет.',
+  'databases.filesHint': 'Нажмите на строку дня, чтобы открыть список файлов.',
+  'databases.filesTitle': 'Файлы за {day}',
+  'databases.filesClose': 'Закрыть',
   'databases.retentionPlaceholder': 'напр. 30',
   'databases.apply': 'Применить',
   'databases.empty':

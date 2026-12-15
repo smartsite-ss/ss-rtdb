@@ -166,6 +166,9 @@ export const ko: Record<MessageKey, string> = {
   'databases.detailToggle': '일수',
   'databases.detailFailed': '사용 불가',
   'databases.dayEmpty': '아직 일별 디렉터리가 없습니다.',
+  'databases.filesHint': '날짜 행을 클릭하면 파일 목록이 열립니다.',
+  'databases.filesTitle': '{day} 파일',
+  'databases.filesClose': '닫기',
   'databases.retentionPlaceholder': '예: 30',
   'databases.apply': '적용',
   'databases.empty':

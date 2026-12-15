@@ -166,6 +166,9 @@ export const esMX: Record<MessageKey, string> = {
   'databases.detailToggle': 'Días',
   'databases.detailFailed': 'no disponible',
   'databases.dayEmpty': 'Aún no hay directorio de día.',
+  'databases.filesHint': 'Haga clic en una fila de día para abrir la lista de archivos.',
+  'databases.filesTitle': 'Archivos de {day}',
+  'databases.filesClose': 'Cerrar',
   'databases.retentionPlaceholder': 'p. ej. 30',
   'databases.apply': 'Aplicar',
   'databases.empty':

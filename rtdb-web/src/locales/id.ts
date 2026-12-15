@@ -166,6 +166,9 @@ export const id: Record<MessageKey, string> = {
   'databases.detailToggle': 'Hari',
   'databases.detailFailed': 'tidak tersedia',
   'databases.dayEmpty': 'Belum ada direktori harian.',
+  'databases.filesHint': 'Klik baris hari untuk membuka daftar berkas.',
+  'databases.filesTitle': 'Berkas {day}',
+  'databases.filesClose': 'Tutup',
   'databases.retentionPlaceholder': 'mis. 30',
   'databases.apply': 'Terapkan',
   'databases.empty':

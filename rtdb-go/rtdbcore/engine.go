@@ -31,6 +31,12 @@ const (
 	retentionFileName = "retention.json"
 	// durabilityFlushIntervalMs bounds the ticker period used by the periodic fallback flush.
 	durabilityFlushIntervalMs = 5_000
+
+	// safePointStallSweeps is how many consecutive fallback sweeps may pass with the FIFO head batch
+	// still incomplete before the engine force-flushes the metrics blocking it. At the default 5s
+	// cadence that is about one minute: long enough for a slow metric to reach blockMinPoints on its
+	// own, short enough that an idle metric cannot pin the safe point (and the retained WAL) for hours.
+	safePointStallSweeps = 12
 )
 
 // WriteResult reports how many points entered the persistence chain.
@@ -102,6 +108,10 @@ type database struct {
 
 	outstanding   []outstandingBatch
 	acceptedTotal map[string]int64
+
+	// stallSweeps counts consecutive fallback sweeps in which the FIFO head stayed incomplete; the
+	// engine force-flushes the blocking metrics once it reaches safePointStallSweeps.
+	stallSweeps int
 }
 
 type outstandingBatch struct {
@@ -406,18 +416,38 @@ func (e *Engine) flushLoop(interval time.Duration) {
 		case <-e.stopCh:
 			return
 		case <-ticker.C:
-			e.writeMu.Lock()
-			if !e.isClosed() {
-				for _, databaseContext := range e.databaseSnapshot() {
-					if _, err := databaseContext.writer.flushReady(); err == nil {
-						_ = databaseContext.tryCompleteBatches()
-						e.invalidateBytesTodayCache()
-					}
-				}
-			}
-			e.writeMu.Unlock()
+			_ = e.sweep()
 		}
 	}
+}
+
+// sweep runs one periodic fallback pass over every database: form blocks for the metrics that reached
+// blockMinPoints, advance the WAL safe point, then break a stall that survived safePointStallSweeps.
+func (e *Engine) sweep() error {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	if e.isClosed() {
+		return nil
+	}
+	var firstErr error
+	capture := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for _, databaseContext := range e.databaseSnapshot() {
+		if _, err := databaseContext.writer.flushReady(); err != nil {
+			capture(err)
+			continue
+		}
+		if err := databaseContext.tryCompleteBatches(); err != nil {
+			capture(err)
+			continue
+		}
+		capture(databaseContext.breakSafePointStall())
+		e.invalidateBytesTodayCache()
+	}
+	return firstErr
 }
 
 // WriteBatch validates the whole batch, applies the quality policy, deduplicates `(metric, timestamp)`
@@ -776,15 +806,7 @@ func (d *database) tryCompleteBatches() error {
 	completed := false
 	for len(d.outstanding) > 0 {
 		head := d.outstanding[0]
-		done := true
-		for metric, cumulative := range head.cumulative {
-			drained := d.writer.appendedByMetricOf(metric)
-			if drained < cumulative {
-				done = false
-				break
-			}
-		}
-		if !done {
+		if d.batchBlocked(head) {
 			break
 		}
 		d.wal.CompleteBatch(head.batchID)
@@ -797,6 +819,65 @@ func (d *database) tryCompleteBatches() error {
 		}
 	}
 	return nil
+}
+
+// batchBlocked reports whether one metric of the batch has not reached the batch's cumulative append
+// count yet, i.e. the batch still has points buffered.
+func (d *database) batchBlocked(batch outstandingBatch) bool {
+	for metric, cumulative := range batch.cumulative {
+		if d.writer.appendedByMetricOf(metric) < cumulative {
+			return true
+		}
+	}
+	return false
+}
+
+// breakSafePointStall releases a WAL safe point that has not advanced for safePointStallSweeps sweeps.
+//
+// The safe point only moves past a batch once every metric in that batch reached a segment. A metric
+// that stops reporting keeps fewer than blockMinPoints buffered, so the fallback flush never drains it,
+// the FIFO head never completes, and every WAL byte written after that batch is retained forever (the
+// WAL reached 1 GB within a day on the public demo). After the sweep threshold the blocking metrics are
+// drained below the block minimum, which completes the queue and lets CommitSafePoint truncate again.
+func (d *database) breakSafePointStall() error {
+	if len(d.outstanding) == 0 || !d.batchBlocked(d.outstanding[0]) {
+		d.stallSweeps = 0
+		return nil
+	}
+	d.stallSweeps++
+	if d.stallSweeps < safePointStallSweeps {
+		return nil
+	}
+	d.stallSweeps = 0
+	blocked := d.blockedMetrics()
+	if len(blocked) == 0 {
+		return nil
+	}
+	if _, err := d.writer.flushMetricsForced(blocked); err != nil {
+		return err
+	}
+	return d.tryCompleteBatches()
+}
+
+// blockedMetrics returns, ascending, the metrics that keep at least one outstanding batch incomplete.
+func (d *database) blockedMetrics() []string {
+	seen := make(map[string]struct{}, 8)
+	for _, batch := range d.outstanding {
+		for metric, cumulative := range batch.cumulative {
+			if d.writer.appendedByMetricOf(metric) < cumulative {
+				seen[metric] = struct{}{}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	metrics := make([]string, 0, len(seen))
+	for metric := range seen {
+		metrics = append(metrics, metric)
+	}
+	sort.Strings(metrics)
+	return metrics
 }
 
 func readRetentionDays(path string) (int, bool) {

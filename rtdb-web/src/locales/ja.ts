@@ -166,6 +166,9 @@ export const ja: Record<MessageKey, string> = {
   'databases.detailToggle': '日数',
   'databases.detailFailed': '利用不可',
   'databases.dayEmpty': '日付ディレクトリはまだありません。',
+  'databases.filesHint': '日付行をクリックするとファイル一覧が開きます。',
+  'databases.filesTitle': '{day} のファイル',
+  'databases.filesClose': '閉じる',
   'databases.retentionPlaceholder': '例: 30',
   'databases.apply': '適用',
   'databases.empty':

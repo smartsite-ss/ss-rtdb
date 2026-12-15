@@ -166,6 +166,9 @@ export const th: Record<MessageKey, string> = {
   'databases.detailToggle': 'วัน',
   'databases.detailFailed': 'ไม่พร้อมใช้งาน',
   'databases.dayEmpty': 'ยังไม่มีไดเรกทอรีรายวัน',
+  'databases.filesHint': 'คลิกแถววันที่เพื่อเปิดรายการไฟล์',
+  'databases.filesTitle': 'ไฟล์ของ {day}',
+  'databases.filesClose': 'ปิด',
   'databases.retentionPlaceholder': 'เช่น 30',
   'databases.apply': 'ใช้',
   'databases.empty':

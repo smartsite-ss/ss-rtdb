@@ -256,9 +256,16 @@ export class SegmentWriter {
       buffer.receivedMax = receivedAt;
     }
 
-    for (const metricName of batchValueTypes.keys()) {
-      const buffer = this.buffers.get(metricName);
-      if (buffer !== undefined) this.drainBuffer(buffer, false, result);
+    const staged: StagedBlock[] = [];
+    const truncations: StagedTruncation[] = [];
+    try {
+      for (const metricName of batchValueTypes.keys()) {
+        const buffer = this.buffers.get(metricName);
+        if (buffer !== undefined) this.drainBuffer(buffer, false, staged, truncations);
+      }
+      this.appendStaged(staged, truncations, result);
+    } finally {
+      this.releaseStaged(staged);
     }
     // Blocks appended inside this append may already complete a WAL batch on the caller's side, so the
     // segment must be durable before `append()` returns (engine: append -> safe point).
@@ -299,19 +306,58 @@ export class SegmentWriter {
    */
   flushMetrics(metricNames: readonly string[], syncSegments = true): WriterFlushResult {
     const result: WriterFlushResult = { blockCount: 0, pointCount: 0, sealedSegments: [] };
-    for (const metricName of metricNames) {
-      const buffer = this.buffers.get(metricName);
-      if (buffer === undefined || buffer.timestamps.length < this.blockMinPoints) continue;
-      this.drainBuffer(buffer, true, result);
+    const staged: StagedBlock[] = [];
+    const truncations: StagedTruncation[] = [];
+    try {
+      for (const metricName of metricNames) {
+        const buffer = this.buffers.get(metricName);
+        if (buffer === undefined || buffer.timestamps.length < this.blockMinPoints) continue;
+        this.drainBuffer(buffer, true, staged, truncations);
+      }
+      this.appendStaged(staged, truncations, result);
+    } finally {
+      this.releaseStaged(staged);
     }
     if (syncSegments) this.syncSegmentsIfNeeded();
+    return result;
+  }
+
+  /**
+   * Drain the given metrics regardless of `blockMinPoints`.
+   *
+   * The engine calls this to break a stalled WAL safe point: a metric that stopped reporting keeps fewer than
+   * `blockMinPoints` buffered, so the fallback flush never drains it, the FIFO head batch never completes, and
+   * every WAL byte written after that batch stays retained forever.
+   */
+  forceFlushMetrics(metricNames: readonly string[]): WriterFlushResult {
+    const result: WriterFlushResult = { blockCount: 0, pointCount: 0, sealedSegments: [] };
+    const staged: StagedBlock[] = [];
+    const truncations: StagedTruncation[] = [];
+    try {
+      for (const metricName of metricNames) {
+        const buffer = this.buffers.get(metricName);
+        if (buffer === undefined || buffer.timestamps.length === 0) continue;
+        this.drainBuffer(buffer, true, staged, truncations);
+      }
+      this.appendStaged(staged, truncations, result);
+    } finally {
+      this.releaseStaged(staged);
+    }
+    this.syncSegmentsIfNeeded();
     return result;
   }
 
   /** Full flush: all buffers (regardless of whether the point count reaches the lower bound) form blocks; used for cross-day, `close()` and tests */
   flushAll(): WriterFlushResult {
     const result: WriterFlushResult = { blockCount: 0, pointCount: 0, sealedSegments: [] };
-    for (const buffer of [...this.buffers.values()]) this.drainBuffer(buffer, true, result);
+    const staged: StagedBlock[] = [];
+    const truncations: StagedTruncation[] = [];
+    try {
+      for (const buffer of [...this.buffers.values()]) this.drainBuffer(buffer, true, staged, truncations);
+      this.appendStaged(staged, truncations, result);
+    } finally {
+      this.releaseStaged(staged);
+    }
     this.syncSegmentsIfNeeded();
     return result;
   }

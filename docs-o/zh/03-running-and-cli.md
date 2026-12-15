@@ -316,6 +316,20 @@ OpenSSH，不会打印，也不会写入私有配置以外的位置。该目录�
 使用 LF 行尾，便于在 Linux 上执行 `sha256sum -c`；zip 由 Windows `tar.exe`（bsdtar）生成，条目使用
 `/` 相对路径分隔符，可在 Linux 直接解压。
 
+加 `--restart` 时脚本会把服务真正更新掉，分两种模式：
+
+- **内置安装器（默认）**：把 `bin\lib\remote-install.sh` 传到 `--dest` 目录，再通过 SSH 执行
+  `sh remote-install.sh <zip> <install-root>`。安装器依次：停服务（systemd 单元，缺省 `ss-rtdb`，
+  无该单元时退回 `pkill`）→ 解包到 `<install-root>/releases/<version>`（`<version>` 取自包内
+  `VERSION.json`）→ 备份并同步 `<install-root>/admin/dist` → 切换 `<install-root>/current` 软链 →
+  启动 → 轮询 `/api/v1/status`，直到 `build.version` 等于新版本。**同名 tag 重发即覆盖安装**：
+  替换 release 目录前先停服务，因此不会触发 `ETXTBSY`（运行中的二进制被覆写）；版本校验失败会
+  自动回滚到切换前的 release 并重新启动。旧 release 目录保留，可直接 `ln -sfn` 回切。安装根目录
+  缺省 `/home/ss-rtdb`，可用 `--install-root=<dir>`、`RTDB_DEPLOY_INSTALL_ROOT` 或私有配置的
+  `deploy.installRoot` 指定；安装器从不触碰 `conf/` 与 `rtdb-data/`。
+- **自定义命令**：设置了 `RTDB_DEPLOY_RESTART_CMD` 时改为执行该命令，适用于不使用
+  `releases/current` 布局的服务器。
+
 ---
 
 ## 3. 典型运维流程
@@ -363,3 +377,4 @@ systemctl start ss-rtdb
 | 2026-12-12 | 修正 `.sha256` 行尾为 LF，避免 Linux `sha256sum -c` 将 CR 计入文件名 | Tencent Hunyuan Hy |
 | 2026-12-12 | 发布 zip 改用 Windows `tar.exe` 生成，条目使用 `/` 路径分隔符，避免 Linux 解压出反斜杠文件名 | Tencent Hunyuan Hy |
 | 2026-12-12 | 修正优雅退出：`SIGINT`/`SIGTERM` 关闭监听返回 wrapped `net.ErrClosed` 时按成功退出（原 systemd 会记为 failed） | DeepSeek-V4.1-Flash |
+| 2026-12-14 | §2 新增 `--restart` 两种模式：默认走内置安装器 `bin/lib/remote-install.sh`（停服→换 release→同步控制台→切软链→启动→版本校验，失败回滚，同名 tag 覆盖安装），设置 `RTDB_DEPLOY_RESTART_CMD` 时改用自定义命令；新增 `--install-root` / `RTDB_DEPLOY_INSTALL_ROOT` | DeepSeek-V4.1-Flash |

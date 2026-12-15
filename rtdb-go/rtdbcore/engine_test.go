@@ -508,3 +508,111 @@ func TestEngineRejectsRequestsAfterClose(t *testing.T) {
 		t.Fatalf("list after close error = %v, want E_INTERNAL", err)
 	}
 }
+
+// TestEngineAppendsDayBoundaryBlocksInDayOrder writes one batch whose metrics each span two data days
+// and closes the engine. Blocks are staged per flush and appended day-ascending, so the day boundary
+// rolls the active segment twice instead of once per block (which used to leave one tiny single-block
+// segment per metric in each day directory).
+func TestEngineAppendsDayBoundaryBlocksInDayOrder(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	first := time.Date(2026, 12, 5, 23, 0, 0, 0, time.Local).UnixMilli()
+	second := time.Date(2026, 12, 6, 1, 0, 0, 0, time.Local).UnixMilli()
+	metrics := []string{"m1", "m2", "m3", "m4"}
+	points := make([]types.WritePoint, 0, len(metrics)*2)
+	for _, metric := range metrics {
+		points = append(points,
+			types.WritePoint{Metric: metric, Point: types.Point{Timestamp: first, Value: types.Float64(1)}},
+			types.WritePoint{Metric: metric, Point: types.Point{Timestamp: second, Value: types.Float64(2)}},
+		)
+	}
+	if _, err := engine.WriteBatch(context.Background(), "plant", points); err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	for _, timestamp := range []int64{first, second} {
+		day := format.DateNumberFromTimestamp(timestamp)
+		dayDirectory := filepath.Join(dataDir, "plant", fmt.Sprintf("%08d", day))
+		entries, err := os.ReadDir(dayDirectory)
+		if err != nil {
+			t.Fatalf("read day directory %s: %v", dayDirectory, err)
+		}
+		segments := 0
+		indexes := 0
+		for _, entry := range entries {
+			switch filepath.Ext(entry.Name()) {
+			case ".seg":
+				segments++
+			case ".idx":
+				indexes++
+			}
+		}
+		if segments != 1 || indexes != 1 {
+			t.Fatalf("day %08d has %d segments and %d indexes, want 1 and 1 (one roll per day boundary)", day, segments, indexes)
+		}
+		indexBytes, err := os.ReadFile(filepath.Join(dayDirectory, fmt.Sprintf("%08d-001.idx", day)))
+		if err != nil {
+			t.Fatalf("read index: %v", err)
+		}
+		if entries, err := format.ParseIndexRegion(indexBytes, 0, len(indexBytes)); err != nil {
+			t.Fatalf("parse index: %v", err)
+		} else if len(entries) != len(metrics) {
+			t.Fatalf("day %08d holds %d blocks, want %d", day, len(entries), len(metrics))
+		}
+	}
+	if persisted := readDatabasePoints(t, dataDir, "plant"); len(persisted) != len(points) {
+		t.Fatalf("persisted %d points, want %d", len(persisted), len(points))
+	}
+}
+
+// TestEngineBreaksSafePointStall keeps one metric below blockMinPoints so its batch can never complete
+// on its own, then runs the periodic sweep. The safe point (and the retained WAL) must stay pinned for
+// safePointStallSweeps-1 sweeps and be released on the next one, without losing the buffered points.
+func TestEngineBreaksSafePointStall(t *testing.T) {
+	dataDir := t.TempDir()
+	options := DefaultOptions(dataDir)
+	// Keep the background ticker out of the test: every sweep below is explicit.
+	options.FlushIntervalMs = 60_000
+	engine := openEngine(t, options)
+	if _, err := engine.WriteBatch(context.Background(), "plant", []types.WritePoint{
+		{Metric: "idle", Point: types.Point{Timestamp: dayTimestamp(3), Value: types.Float64(1)}},
+	}); err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+	for sweep := 1; sweep < safePointStallSweeps; sweep++ {
+		if err := engine.sweep(); err != nil {
+			t.Fatalf("sweep %d: %v", sweep, err)
+		}
+		stats, err := engine.Stats(context.Background())
+		if err != nil {
+			t.Fatalf("stats: %v", err)
+		}
+		if stats.WAL.OutstandingBatches != 1 || stats.WAL.PendingBytes == 0 {
+			t.Fatalf("sweep %d released the safe point too early: %+v", sweep, stats.WAL)
+		}
+		if stats.Write.BufferedPoints != 1 {
+			t.Fatalf("sweep %d buffered %d points, want 1", sweep, stats.Write.BufferedPoints)
+		}
+	}
+	if err := engine.sweep(); err != nil {
+		t.Fatalf("stall-breaking sweep: %v", err)
+	}
+	stats, err := engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	if stats.WAL.OutstandingBatches != 0 || stats.WAL.PendingBytes != 0 {
+		t.Fatalf("safe point still pinned after %d sweeps: %+v", safePointStallSweeps, stats.WAL)
+	}
+	if stats.Write.BufferedPoints != 0 {
+		t.Fatalf("buffered %d points after the stall breaker, want 0", stats.Write.BufferedPoints)
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if persisted := readDatabasePoints(t, dataDir, "plant"); len(persisted) != 1 {
+		t.Fatalf("persisted %d points after the stall breaker, want 1", len(persisted))
+	}
+}

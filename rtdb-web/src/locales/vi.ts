@@ -166,6 +166,9 @@ export const vi: Record<MessageKey, string> = {
   'databases.detailToggle': 'Ngày',
   'databases.detailFailed': 'không khả dụng',
   'databases.dayEmpty': 'Chưa có thư mục ngày.',
+  'databases.filesHint': 'Nhấp vào dòng ngày để mở danh sách tệp.',
+  'databases.filesTitle': 'Tệp của {day}',
+  'databases.filesClose': 'Đóng',
   'databases.retentionPlaceholder': 'ví dụ 30',
   'databases.apply': 'Áp dụng',
   'databases.empty':

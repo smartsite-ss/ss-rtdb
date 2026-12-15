@@ -166,6 +166,9 @@ export const ptBR: Record<MessageKey, string> = {
   'databases.detailToggle': 'Dias',
   'databases.detailFailed': 'indisponível',
   'databases.dayEmpty': 'Ainda não há diretório de dia.',
+  'databases.filesHint': 'Clique em uma linha do dia para abrir a lista de arquivos.',
+  'databases.filesTitle': 'Arquivos de {day}',
+  'databases.filesClose': 'Fechar',
   'databases.retentionPlaceholder': 'ex.: 30',
   'databases.apply': 'Aplicar',
   'databases.empty':

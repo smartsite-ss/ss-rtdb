@@ -166,6 +166,9 @@ export const fr: Record<MessageKey, string> = {
   'databases.detailToggle': 'Jours',
   'databases.detailFailed': 'indisponible',
   'databases.dayEmpty': 'Pas encore de répertoire journalier.',
+  'databases.filesHint': 'Cliquez sur une ligne de jour pour ouvrir la liste des fichiers.',
+  'databases.filesTitle': 'Fichiers du {day}',
+  'databases.filesClose': 'Fermer',
   'databases.retentionPlaceholder': 'p. ex. 30',
   'databases.apply': 'Appliquer',
   'databases.empty':

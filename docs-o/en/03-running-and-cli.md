@@ -328,6 +328,23 @@ control. The generated `.sha256` file uses LF line endings so `sha256sum -c` wor
 zip is created with Windows `tar.exe` (bsdtar) so its entries use forward-slash relative paths and can
 be extracted directly on Linux.
 
+Adding `--restart` makes the script update the running service. Two modes are available:
+
+- **Built-in installer (default)**: `bin\lib\remote-install.sh` is copied next to the archive and run
+  over SSH as `sh remote-install.sh <zip> <install-root>`. The installer stops the service (systemd
+  unit, `ss-rtdb` by default, falling back to `pkill` when the unit is absent), unpacks the archive into
+  `<install-root>/releases/<version>` (`<version>` comes from the packaged `VERSION.json`), backs up and
+  syncs `<install-root>/admin/dist`, flips the `<install-root>/current` symlink, starts the service and
+  polls `/api/v1/status` until `build.version` reports the new release. **Re-publishing the same tag
+  overwrites the install in place**: the service is stopped before the release directory is replaced, so
+  the running binary is never overwritten in place (`ETXTBSY`); a failed version check rolls back to the
+  release that was active before and restarts it. Previous release directories are kept, so
+  `ln -sfn` switches back instantly. The install root defaults to `/home/ss-rtdb` and can be set with
+  `--install-root=<dir>`, `RTDB_DEPLOY_INSTALL_ROOT` or `deploy.installRoot` in the private config; the
+  installer never touches `conf/` or `rtdb-data/`.
+- **Custom command**: when `RTDB_DEPLOY_RESTART_CMD` is set it runs instead of the installer, which suits
+  servers that do not use the `releases/current` layout.
+
 ---
 
 ## 3. Typical operator session
@@ -375,3 +392,4 @@ systemctl start ss-rtdb
 | 2026-12-12 | `.sha256` files are now written with LF endings so Linux `sha256sum -c` verifies them correctly | Tencent Hunyuan Hy |
 | 2026-12-12 | Release zips are now written by Windows `tar.exe` with forward-slash entries, so Linux extraction keeps valid relative paths | Tencent Hunyuan Hy |
 | 2026-12-12 | Graceful `SIGINT`/`SIGTERM` shutdown now exits 0 when closing the listener returns a wrapped `net.ErrClosed` (previously systemd recorded the stop as failed) | DeepSeek-V4.1-Flash |
+| 2026-12-14 | §2 documents the two `--restart` modes: the built-in installer `bin/lib/remote-install.sh` (stop → swap release → sync console → flip symlink → start → version check, with rollback and in-place overwrite for the same tag) and the `RTDB_DEPLOY_RESTART_CMD` override; adds `--install-root` / `RTDB_DEPLOY_INSTALL_ROOT` | DeepSeek-V4.1-Flash |

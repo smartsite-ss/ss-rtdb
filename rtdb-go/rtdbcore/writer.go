@@ -38,6 +38,26 @@ type writer struct {
 	blocksSinceSync  int
 	committedBlocks  int64
 	latestSeenDay    uint32
+
+	// stagedBlocks and stagedTruncations hold one flush's encoded blocks and the buffer heads those
+	// blocks consume. A flush encodes first and appends afterwards in data-day order (see flushStaged).
+	stagedBlocks      []stagedBlock
+	stagedTruncations []stagedTruncation
+}
+
+// stagedBlock is one encoded block waiting for its append slot.
+type stagedBlock struct {
+	day    uint32
+	block  store.EncodedBlock
+	points int
+}
+
+// stagedTruncation records the buffer head consumed by one metric's staged blocks. It is applied after
+// every block of the flush has reached the segment, so a failed append leaves the points buffered.
+type stagedTruncation struct {
+	buffer   *metricBuffer
+	points   int
+	released int64
 }
 
 // metricBuffer is one metric's unblocked points as parallel columns (same layout as the reference
@@ -153,9 +173,13 @@ func (w *writer) append(points []types.WritePoint) (int, error) {
 	for metric := range batchTypes {
 		if buffer, ok := w.buffers[metric]; ok {
 			if err := w.drainBuffer(buffer, false); err != nil {
+				w.discardStaged()
 				return 0, err
 			}
 		}
+	}
+	if err := w.flushStaged(); err != nil {
+		return 0, err
 	}
 	if err := w.syncIfNeeded(); err != nil {
 		return 0, err
@@ -180,8 +204,37 @@ func (w *writer) flushReady() (int, error) {
 		}
 		flushed += len(buffer.timestamps)
 		if err := w.drainBuffer(buffer, true); err != nil {
+			w.discardStaged()
 			return flushed, err
 		}
+	}
+	if err := w.flushStaged(); err != nil {
+		return flushed, err
+	}
+	if err := w.syncIfNeeded(); err != nil {
+		return flushed, err
+	}
+	return flushed, nil
+}
+
+// flushMetricsForced drains the given metrics regardless of blockMinPoints. The engine uses it to break
+// a stalled WAL safe point: a metric that stopped reporting keeps a tail below the block minimum, and
+// that tail would otherwise pin the FIFO head (and every WAL byte written after it) forever.
+func (w *writer) flushMetricsForced(metrics []string) (int, error) {
+	flushed := 0
+	for _, metric := range metrics {
+		buffer, ok := w.buffers[metric]
+		if !ok || len(buffer.timestamps) == 0 {
+			continue
+		}
+		flushed += len(buffer.timestamps)
+		if err := w.drainBuffer(buffer, true); err != nil {
+			w.discardStaged()
+			return flushed, err
+		}
+	}
+	if err := w.flushStaged(); err != nil {
+		return flushed, err
 	}
 	if err := w.syncIfNeeded(); err != nil {
 		return flushed, err
@@ -208,8 +261,12 @@ func (w *writer) flushAllLocked() (int, error) {
 		}
 		flushed += len(buffer.timestamps)
 		if err := w.drainBuffer(buffer, true); err != nil {
+			w.discardStaged()
 			return flushed, err
 		}
+	}
+	if err := w.flushStaged(); err != nil {
+		return flushed, err
 	}
 	if err := w.syncIfNeeded(); err != nil {
 		return flushed, err
@@ -245,54 +302,112 @@ func (w *writer) requireBuffer(metric string, valueType types.ValueType) (*metri
 	return buffer, nil
 }
 
-// drainBuffer moves buffered points into blocks. With drainAll=false only full target blocks are
-// formed (primary trigger); with drainAll=true the buffer is emptied.
+// drainBuffer stages blocks for the buffered head points. With drainAll=false only full target blocks
+// are staged (primary trigger); with drainAll=true the buffer is emptied. The buffer head is truncated
+// later, once every staged block of the flush reached the segment (see flushStaged).
 func (w *writer) drainBuffer(buffer *metricBuffer, drainAll bool) error {
-	for len(buffer.timestamps) > 0 {
-		if !drainAll && len(buffer.timestamps) < w.blockTargetPoints {
+	total := len(buffer.timestamps)
+	consumed := 0
+	released := int64(0)
+	for consumed < total {
+		remaining := total - consumed
+		if !drainAll && remaining < w.blockTargetPoints {
 			break
 		}
 		count := w.blockTargetPoints
-		if count > len(buffer.timestamps) {
-			count = len(buffer.timestamps)
+		if count > remaining {
+			count = remaining
 		}
-		if err := w.commitBlock(buffer, count); err != nil {
+		releasedForBlock, err := w.stageBlock(buffer, consumed, count)
+		if err != nil {
 			return err
 		}
+		consumed += count
+		released += releasedForBlock
 	}
-	if len(buffer.timestamps) == 0 {
-		delete(w.buffers, buffer.metric)
+	if consumed > 0 {
+		w.stagedTruncations = append(w.stagedTruncations, stagedTruncation{
+			buffer:   buffer,
+			points:   consumed,
+			released: released,
+		})
 	}
 	return nil
 }
 
-// commitBlock encodes the head `count` points (split by data day, stably sorted by timestamp) and
-// appends each resulting block to the active segment.
-func (w *writer) commitBlock(buffer *metricBuffer, count int) error {
-	timestamps := buffer.timestamps[:count]
-	qualities := buffer.qualities[:count]
+// flushStaged appends the blocks staged by one flush in data-day order, then truncates the buffer heads
+// they cover and releases the corresponding watermark bytes.
+//
+// Ordering matters at a day boundary: a block never spans days, so a flush whose buffers hold both the
+// ending and the new day produces one block per day and per metric. Appending them metric by metric
+// seals the active segment on every single block — one tiny single-block segment per metric in each day
+// directory, once per flush. Appending all older-day blocks first and all newer-day blocks last reduces
+// that to one roll per day transition.
+//
+// Every block is encoded before the first append, so an encoding failure leaves all buffers untouched.
+// A failed append leaves the remaining heads buffered (the WAL still covers them, so the next flush
+// re-encodes them); the blocks already appended in the same call stay on disk, which can duplicate those
+// points until the caller surfaces the I/O error.
+func (w *writer) flushStaged() error {
+	blocks := w.stagedBlocks
+	truncations := w.stagedTruncations
+	w.stagedBlocks, w.stagedTruncations = nil, nil
+	if len(blocks) > 1 {
+		sort.SliceStable(blocks, func(left, right int) bool { return blocks[left].day < blocks[right].day })
+	}
+	for _, item := range blocks {
+		if _, err := w.appender.AppendBlock(item.block); err != nil {
+			return err
+		}
+		w.blocksSinceSync++
+		w.committedBlocks++
+		w.appendedByMetric[item.block.Entry.MetricName] += int64(item.points)
+	}
+	for _, truncation := range truncations {
+		buffer := truncation.buffer
+		buffer.bytes -= truncation.released
+		w.pendingBytes -= truncation.released
+		w.pendingPoints -= truncation.points
+		buffer.truncateHead(truncation.points)
+		if len(buffer.timestamps) == 0 {
+			delete(w.buffers, buffer.metric)
+		}
+	}
+	return nil
+}
+
+// discardStaged drops the blocks a flush staged before it failed to encode the rest. Nothing was
+// appended and no buffer head was truncated, so every point stays buffered for the next flush.
+func (w *writer) discardStaged() {
+	w.stagedBlocks = nil
+	w.stagedTruncations = nil
+}
+
+// stageBlock encodes the `count` points at `offset` (split by data day, stably sorted by timestamp) into
+// staged blocks and reports the watermark bytes the points occupy.
+func (w *writer) stageBlock(buffer *metricBuffer, offset int, count int) (int64, error) {
+	end := offset + count
+	timestamps := buffer.timestamps[offset:end]
+	qualities := buffer.qualities[offset:end]
 	f64 := buffer.f64
 	i64 := buffer.i64
 	bools := buffer.bools
 	strs := buffer.strs
 	switch buffer.valueType {
 	case types.TypeFloat64:
-		f64 = buffer.f64[:count]
+		f64 = buffer.f64[offset:end]
 	case types.TypeInt64:
-		i64 = buffer.i64[:count]
+		i64 = buffer.i64[offset:end]
 	case types.TypeBool:
-		bools = buffer.bools[:count]
+		bools = buffer.bools[offset:end]
 	case types.TypeString:
-		strs = buffer.strs[:count]
+		strs = buffer.strs[offset:end]
 	}
 
 	released := int64(0)
-	for index := 0; index < count; index++ {
+	for index := offset; index < end; index++ {
 		released += pointCostAt(buffer, index)
 	}
-	buffer.bytes -= released
-	w.pendingBytes -= released
-	w.pendingPoints -= count
 
 	groups := groupIndicesByDay(timestamps)
 	for _, indices := range groups {
@@ -332,18 +447,15 @@ func (w *writer) commitBlock(buffer *metricBuffer, count int) error {
 			ReceivedMax: &receivedMax,
 		})
 		if err != nil {
-			return rtdberrors.Wrap(rtdberrors.CodeInternal, err, "engine: encode block for metric %s", buffer.metric)
+			return released, rtdberrors.Wrap(rtdberrors.CodeInternal, err, "engine: encode block for metric %s", buffer.metric)
 		}
-		if _, err := w.appender.AppendBlock(encoded); err != nil {
-			return err
-		}
-		w.blocksSinceSync++
-		w.committedBlocks++
-		w.appendedByMetric[buffer.metric] += int64(len(indices))
+		w.stagedBlocks = append(w.stagedBlocks, stagedBlock{
+			day:    format.DateNumberFromTimestamp(encoded.Entry.TimestampMin),
+			block:  encoded,
+			points: len(indices),
+		})
 	}
-
-	buffer.truncateHead(count)
-	return nil
+	return released, nil
 }
 
 // push appends one point to the buffer columns.

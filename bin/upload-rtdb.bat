@@ -30,14 +30,28 @@ REM    --target-os=win|linux       default: win
 REM    --arch=amd64|arm64          default: amd64
 REM    --no-build                  reuse the existing dist folders
 REM    --no-web                    skip the web console bundle
-REM    --restart                   run RTDB_DEPLOY_RESTART_CMD over SSH afterwards
+REM    --restart                   install the package on the server afterwards (see below)
+REM    --install-root=<dir>        server install root for the built-in installer
+REM                                (default: /home/ss-rtdb)
 REM    --help                      show this text
 REM
+REM  --restart runs one of two modes:
+REM    1. built-in installer (default): copies bin\lib\remote-install.sh next to the
+REM       archive and runs it over SSH. The installer stops the service, unpacks the
+REM       package into <install-root>/releases/<version>, syncs <install-root>/admin/dist,
+REM       flips the <install-root>/current symlink, starts the service and verifies that
+REM       /api/v1/status reports the new version. Re-uploading the same tag overwrites the
+REM       previous install in place, and a failed version check rolls back to the release
+REM       that was active before.
+REM    2. custom command: when RTDB_DEPLOY_RESTART_CMD is set it runs instead of the
+REM       installer, for servers that do not use the releases/current layout.
+REM
 REM  Environment fallbacks: RTDB_DEPLOY_HOST, RTDB_DEPLOY_USER, RTDB_DEPLOY_DEST,
-REM  RTDB_DEPLOY_PORT, RTDB_DEPLOY_KEY, RTDB_DEPLOY_RESTART_CMD.
+REM  RTDB_DEPLOY_PORT, RTDB_DEPLOY_KEY, RTDB_DEPLOY_RESTART_CMD,
+REM  RTDB_DEPLOY_INSTALL_ROOT.
 REM
 REM  Private fallback: release/private/deploy.conf.json (gitignored) supplies
-REM  server.host/port/username, deploy.remoteRoot and release.tag/backend/targetOs/arch.
+REM  server.host/port/username, deploy.remoteRoot/installRoot and release.tag/backend/targetOs/arch.
 REM  server.password is read by bin\lib\ssh-askpass.bat when no --key is given.
 REM
 REM  Examples:
@@ -46,6 +60,7 @@ REM    bin\upload-rtdb.bat --host=10.0.0.5 --user=root --dest=/opt/ss-rtdb --tag
 REM                        --backend=go --target-os=linux --arch=arm64 --restart
 REM    bin\upload-rtdb.bat --host=smartsite.top --user=root --dest=/home/ss-rtdb/incoming  --tag=v0.2.3-node --backend=node --target-os=linux --arch=amd64
 REM    bin\upload-rtdb.bat --host=smartsite.top --user=root --dest=/home/ss-rtdb/incoming  --tag=v0.2.3-go --backend=go --target-os=linux --arch=amd64
+REM    upload-rtdb.bat --host=117.72.244.100 --user=root --dest=/home/ss-rtdb/incoming --tag=v0.2.6-go --backend=go --target-os=linux --arch=amd64 --restart
 
 REM ============================================================
 
@@ -66,6 +81,7 @@ set "U_NO_BUILD=0"
 set "U_NO_WEB=0"
 set "U_RESTART=0"
 set "U_RESTART_CMD=%RTDB_DEPLOY_RESTART_CMD%"
+set "U_ROOT=%RTDB_DEPLOY_INSTALL_ROOT%"
 set "U_HELP=0"
 set "U_ARGS=%*"
 
@@ -78,6 +94,7 @@ if "!U_HOST!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -Exec
 if "!U_USER!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.server.username"`) do set "U_USER=%%v"
 if "!U_PORT!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.server.port"`) do set "U_PORT=%%v"
 if "!U_DEST!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.deploy.remoteRoot"`) do set "U_DEST=%%v"
+if "!U_ROOT!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.deploy.installRoot"`) do set "U_ROOT=%%v"
 if "!U_TAG!"=="" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.release.tag"`) do set "U_TAG=%%v"
 if "!U_BACKEND!"=="node" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.release.backend"`) do if not "%%v"=="" set "U_BACKEND=%%v"
 if "!U_OS!"=="win" for /f "usebackq delims=" %%v in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$j=Get-Content -LiteralPath '%U_PRIVATE_CONFIG%' -Raw -Encoding UTF8 | ConvertFrom-Json; $j.release.targetOs"`) do if not "%%v"=="" set "U_OS=%%v"
@@ -106,6 +123,7 @@ if /i "!U_ARG:~0,6!"=="--tag=" set "U_TAG=!U_ARG:~6!"
 if /i "!U_ARG:~0,10!"=="--backend=" set "U_BACKEND=!U_ARG:~10!"
 if /i "!U_ARG:~0,12!"=="--target-os=" set "U_OS=!U_ARG:~12!"
 if /i "!U_ARG:~0,7!"=="--arch=" set "U_ARCH=!U_ARG:~7!"
+if /i "!U_ARG:~0,15!"=="--install-root=" set "U_ROOT=!U_ARG:~15!"
 set "U_ARGS=!U_REST!"
 goto :parse_args
 :args_done
@@ -113,7 +131,7 @@ goto :parse_args
 if "!U_HELP!"=="1" (
     echo Usage: bin\upload-rtdb.bat --host=^<host^> --user=^<user^> --dest=^<remote-dir^> --tag=vX.Y.Z [options]
     echo   --port=N  --key=^<file^>  --backend=node^|go^|node,go  --target-os=win^|linux
-    echo   --arch=amd64^|arm64  --no-build  --no-web  --restart
+    echo   --arch=amd64^|arm64  --no-build  --no-web  --restart  --install-root=^<dir^>
     echo See the header of this script for the full option list and the environment fallbacks.
     exit /b 0
 )
@@ -123,6 +141,7 @@ if "!U_USER!"=="" goto :usage
 if "!U_DEST!"=="" goto :usage
 if "!U_TAG!"=="" goto :usage
 if "!U_PORT!"=="" set "U_PORT=22"
+if "!U_ROOT!"=="" set "U_ROOT=/home/ss-rtdb"
 
 REM  Use the private config password through OpenSSH askpass when no identity file was supplied.
 if exist "%U_PRIVATE_CONFIG%" if "!U_KEY!"=="" (
@@ -166,28 +185,42 @@ if errorlevel 1 exit /b 1
 call "%~dp0lib\upload.bat" "!ZIP_PATH!.sha256" "!U_HOST!" "!U_USER!" "!U_DEST!" "!U_PORT!" "!U_KEY!"
 if errorlevel 1 exit /b 1
 
-if "!U_RESTART!"=="1" (
+if not "!U_RESTART!"=="1" (
     echo.
-    echo [3/3] running the remote restart command ...
-    if "!U_RESTART_CMD!"=="" (
-        echo [ERROR] --restart needs RTDB_DEPLOY_RESTART_CMD, for example:
-        echo         set RTDB_DEPLOY_RESTART_CMD=cd /opt/ss-rtdb ^&^& ./bin/stop.sh ^&^& ./bin/start.sh
-        exit /b 1
-    )
-    call "%~dp0lib\check-env.bat" ssh
-    if errorlevel 1 exit /b 1
-    set "SSH_ARGS=-p !U_PORT!"
-    if not "!U_KEY!"=="" set "SSH_ARGS=!SSH_ARGS! -i "!U_KEY!""
+    echo [3/3] skipping the server update ^(pass --restart to install^).
+    goto :done
+)
+
+echo.
+echo [3/3] installing the package on the server ...
+call "%~dp0lib\check-env.bat" ssh
+if errorlevel 1 exit /b 1
+set "SSH_ARGS=-p !U_PORT!"
+if not "!U_KEY!"=="" set "SSH_ARGS=-i "!U_KEY!" !SSH_ARGS!"
+
+if not "!U_RESTART_CMD!"=="" (
+    echo   mode: custom RTDB_DEPLOY_RESTART_CMD
     ssh !SSH_ARGS! !U_USER!@!U_HOST! "!U_RESTART_CMD!"
     if errorlevel 1 (
         echo [ERROR] the remote restart command failed.
         exit /b 1
     )
     echo [ OK ] remote restart finished.
-) else (
-    echo.
-    echo [3/3] skipping the remote restart ^(pass --restart to enable^).
+    goto :done
 )
+
+echo   mode: built-in installer ^(install root !U_ROOT!^)
+echo   - stops the service and replaces !U_ROOT!/releases/^<version^> ^(from VERSION.json^)
+echo   - syncs !U_ROOT!/admin/dist, flips current, restarts and verifies the version
+call "%~dp0lib\upload.bat" "%~dp0lib\remote-install.sh" "!U_HOST!" "!U_USER!" "!U_DEST!" "!U_PORT!" "!U_KEY!"
+if errorlevel 1 exit /b 1
+ssh !SSH_ARGS! !U_USER!@!U_HOST! "sh '!U_DEST!/remote-install.sh' '!U_DEST!/ss-rtdb-!U_TAG!-!U_OS!-!U_ARCH!.zip' '!U_ROOT!'"
+if errorlevel 1 (
+    echo [ERROR] the server installer failed - see its output above.
+    exit /b 1
+)
+
+:done
 
 echo.
 echo ============================================================

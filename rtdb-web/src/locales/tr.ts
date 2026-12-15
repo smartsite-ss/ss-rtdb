@@ -166,6 +166,9 @@ export const tr: Record<MessageKey, string> = {
   'databases.detailToggle': 'Günler',
   'databases.detailFailed': 'kullanılamıyor',
   'databases.dayEmpty': 'Henüz gün dizini yok.',
+  'databases.filesHint': 'Dosya listesini açmak için bir gün satırına tıklayın.',
+  'databases.filesTitle': '{day} dosyaları',
+  'databases.filesClose': 'Kapat',
   'databases.retentionPlaceholder': 'ör. 30',
   'databases.apply': 'Uygula',
   'databases.empty':
