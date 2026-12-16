@@ -209,7 +209,7 @@ systemctl start ss-rtdb
 
 | 信号 | 原因 |
 | ---- | ---- |
-| `wal.pendingBytes` / `wal.pendingPoints` 持续增长 | 下游跟不上；很快会出现 `429`。若 `wal.outstandingBatches` 同时单调增长且没有 `429`，是队首批次被停更指标的少量缓冲钉住（引擎连续 12 次兜底 sweep 后自动解卡，见 11 §6.2） |
+| `wal.pendingBytes` / `wal.pendingPoints` 持续增长 | 下游跟不上；很快会出现 `429`。若 `wal.outstandingBatches` 同时单调增长且没有 `429`，是队首批次被停更指标的少量缓冲钉住（停更指标连续 12 次兜底 sweep 后强制解卡；仍在增长但长期达不到 `blockMinPoints` 的指标最多保留 180 次 sweep，见 11 §6.2） |
 | `write.pointsPerSec` 远低于写入速率 | 背压或客户端变慢 |
 | `cache.blockHitRate` 下降 | 提高 `cache.blocks` |
 | `query.p99Ms` 上升 | 考虑更大的块或更多的 `cache.blocks` |
@@ -258,7 +258,7 @@ WatchdogSec=0
 | 指标 | 基线 / 判定 | 处置 |
 | ---- | ----------- | ---- |
 | `disk.usedPercent`（`rtdb_disk_used_percent`） | 正常 < `diskWarnPercent`（默认 70%）；`warning` 70–80%；`critical` ≥ 80% | 清理归档 / 历史数据或扩容；`retentionDays` 未启用时数据无上限增长 |
-| `wal.outstandingBatches`（`rtdb_wal_outstanding_batches`） | 稳态在每次刷盘周期（默认 `write.flushIntervalMs=5000`）内回落到 0；短时积压属正常。若持续 >0 且无 `429`，说明队首批次被停更指标的少量缓冲钉住（引擎连续 12 次兜底 sweep 后强制解卡，见 11 §6.2），应同时观察 `wal.pendingBytes` 与日志中的安全点提示 | 持续积压时检查磁盘 / 刷盘延迟与指标活跃度 |
+| `wal.outstandingBatches`（`rtdb_wal_outstanding_batches`） | 稳态在每次刷盘周期（默认 `write.flushIntervalMs=5000`）内回落到 0；短时积压属正常。若持续 >0 且无 `429`，说明队首批次被停更指标的少量缓冲钉住（停更指标连续 12 次兜底 sweep 后强制解卡；仍在增长但长期达不到 `blockMinPoints` 的指标最多保留 180 次 sweep，见 11 §6.2），应同时观察 `wal.pendingBytes` 与日志中的安全点提示 | 持续积压时检查磁盘 / 刷盘延迟与指标活跃度 |
 | `segments.bytesToday`（`rtdb_segments_bytes_today`） | 今日累计写入容量，按日重置；基线取前一日总量与近期小时均值（生产实例 2026-12-15 观测：前一日 171 MB，当日截至 13:15 约 206.8 MB ≈ 15.7 MB/h ≈ 376 MB/天） | 与可用空间对比估算剩余天数（14 GB 可用 ≈ 37 天），据此设置保留天数与磁盘告警 |
 
 生产实例 2026-12-15 磁盘快照：`/home/ss-rtdb` 约 4.0 GB（其中 `discarded-wal-20261212` 归档约 3.0 GB 未删除），`/` 59 GB 已用 76%、剩余约 14 GB；6 个活跃系统库当日写入约 206.8 MB。注意 `retentionDays:0`（永久保留）且 Go 运行时当前未启用自动保留清理定时器，容量规划必须依赖上述基线告警。
@@ -363,3 +363,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-12 | §9 补充状态端点统计快照口径：指标数按首次写入代缓存、新增指标/保留/恢复后重建，`segments.bytesToday` 缓存不超过 1 秒并在写入/刷盘/保留/恢复时失效 | Tencent Hunyuan Hy |
 | 2026-12-15 | §9 告警表补充 `wal.outstandingBatches` 单调增长这一判别：队首批次可能被停更指标的少量缓冲钉住（引擎自动解卡，见 11 §6.2） | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §9 告警表新增 `disk.usedPercent` / `disk.state`；新增 §9.1「磁盘告警与监控基线」：`monitor` 阈值（默认 70% / 80%）、`wal.outstandingBatches` 回落基线、`segments.bytesToday` 写入量基线与线上 2026-12-15 快照、Prometheus 告警规则示例 | DeepSeek-V4.1-Flash |
+| 2026-12-16 | §9 / §10 更新 WAL 积压判定：停更指标连续 12 次兜底 sweep 后强制解卡，仍在增长但长期达不到 `blockMinPoints` 的指标最多保留 180 次 sweep；两条告警说明与 11 §6.2 同步 | Tencent Hunyuan Hy |

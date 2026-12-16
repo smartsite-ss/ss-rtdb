@@ -187,15 +187,26 @@ function roundPercent(value: number): number {
 const FLUSH_SLICE_METRICS = 2;
 
 /**
- * Consecutive fallback sweeps after which a stalled WAL safe point is broken by force-flushing its blockers.
+ * Consecutive fallback sweeps a blocked metric may keep an unchanged pending point count before it is
+ * force-flushed.
  *
  * The safe point only moves past a batch once every metric of that batch reached a segment. A metric that
  * stopped reporting keeps fewer than `blockMinPoints` buffered, the fallback flush never drains it, the FIFO
  * head never completes, and every WAL byte written after that batch is retained forever. At the default 5 s
- * cadence twelve sweeps are about one minute: long enough for a slow metric to reach `blockMinPoints` on its
- * own, short enough that an idle metric cannot pin the retained WAL for hours.
+ * cadence twelve sweeps are about one minute: idle metrics release the safe point promptly, while metrics
+ * that keep growing are left alone so they can form normal blocks instead of tiny forced flushes.
  */
 export const SAFE_POINT_STALL_SWEEPS = 12;
+
+/**
+ * Maximum number of fallback sweeps a growing blocked metric may still hold the FIFO head without reaching
+ * `blockMinPoints`.
+ *
+ * At the default 5 s cadence 180 sweeps are about fifteen minutes: long enough for a slow metric to reach
+ * `blockMinPoints` on its own (~70+ points/minute), short enough to bound WAL retention for very sparse
+ * metrics.
+ */
+export const SAFE_POINT_STALL_MAX_AGE_SWEEPS = 180;
 
 /**
  * Points converted and appended per startup replay chunk.
@@ -411,8 +422,19 @@ interface DatabaseContext {
   appendedByMetric: Map<string, number>;
   /** FIFO outstanding batches */
   outstandingBatches: OutstandingBatch[];
-  /** Consecutive fallback sweeps in which the FIFO head stayed incomplete; reset whenever it advances */
-  stallSweeps: number;
+  /**
+   * Progress of blocked metrics while the FIFO head is incomplete: how many sweeps their pending buffer
+   * stayed unchanged (idle) and how old the buffered head is (age). Only idle or too-old metrics are
+   * force-flushed; growing metrics keep accumulating toward `blockMinPoints` / `blockTargetPoints`.
+   */
+  stallStates: Map<string, MetricStallState>;
+}
+
+/** One blocked metric's progress between fallback sweeps */
+interface MetricStallState {
+  pendingPoints: number;
+  idleSweeps: number;
+  ageSweeps: number;
 }
 
 /** Cached metric-name set used by `stats()`; keyed by the writer's first-seen metric generation */
@@ -1479,7 +1501,7 @@ export class RtdbEngine {
       }),
       appendedByMetric: new Map<string, number>(),
       outstandingBatches: [],
-      stallSweeps: 0,
+      stallStates: new Map<string, MetricStallState>(),
     };
     this.contexts.set(database, context);
     return context;
@@ -1553,22 +1575,23 @@ export class RtdbEngine {
   }
 
   /**
-   * Break a WAL safe point that has not advanced for `SAFE_POINT_STALL_SWEEPS` sweeps.
+   * Release a WAL safe point pinned by metrics that stopped reporting.
    *
-   * Reaching a segment requires every metric of a batch, so one metric that stopped reporting with fewer than
-   * `blockMinPoints` buffered keeps the FIFO head — and every WAL byte after it — retained indefinitely. Once the
-   * sweep threshold is reached the blocking metrics are drained below the block minimum, which completes the
-   * queue and lets the safe point truncate the WAL again.
+   * The safe point only moves past a batch once every metric of that batch reached a segment. A metric that
+   * stopped reporting keeps fewer than `blockMinPoints` buffered, the fallback flush never drains it, the FIFO
+   * head never completes, and every WAL byte written after that batch stays retained forever. The fix must not
+   * force-flush actively growing metrics at every stall threshold: doing so shatters blocks into ~minute-sized
+   * fragments and degrades compression. Instead, only blocking metrics that are idle (pending count unchanged
+   * for `SAFE_POINT_STALL_SWEEPS` sweeps) or whose buffered head is older than
+   * `SAFE_POINT_STALL_MAX_AGE_SWEEPS` are drained below `blockMinPoints`; growing metrics stay buffered so the
+   * normal fallback/target triggers form full blocks and advance the safe point.
    */
   private breakSafePointStall(context: DatabaseContext): void {
     const head = context.outstandingBatches[0];
     if (head === undefined || this.isBatchCompleted(context, head)) {
-      context.stallSweeps = 0;
+      context.stallStates.clear();
       return;
     }
-    context.stallSweeps += 1;
-    if (context.stallSweeps < SAFE_POINT_STALL_SWEEPS) return;
-    context.stallSweeps = 0;
 
     const blocked = new Set<string>();
     for (const batch of context.outstandingBatches) {
@@ -1576,8 +1599,45 @@ export class RtdbEngine {
         if (!this.isMetricDurable(context, batch, metricName)) blocked.add(metricName);
       }
     }
-    if (blocked.size === 0) return;
-    context.writer.forceFlushMetrics([...blocked]);
+    if (blocked.size === 0) {
+      context.stallStates.clear();
+      return;
+    }
+
+    const states = new Map<string, MetricStallState>();
+    const toForce: string[] = [];
+    for (const metricName of [...blocked].sort()) {
+      const pending = context.writer.pendingPointsOf(metricName);
+      if (pending <= 0) continue;
+      const previous = context.stallStates.get(metricName);
+      let state: MetricStallState;
+      if (previous === undefined) {
+        state = { pendingPoints: pending, idleSweeps: 1, ageSweeps: 1 };
+      } else {
+        state = {
+          pendingPoints: pending,
+          idleSweeps: previous.idleSweeps,
+          ageSweeps: previous.ageSweeps,
+        };
+        if (pending === previous.pendingPoints) {
+          state.idleSweeps += 1;
+        } else {
+          state.idleSweeps = 0;
+          if (pending < previous.pendingPoints) {
+            // A full-target block drain consumed the old head; the remainder is a new wait cycle.
+            state.ageSweeps = 0;
+          }
+        }
+        state.ageSweeps += 1;
+      }
+      states.set(metricName, state);
+      if (state.idleSweeps >= SAFE_POINT_STALL_SWEEPS || state.ageSweeps >= SAFE_POINT_STALL_MAX_AGE_SWEEPS) {
+        toForce.push(metricName);
+      }
+    }
+    context.stallStates = states;
+    if (toForce.length === 0) return;
+    context.writer.forceFlushMetrics(toForce);
     this.tryCompleteBatches(context);
     this.invalidateBytesTodayCache();
   }

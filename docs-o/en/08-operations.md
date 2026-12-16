@@ -229,7 +229,7 @@ Suggested alerts on `GET /api/v1/status`:
 
 | Signal | Why |
 | ------ | --- |
-| `wal.pendingBytes` / `wal.pendingPoints` growing | Sink cannot keep up; expect `429`s soon. If `wal.outstandingBatches` grows monotonically with no `429`s, the FIFO head is pinned by the small buffer of an idle metric (the engine releases it automatically after 12 consecutive fallback sweeps, see 11 §6.2) |
+| `wal.pendingBytes` / `wal.pendingPoints` growing | Sink cannot keep up; expect `429`s soon. If `wal.outstandingBatches` grows monotonically with no `429`s, the FIFO head is pinned by the small buffer of an idle metric (an idle metric is force-released after 12 consecutive fallback sweeps; a still-growing metric that never reaches `blockMinPoints` is force-released after at most 180 sweeps, see 11 §6.2) |
 | `write.pointsPerSec` far below the ingest rate | Backpressure or client slowdown |
 | `cache.blockHitRate` dropping | Raise `cache.blocks` |
 | `query.p99Ms` rising | Consider larger blocks or more `cache.blocks` |
@@ -280,7 +280,7 @@ Suggested baselines for `GET /api/v1/status` and `/metrics`:
 | Signal | Baseline / rule | Action |
 | ------ | --------------- | ------ |
 | `disk.usedPercent` (`rtdb_disk_used_percent`) | Normal below `diskWarnPercent` (default 70%); `warning` 70–80%; `critical` ≥ 80% | Clean up archives / history or expand; with `retentionDays` disabled data grows without bound |
-| `wal.outstandingBatches` (`rtdb_wal_outstanding_batches`) | Steady state returns to 0 within each flush interval (default `write.flushIntervalMs=5000`); short bursts are normal. If it stays >0 with no `429`s, the FIFO head is pinned by an idle metric's small buffer (the engine force-releases it after 12 consecutive fallback sweeps, see 11 §6.2); watch `wal.pendingBytes` and safe-point log hints alongside | When it stays elevated, check disk / flush latency and metric activity |
+| `wal.outstandingBatches` (`rtdb_wal_outstanding_batches`) | Steady state returns to 0 within each flush interval (default `write.flushIntervalMs=5000`); short bursts are normal. If it stays >0 with no `429`s, the FIFO head is pinned by an idle metric's small buffer (an idle metric is force-released after 12 consecutive fallback sweeps; a still-growing metric that never reaches `blockMinPoints` is force-released after at most 180 sweeps, see 11 §6.2); watch `wal.pendingBytes` and safe-point log hints alongside | When it stays elevated, check disk / flush latency and metric activity |
 | `segments.bytesToday` (`rtdb_segments_bytes_today`) | Cumulative bytes written today, reset daily; baseline = the previous day's total and recent hourly average (production observation on 2026-12-15: 171 MB for the previous day, ~206.8 MB by 13:15 today ≈ 15.7 MB/h ≈ 376 MB/day) | Compare against available space to estimate remaining days (14 GB available ≈ 37 days) and set retention and disk alerts accordingly |
 
 Production disk snapshot on 2026-12-15: `/home/ss-rtdb` ~4.0 GB (including the undeleted `discarded-wal-20261212` archive of ~3.0 GB), `/` 59 GB at 76% used with ~14 GB available; six active system databases wrote ~206.8 MB that day. Note that `retentionDays:0` keeps data forever and the Go runtime currently has no automatic retention sweep timer, so capacity planning must rely on the baseline alerts above.
@@ -387,3 +387,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-12-12 | §9 documents the status statistics snapshot: the metric count is cached by first-seen generation and rebuilt on new metrics or retention/restore; `segments.bytesToday` is cached for at most 1 second and invalidated on writes, flushes and retention/restore | Tencent Hunyuan Hy |
 | 2026-12-15 | §9 alert table adds the `wal.outstandingBatches` growth signal: the FIFO head can be pinned by an idle metric's small buffer (released automatically, see 11 §6.2) | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §9 alert table adds `disk.usedPercent` / `disk.state`; new §9.1 "Disk alerts and monitoring baselines" covers the `monitor` thresholds (70% / 80% defaults), the `wal.outstandingBatches` return-to-zero baseline, the `segments.bytesToday` write-volume baseline with the 2026-12-15 production snapshot, and a Prometheus alert rule example | DeepSeek-V4.1-Flash |
+| 2026-12-16 | §9 / §10 update the WAL backlog signal: an idle metric is force-released after 12 fallback sweeps, while a still-growing metric that never reaches `blockMinPoints` is force-released after at most 180 sweeps; both alert descriptions now match 11 §6.2 | Tencent Hunyuan Hy |

@@ -32,11 +32,17 @@ const (
 	// durabilityFlushIntervalMs bounds the ticker period used by the periodic fallback flush.
 	durabilityFlushIntervalMs = 5_000
 
-	// safePointStallSweeps is how many consecutive fallback sweeps may pass with the FIFO head batch
-	// still incomplete before the engine force-flushes the metrics blocking it. At the default 5s
-	// cadence that is about one minute: long enough for a slow metric to reach blockMinPoints on its
-	// own, short enough that an idle metric cannot pin the safe point (and the retained WAL) for hours.
+	// safePointStallSweeps is how many consecutive fallback sweeps a blocked metric may keep an unchanged
+	// pending point count before the engine force-flushes it. At the default 5s cadence that is about one
+	// minute: idle metrics still release the safe point promptly, while metrics that keep growing are left
+	// alone so they can form normal blocks instead of tiny forced flushes.
 	safePointStallSweeps = 12
+
+	// safePointStallMaxAgeSweeps caps how long a growing metric may still hold the FIFO head without
+	// reaching blockMinPoints. At the default 5s cadence that is about fifteen minutes: long enough for a
+	// slow metric to reach blockMinPoints on its own (e.g. ~70+ points/minute), short enough to bound WAL
+	// retention for very sparse metrics.
+	safePointStallMaxAgeSweeps = 180
 )
 
 // WriteResult reports how many points entered the persistence chain.
@@ -109,9 +115,17 @@ type database struct {
 	outstanding   []outstandingBatch
 	acceptedTotal map[string]int64
 
-	// stallSweeps counts consecutive fallback sweeps in which the FIFO head stayed incomplete; the
-	// engine force-flushes the blocking metrics once it reaches safePointStallSweeps.
-	stallSweeps int
+	// stallStates tracks blocked metrics while the FIFO head is incomplete: how many sweeps their pending
+	// buffer stayed unchanged (idle) and how old the buffered head is (age). Only idle or too-old metrics
+	// are force-flushed; growing metrics keep accumulating toward blockMinPoints/blockTargetPoints.
+	stallStates map[string]*metricStallState
+}
+
+// metricStallState is one blocked metric's progress between fallback sweeps.
+type metricStallState struct {
+	pendingPoints int
+	idleSweeps    int
+	ageSweeps     int
 }
 
 type outstandingBatch struct {
@@ -832,28 +846,63 @@ func (d *database) batchBlocked(batch outstandingBatch) bool {
 	return false
 }
 
-// breakSafePointStall releases a WAL safe point that has not advanced for safePointStallSweeps sweeps.
+// breakSafePointStall releases a WAL safe point pinned by metrics that stopped reporting.
 //
 // The safe point only moves past a batch once every metric in that batch reached a segment. A metric
 // that stops reporting keeps fewer than blockMinPoints buffered, so the fallback flush never drains it,
 // the FIFO head never completes, and every WAL byte written after that batch is retained forever (the
-// WAL reached 1 GB within a day on the public demo). After the sweep threshold the blocking metrics are
-// drained below the block minimum, which completes the queue and lets CommitSafePoint truncate again.
+// WAL reached 1 GB within a day on the public demo). The fix must not force-flush actively growing
+// metrics too: doing so every sweep threshold would shatter blocks into ~minute-sized fragments and
+// degrade compression. Instead, only blocking metrics that are idle (pending count unchanged for
+// safePointStallSweeps sweeps) or whose buffered head is older than safePointStallMaxAgeSweeps are
+// drained below blockMinPoints; growing metrics stay buffered so the normal fallback/target triggers
+// form full blocks and advance the safe point.
 func (d *database) breakSafePointStall() error {
 	if len(d.outstanding) == 0 || !d.batchBlocked(d.outstanding[0]) {
-		d.stallSweeps = 0
+		d.stallStates = nil
 		return nil
 	}
-	d.stallSweeps++
-	if d.stallSweeps < safePointStallSweeps {
-		return nil
-	}
-	d.stallSweeps = 0
 	blocked := d.blockedMetrics()
 	if len(blocked) == 0 {
+		d.stallStates = nil
 		return nil
 	}
-	if _, err := d.writer.flushMetricsForced(blocked); err != nil {
+	states := make(map[string]*metricStallState, len(blocked))
+	force := make([]string, 0)
+	for _, metric := range blocked {
+		pending := d.writer.pendingPointsOf(metric)
+		if pending == 0 {
+			continue
+		}
+		previous, seen := d.stallStates[metric]
+		state := &metricStallState{pendingPoints: pending}
+		if !seen {
+			state.idleSweeps = 1
+			state.ageSweeps = 1
+		} else {
+			state.idleSweeps = previous.idleSweeps
+			state.ageSweeps = previous.ageSweeps
+			if pending == previous.pendingPoints {
+				state.idleSweeps++
+			} else {
+				state.idleSweeps = 0
+				if pending < previous.pendingPoints {
+					// A full-target block drain consumed the old head; the remainder is a new wait cycle.
+					state.ageSweeps = 0
+				}
+			}
+			state.ageSweeps++
+		}
+		states[metric] = state
+		if state.idleSweeps >= safePointStallSweeps || state.ageSweeps >= safePointStallMaxAgeSweeps {
+			force = append(force, metric)
+		}
+	}
+	d.stallStates = states
+	if len(force) == 0 {
+		return nil
+	}
+	if _, err := d.writer.flushMetricsForced(force); err != nil {
 		return err
 	}
 	return d.tryCompleteBatches()

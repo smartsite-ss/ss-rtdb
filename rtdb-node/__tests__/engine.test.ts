@@ -9,14 +9,15 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { RtdbEngine, SAFE_POINT_STALL_SWEEPS } from '../packages/core/src/engine.ts';
+import { RtdbEngine, SAFE_POINT_STALL_MAX_AGE_SWEEPS, SAFE_POINT_STALL_SWEEPS } from '../packages/core/src/engine.ts';
 import { ERROR_CODE, isRtdbError } from '../packages/core/src/errors.ts';
-import { dateNumberFromTimestamp } from '../packages/core/src/format.ts';
+import { dateNumberFromTimestamp, parseIndexRegion } from '../packages/core/src/format.ts';
+import type { SegmentBlockIndexEntry } from '../packages/core/src/format.ts';
 import { SegmentStore } from '../packages/core/src/segment-store.ts';
 import type { SegmentReader } from '../packages/core/src/segment-reader.ts';
 import { WriteAheadLog } from '../packages/core/src/wal.ts';
@@ -57,6 +58,19 @@ function pointsFrom(
   stepMs = 1000,
 ): WritePoint[] {
   return values.map((value, index) => ({ metricName, timestamp: base + index * stepMs, value }));
+}
+
+/** Read every sealed index of one database (the engine seals all segments on close). */
+function readDatabaseIndexEntries(dataDir: string, database: string): SegmentBlockIndexEntry[] {
+  const entries: SegmentBlockIndexEntry[] = [];
+  const dayDirectory = join(dataDir, database, String(dateNumberFromTimestamp(DAY_BASE)));
+  for (const name of readdirSync(dayDirectory).sort()) {
+    if (name.endsWith('.idx')) {
+      const bytes = readFileSync(join(dayDirectory, name));
+      entries.push(...parseIndexRegion(bytes, 0, bytes.length));
+    }
+  }
+  return entries;
 }
 
 /* ---------- 生命周期与数据根锁 ---------- */
@@ -1251,6 +1265,92 @@ describe('engine: releasing a stalled WAL safe point', () => {
         [{ timestamp: DAY_BASE, value: 1 }],
         'the force-flushed point must stay queryable',
       );
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it('keeps a growing blocked metric buffered until it reaches blockMinPoints', async () => {
+    const dataDir = createDataDir();
+    const database = 'growthdb';
+    const engine = await openEngine(dataDir, { flushIntervalMs: 60_000, blockMinPoints: 64 });
+    const sweep = (engine as unknown as { flushSweep: () => Promise<void> }).flushSweep.bind(engine);
+    try {
+      await engine.writeBatch(database, [
+        ...pointsFrom('stall.idle', [1], DAY_BASE),
+        ...pointsFrom('stall.grow', [1], DAY_BASE),
+      ]);
+      let nextTimestamp = DAY_BASE + 1_000;
+      for (let round = 1; round < SAFE_POINT_STALL_SWEEPS; round += 1) {
+        await engine.writeBatch(database, pointsFrom('stall.grow', [1], nextTimestamp));
+        nextTimestamp += 1_000;
+        await sweep();
+        const current = await engine.stats();
+        assert.ok(current.wal.outstandingBatches > 0, `sweep ${round} must keep the safe point pinned`);
+        assert.ok(current.wal.pendingBytes > 0, `sweep ${round} must keep the WAL bytes`);
+      }
+
+      // The idle metric reaches the stall threshold, but the growing one must not be drained with it.
+      await sweep();
+      let stats = await engine.stats();
+      assert.equal(stats.write.bufferedPoints, 12, 'only the idle point may be force-flushed');
+      assert.ok(stats.wal.outstandingBatches > 0, 'the growing metric still blocks the FIFO head');
+      assert.ok(stats.wal.pendingBytes > 0, 'the WAL must stay pinned while the growing metric is buffered');
+
+      for (let round = SAFE_POINT_STALL_SWEEPS + 1; round <= 64; round += 1) {
+        await engine.writeBatch(database, pointsFrom('stall.grow', [1], nextTimestamp));
+        nextTimestamp += 1_000;
+        await sweep();
+      }
+      stats = await engine.stats();
+      assert.equal(stats.write.bufferedPoints, 0, 'the growing metric must form a block at blockMinPoints');
+      assert.equal(stats.wal.outstandingBatches, 0, 'all batches must complete after the normal flush');
+      assert.equal(stats.wal.pendingBytes, 0, 'the safe point must advance');
+    } finally {
+      await engine.close();
+    }
+
+    const entries = readDatabaseIndexEntries(dataDir, database);
+    const counts = (metricName: string): number[] =>
+      entries.filter((entry) => entry.metricName === metricName).map((entry) => entry.pointCount);
+    assert.deepStrictEqual(counts('stall.idle'), [1], 'the idle metric must form one small forced block');
+    assert.deepStrictEqual(counts('stall.grow'), [64], 'the growing metric must form one full 64-point block');
+  });
+
+  it('force-flushes a growing metric that stays below blockMinPoints past the age cap', async () => {
+    const dataDir = createDataDir();
+    const database = 'sparsedb';
+    const engine = await openEngine(dataDir, { flushIntervalMs: 60_000 });
+    const sweep = (engine as unknown as { flushSweep: () => Promise<void> }).flushSweep.bind(engine);
+    try {
+      await engine.writeBatch(database, pointsFrom('stall.sparse', [1], DAY_BASE));
+      let nextTimestamp = DAY_BASE + 1_000;
+      for (let round = 1; round <= SAFE_POINT_STALL_MAX_AGE_SWEEPS; round += 1) {
+        await engine.writeBatch(database, pointsFrom('stall.sparse', [1], nextTimestamp));
+        nextTimestamp += 1_000;
+        await sweep();
+        const stats = await engine.stats();
+        if (round < SAFE_POINT_STALL_MAX_AGE_SWEEPS) {
+          assert.ok(stats.wal.outstandingBatches > 0, `sweep ${round} released the sparse metric early`);
+          assert.ok(stats.wal.pendingBytes > 0, `sweep ${round} must keep the WAL bytes`);
+          assert.equal(stats.write.bufferedPoints, round + 1, `sweep ${round} must keep growing`);
+          continue;
+        }
+        assert.equal(stats.write.bufferedPoints, 0, 'the age cap must force-flush the sparse metric');
+        assert.equal(stats.wal.outstandingBatches, 0, 'the age cap must advance the safe point');
+        assert.equal(stats.wal.pendingBytes, 0, 'the age cap must truncate the WAL');
+      }
+    } finally {
+      await engine.close();
+    }
+
+    const reopened = await openEngine(dataDir);
+    try {
+      const series = await reopened.queryRange(database, 'stall.sparse', {
+        start: DAY_BASE,
+        end: DAY_BASE + SAFE_POINT_STALL_MAX_AGE_SWEEPS * 1_000,
+      });
+      assert.equal(series.points.length, SAFE_POINT_STALL_MAX_AGE_SWEEPS + 1, 'no point may be lost');
     } finally {
       await reopened.close();
     }

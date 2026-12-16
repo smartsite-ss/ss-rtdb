@@ -97,6 +97,48 @@ func readDatabasePoints(t *testing.T, dataDir string, database string) []types.P
 	return points
 }
 
+// readDatabaseIndexEntries returns the index entries of every sealed segment of a database.
+func readDatabaseIndexEntries(t *testing.T, dataDir string, database string) []format.IndexEntry {
+	t.Helper()
+	databaseDirectory := filepath.Join(dataDir, database)
+	dayEntries, err := os.ReadDir(databaseDirectory)
+	if err != nil {
+		t.Fatalf("read database directory: %v", err)
+	}
+	entries := make([]format.IndexEntry, 0, 16)
+	for _, dayEntry := range dayEntries {
+		if !dayEntry.IsDir() {
+			continue
+		}
+		dayDirectory := filepath.Join(databaseDirectory, dayEntry.Name())
+		segmentEntries, err := os.ReadDir(dayDirectory)
+		if err != nil {
+			t.Fatalf("read day directory: %v", err)
+		}
+		for _, segmentEntry := range segmentEntries {
+			if filepath.Ext(segmentEntry.Name()) != ".seg" {
+				continue
+			}
+			segmentPath := filepath.Join(dayDirectory, segmentEntry.Name())
+			indexPath := segmentPath[:len(segmentPath)-len(".seg")] + ".idx"
+			segmentBytes, err := os.ReadFile(segmentPath)
+			if err != nil {
+				t.Fatalf("read segment: %v", err)
+			}
+			indexBytes, err := os.ReadFile(indexPath)
+			if err != nil {
+				t.Fatalf("read index: %v", err)
+			}
+			segment, err := format.ParseSegment(segmentBytes, indexBytes)
+			if err != nil {
+				t.Fatalf("parse segment %s: %v", segmentPath, err)
+			}
+			entries = append(entries, segment.Entries...)
+		}
+	}
+	return entries
+}
+
 func TestEngineWriteListAndClose(t *testing.T) {
 	dataDir := t.TempDir()
 	options := DefaultOptions(dataDir)
@@ -614,5 +656,137 @@ func TestEngineBreaksSafePointStall(t *testing.T) {
 	}
 	if persisted := readDatabasePoints(t, dataDir, "plant"); len(persisted) != 1 {
 		t.Fatalf("persisted %d points after the stall breaker, want 1", len(persisted))
+	}
+}
+
+// TestEngineKeepsGrowingMetricBufferedUntilBlockMinPoints covers the P0 compression fix: a blocked metric
+// that keeps receiving points must not be force-flushed at the idle threshold; only the idle metric is
+// drained, while the growing metric reaches blockMinPoints and forms one normal block.
+func TestEngineKeepsGrowingMetricBufferedUntilBlockMinPoints(t *testing.T) {
+	dataDir := t.TempDir()
+	options := DefaultOptions(dataDir)
+	options.FlushIntervalMs = 60_000
+	options.BlockMinPoints = 64
+	engine := openEngine(t, options)
+	ctx := context.Background()
+	base := dayTimestamp(3)
+	if _, err := engine.WriteBatch(ctx, "plant", []types.WritePoint{
+		{Metric: "idle", Point: types.Point{Timestamp: base, Value: types.Float64(1)}},
+		{Metric: "grow", Point: types.Point{Timestamp: base, Value: types.Float64(1)}},
+	}); err != nil {
+		t.Fatalf("write initial batch: %v", err)
+	}
+	next := base + 1_000
+	for sweep := 1; sweep < safePointStallSweeps; sweep++ {
+		if _, err := engine.WriteBatch(ctx, "plant", []types.WritePoint{
+			{Metric: "grow", Point: types.Point{Timestamp: next, Value: types.Float64(1)}},
+		}); err != nil {
+			t.Fatalf("write growing point %d: %v", sweep, err)
+		}
+		next += 1_000
+		if err := engine.sweep(); err != nil {
+			t.Fatalf("sweep %d: %v", sweep, err)
+		}
+		stats, err := engine.Stats(ctx)
+		if err != nil {
+			t.Fatalf("stats after sweep %d: %v", sweep, err)
+		}
+		if stats.WAL.OutstandingBatches == 0 || stats.WAL.PendingBytes == 0 {
+			t.Fatalf("sweep %d released the safe point early: %+v", sweep, stats.WAL)
+		}
+	}
+	if err := engine.sweep(); err != nil {
+		t.Fatalf("threshold sweep: %v", err)
+	}
+	stats, err := engine.Stats(ctx)
+	if err != nil {
+		t.Fatalf("stats after threshold sweep: %v", err)
+	}
+	if stats.Write.BufferedPoints != 12 {
+		t.Fatalf("growing metric was force-flushed at the threshold: buffered=%d, want 12", stats.Write.BufferedPoints)
+	}
+	if stats.WAL.OutstandingBatches == 0 || stats.WAL.PendingBytes == 0 {
+		t.Fatalf("safe point advanced while the growing metric was still buffered: %+v", stats.WAL)
+	}
+	for sweep := safePointStallSweeps + 1; sweep <= 64; sweep++ {
+		if _, err := engine.WriteBatch(ctx, "plant", []types.WritePoint{
+			{Metric: "grow", Point: types.Point{Timestamp: next, Value: types.Float64(1)}},
+		}); err != nil {
+			t.Fatalf("write growing point %d: %v", sweep, err)
+		}
+		next += 1_000
+		if err := engine.sweep(); err != nil {
+			t.Fatalf("sweep %d: %v", sweep, err)
+		}
+	}
+	stats, err = engine.Stats(ctx)
+	if err != nil {
+		t.Fatalf("stats after blockMinPoints: %v", err)
+	}
+	if stats.Write.BufferedPoints != 0 || stats.WAL.OutstandingBatches != 0 || stats.WAL.PendingBytes != 0 {
+		t.Fatalf("safe point did not advance after the growing metric reached blockMinPoints: write=%+v wal=%+v", stats.Write, stats.WAL)
+	}
+	if err := engine.Close(ctx); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	counts := make(map[string][]uint32)
+	for _, entry := range readDatabaseIndexEntries(t, dataDir, "plant") {
+		counts[entry.MetricName] = append(counts[entry.MetricName], entry.PointCount)
+	}
+	if got := counts["idle"]; len(got) != 1 || got[0] != 1 {
+		t.Fatalf("idle metric blocks=%v, want [1]", got)
+	}
+	if got := counts["grow"]; len(got) != 1 || got[0] != 64 {
+		t.Fatalf("growing metric blocks=%v, want [64]", got)
+	}
+}
+
+// TestEngineForceFlushesSparseMetricAtMaxAge verifies the age cap still bounds WAL retention when a
+// blocked metric keeps receiving points too slowly to ever reach blockMinPoints in reasonable time.
+func TestEngineForceFlushesSparseMetricAtMaxAge(t *testing.T) {
+	dataDir := t.TempDir()
+	options := DefaultOptions(dataDir)
+	options.FlushIntervalMs = 60_000
+	engine := openEngine(t, options)
+	ctx := context.Background()
+	base := dayTimestamp(3)
+	if _, err := engine.WriteBatch(ctx, "plant", []types.WritePoint{
+		{Metric: "sparse", Point: types.Point{Timestamp: base, Value: types.Float64(1)}},
+	}); err != nil {
+		t.Fatalf("write initial point: %v", err)
+	}
+	next := base + 1_000
+	for sweep := 1; sweep <= safePointStallMaxAgeSweeps; sweep++ {
+		if _, err := engine.WriteBatch(ctx, "plant", []types.WritePoint{
+			{Metric: "sparse", Point: types.Point{Timestamp: next, Value: types.Float64(1)}},
+		}); err != nil {
+			t.Fatalf("write point %d: %v", sweep, err)
+		}
+		next += 1_000
+		if err := engine.sweep(); err != nil {
+			t.Fatalf("sweep %d: %v", sweep, err)
+		}
+		stats, err := engine.Stats(ctx)
+		if err != nil {
+			t.Fatalf("stats after sweep %d: %v", sweep, err)
+		}
+		if sweep < safePointStallMaxAgeSweeps {
+			if stats.WAL.OutstandingBatches == 0 || stats.WAL.PendingBytes == 0 {
+				t.Fatalf("sweep %d released the sparse metric before the age cap: %+v", sweep, stats.WAL)
+			}
+			if stats.Write.BufferedPoints != int64(sweep+1) {
+				t.Fatalf("sweep %d buffered %d points, want %d", sweep, stats.Write.BufferedPoints, sweep+1)
+			}
+			continue
+		}
+		if stats.WAL.OutstandingBatches != 0 || stats.WAL.PendingBytes != 0 || stats.Write.BufferedPoints != 0 {
+			t.Fatalf("age cap did not release the sparse metric: write=%+v wal=%+v", stats.Write, stats.WAL)
+		}
+	}
+	if err := engine.Close(ctx); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if persisted := readDatabasePoints(t, dataDir, "plant"); len(persisted) != safePointStallMaxAgeSweeps+1 {
+		t.Fatalf("persisted %d points, want %d", len(persisted), safePointStallMaxAgeSweeps+1)
 	}
 }

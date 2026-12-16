@@ -254,10 +254,17 @@ One `append` call = one batch; the full pipeline:
   that batch reached a segment, while the fallback flush only drains metrics with ≥ `blockMinPoints`
   buffered. A metric that stops reporting keeps a small tail that never becomes a block, so the FIFO
   head never completes and **every WAL byte after that batch** (including batches that reached storage
-  long ago) stays retained — the reason the public demo instance accumulated 1 GB within a day. When
-  the head has not advanced for 12 consecutive fallback sweeps (5 s each by default, about a minute),
-  the engine force-flushes the metrics blocking the queue (below `blockMinPoints` if needed); the queue
-  then drains and truncation resumes.
+  long ago) stays retained — the reason the public demo instance accumulated 1 GB within a day. The
+  engine decides per metric and only force-flushes the ones actually blocking the head:
+  - Idle metric: when its buffered point count stays unchanged for 12 consecutive fallback sweeps
+    (5 s each by default, about a minute), it is force-flushed (below `blockMinPoints` if needed); the
+    queue then drains and truncation resumes.
+  - Still-growing metric: while its buffered point count keeps increasing on every sweep, it is left
+    alone so it reaches `blockMinPoints` / `blockTargetPoints` and forms a normally sized block. If it
+    grows too slowly to ever reach the lower bound, it is force-flushed after at most 180 sweeps
+    (about fifteen minutes) so the WAL cannot grow without bound.
+  Healthy, continuously written metrics are therefore no longer split into tiny blocks every minute,
+  which keeps the compression ratio of the segment files from degrading.
 
 ### 6.3 Why the WAL "fills up and resets" (the sawtooth is normal)
 
@@ -343,3 +350,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-12 | §7 startup recovery documents 64K-point chunked WAL replay in Go and Node, with a final buffer flush and adopted-batch completion before the listener opens; §9 implementation index lists both engine files | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §5 step 10 now encodes a whole flush first and appends in ascending data-day order, so a midnight boundary no longer leaves one single-block segment per metric; §6.2 adds the safe-point stall release (force-flush the blocking metrics after 12 fallback sweeps without progress) and §6.3 the monotonic-growth symptom | DeepSeek-V4.1-Flash |
+| 2026-12-16 | §6.2 refines safe-point stall release: only blocked metrics that are idle (unchanged buffer for 12 sweeps) or stay below `blockMinPoints` for 180 sweeps are force-flushed; still-growing metrics keep accumulating into normal blocks instead of being split into tiny blocks every minute | Tencent Hunyuan Hy |
