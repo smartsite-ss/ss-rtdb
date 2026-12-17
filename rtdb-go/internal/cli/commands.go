@@ -235,6 +235,11 @@ func statusCommand(environment *Environment) (int, error) {
 		{"uptimeMs", formatNumber(report.UptimeMs)},
 		{"databases", strconv.Itoa(report.Databases)},
 		{"metrics", strconv.Itoa(report.Metrics)},
+		{"cpu.percent", fmt.Sprintf("%s %%", strconv.FormatFloat(report.Cpu.Percent, 'f', -1, 64))},
+		{"cpu.systemPercent", fmt.Sprintf("%s %%", strconv.FormatFloat(report.Cpu.SystemPercent, 'f', -1, 64))},
+		{"memory.rssMb", fmt.Sprintf("%s MiB", strconv.FormatFloat(report.Memory.RssMb, 'f', -1, 64))},
+		{"memory.systemPercent", fmt.Sprintf("%s %%", strconv.FormatFloat(report.Memory.SystemPercent, 'f', -1, 64))},
+		{"memory.heapPercent", fmt.Sprintf("%s %%", strconv.FormatFloat(report.Memory.HeapPercent, 'f', -1, 64))},
 		{"write.pointsPerSec", fmt.Sprintf("%v", report.Write.PointsPerSec)},
 		{"write.buffered", formatNumber(report.Write.Buffered)},
 		{"write.duplicates", formatNumber(report.Write.Duplicates)},
@@ -243,6 +248,8 @@ func statusCommand(environment *Environment) (int, error) {
 		{"write.tagsIgnored", formatNumber(report.Write.TagsIgnored)},
 		{"wal.pendingBytes", formatBytes(report.Wal.PendingBytes)},
 		{"wal.outstandingBatches", strconv.FormatInt(report.Wal.OutstandingBatches, 10)},
+		{"segments.openFiles", strconv.FormatInt(report.Segments.OpenFiles, 10)},
+		{"cache.blocks", strconv.FormatInt(report.Cache.Blocks, 10)},
 	}
 	if report.Disk != nil {
 		lines = append(lines,

@@ -131,6 +131,8 @@ const windows = await rtdb.queryAggregate('plant_a', 'station01.powerMeter.kwh',
 ```
 
 More than 100 000 windows in a single `queryAggregate` throws `E_INVALID_RANGE`.
+In `linear` mode `queryAt` rounds i64 metrics half away from zero (e.g. `-1.5` → `-2`) and still
+returns i64; an empty `timestamps` array or more than 10 000 entries throws `E_INVALID_POINT`.
 
 ---
 
@@ -185,7 +187,7 @@ const stats = await rtdb.stats();
 | Group | Fields |
 | ----- | ------ |
 | `uptimeMs`, `databases`, `metrics` | instance scale |
-| `write` | `pointsPerSec`, `bufferedPoints`, `duplicatePoints`, `qualityDropped` |
+| `write` | `pointsPerSec`, `bufferedPoints`, `duplicatePoints`, `backfilledPoints`, `qualityDropped` |
 | `wal` | `pendingBytes`, `pendingPoints`, `outstandingBatches`, `lastFsyncMs` |
 | `segments` | `openFiles`, `bytesToday` |
 | `cpu` | `percent` (percent of one core, may exceed 100), `systemPercent` (whole machine, 0–100), `userMs`, `systemMs` |
@@ -201,6 +203,9 @@ Watch `wal.pendingBytes` and `write.buffered` — sustained growth means the sin
 calls reuse the previous value); `cpu.userMs` / `cpu.systemMs` are cumulative since `open()`.
 `memory.rssMb` is the process resident set, `memory.systemPercent` = RSS / host total memory, and
 `memory.heapPercent` = `heapUsedMb` / `heapTotalMb`.
+`write.backfilledPoints` counts accepted points classified as out-of-order backfill since `open()`
+(timestamp earlier than the metric session's high-water mark, WAL replay included) and is exported as
+`rtdb_write_backfilled_total` on `/metrics`.
 
 ---
 
@@ -268,3 +273,4 @@ main()
 | 2026-10-18 | The periodic flush fallback now runs in slices: the event loop is yielded every 2 metrics and the whole sweep performs a single segment `fsync` (measured at 20k points/s: the worst single-sweep stall dropped from ~210–275 ms to ≤58 ms; the residual jitter comes from the write batches themselves) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | §7 `stats()` gains the `cpu` / `memory` groups (process CPU and memory usage) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | Quality flags wired in: §2 gains `qualityStore` / `qualityOnReject` (with the per-database `quality.json` override); §3 describes the u8 `quality` bit field; §4 documents `queryAt` quality propagation; §7 `stats().write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §4 adds the `queryAt` i64 rounding rule (half away from zero) and the `timestamps` cap error code; §7 `stats().write` gains `backfilledPoints` with its semantics | DeepSeek-V4.1-Flash |

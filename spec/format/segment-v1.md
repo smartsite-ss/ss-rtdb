@@ -155,8 +155,9 @@ raw(0)」排序（见 `rtdb-node/packages/core/src/encoder/registry.ts`）。整
 | 封口段 CRC 不符 | `E_CORRUPT_BLOCK` / `E_CORRUPT_SEGMENT`，由 `repair` 重建索引或截断尾部 |
 
 **块不跨日**：一个块内的所有点必须属于同一 `yyyyMMdd`（本地时区）。跨日数据必须在新的一天目录里建新块。
-**乱序回填**：时间戳早于当前块最大时间戳的点进入回填块（`flags` bit0 = 1），回填块同样受不跨日约束；
-段 Header 的 bit1 在含回填块时必须置 1。
+**乱序回填**：接受时时间戳严格早于该指标会话高水位线（此前已接受的最大时间戳，含启动时 WAL
+重放顺序）的点记为回补点；含回补点的块 `flags` bit0 = 1，所在段 Header 的 bit1 = 1；
+纯升序写入不置位，字节布局与体积不变。回填块同样受不跨日约束。
 
 ## 8. 读取算法（等价描述）
 
@@ -173,3 +174,4 @@ raw(0)」排序（见 `rtdb-node/packages/core/src/encoder/registry.ts`）。整
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-05 | 首版：段文件目录与命名、Header/BlockHeader/BlockData/Footer/索引区的逐字节定义与偏移、CRC 覆盖范围（块只覆盖 BlockData，Footer 覆盖 Header+indexOffset）、质量数组与接收时间窗的可选尾段、封口/滚动/容忍规则、等价的读取算法 | DeepSeek-V4.1-Flash |
 | v1.1 | 2026-12-05 | §4.2 增加「`valCodec` 选择是写入方本地策略」：同序选择算法下，deflate 实现的字节差异可导致同一组值选出不同合法 codec，故只对确定性 codec（0/2/5/6/7）要求逐字节一致，zlib 块要求可互解；并明确 Header bit0 必须与实际写入块一致、读取方必须接受任意合法 codec。依据：Go 写入器对 `fixtures/segment/basic.json` 的 5 个块中 4 个非 zlib 块逐字节复现，i64 块因 deflate 输出较大改选 codec 5 | DeepSeek-V4.1-Flash |
+| v1.2 | 2026-12-17 | §7「乱序回填」改为与实现一致的指标会话高水位线定义：接受时时间戳严格早于该指标此前已接受的最大时间戳（含 WAL 重放顺序）即为回补点，含回补点的块置 `flags` bit0、所在段 Header 置 bit1；纯升序写入不置位 | DeepSeek-V4.1-Flash |

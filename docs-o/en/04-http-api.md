@@ -216,8 +216,10 @@ that the exact `count` is unchanged instead.
 
 ## 4. Query primitives
 
-All four are `POST` with a JSON body. `db` and `metricName` are required in every one; the database and
-metric must already exist (`404` otherwise).
+All four are `POST` with a JSON body. `db` and `metricName` are required in every one
+(see §4.2.1 for `last-batch`); a missing or invalid `db` yields `400 E_INVALID_POINT`, a missing or
+empty `metricName` yields `400 E_BAD_METRIC_NAME`, an unknown database yields `404 E_DB_NOT_FOUND`
+and an unknown metric yields `404 E_METRIC_NOT_FOUND`.
 
 ### 4.1 `range`
 
@@ -359,7 +361,8 @@ Batch value lookup at arbitrary timestamps (fifth query primitive; see the Inter
 - `timestamps`: ms epoch array, any order, at most 10 000 per call (exceeding → `400 E_INVALID_POINT`).
 - `mode`: `step` (default, previous-value hold — the latest real point at or before `t`) |
   `linear` (piecewise-linear between the two real neighbors; f64/i64 metrics only, other value types
-  reject the whole batch with `400 E_TYPE_MISMATCH`; i64 results are rounded back and returned as i64).
+  reject the whole batch with `400 E_TYPE_MISMATCH`; i64 results are rounded half away from zero,
+  e.g. `-1.5` → `-2`, and returned as i64).
 - `state`: `exact` = the value exists in storage (previous-value hold included); `interpolated` =
   computed between two real points; `extrapolated` = flat from the nearest real point outside the
   data range; `no-data` = nothing available (`v: null`).
@@ -368,6 +371,9 @@ Batch value lookup at arbitrary timestamps (fifth query primitive; see the Inter
   point's `reason`; a `0x00` flag omits `q`.
 - Results echo the request order; unblocked buffered points participate (visible right after a
   write); a missing metric returns `404 E_METRIC_NOT_FOUND`.
+- A missing or empty `timestamps` array, non-integer entries, or more than 10 000 entries yield
+  `400 E_INVALID_POINT`; a `mode` other than `step`/`linear` (or an empty string) yields
+  `400 E_INVALID_POINT`.
 
 ### 4.6 Reading values
 
@@ -604,7 +610,7 @@ curl http://127.0.0.1:6180/metrics      # Prometheus text exposition
   "databases": 2,
   "metrics": 1204,
   "build":  { "backend": "go", "version": "v0.2.3", "builtAt": "2026-12-09T14:16:43.610Z" },
-  "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "qualityDropped": 0, "tagsIgnored": 0 },
+  "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "backfilled": 0, "qualityDropped": 0, "tagsIgnored": 0 },
   "wal":    { "pendingBytes": 0, "outstandingBatches": 0, "pendingPoints": 0, "lastFsyncMs": 1760691600000 },
   "segments": { "openFiles": 3, "bytesToday": 610000000 },
   "disk":   { "path": "/home/ss-rtdb/rtdb-data", "totalBytes": 68719476736, "usedBytes": 52000000000,
@@ -623,6 +629,13 @@ curl http://127.0.0.1:6180/metrics      # Prometheus text exposition
                           "unmappedMetrics": 0, "cardinalityWarn": false } }
 }
 ```
+
+`write.backfilled` counts accepted points classified as out-of-order backfill this session (at
+acceptance the timestamp is strictly earlier than the metric session's high-water mark, including
+backfill points replayed from the WAL at start-up); `/metrics` exposes it as
+`rtdb_write_backfilled_total`. A block containing a backfill point sets the block backfill flag and
+its segment sets the segment-header backfill flag (see [11 — Storage format](./11-segment-format.md)
+§2.1 / §2.2).
 
 `build` identifies the process behind the endpoint, so an operator can tell the two runtimes apart and see
 which package is deployed:
@@ -855,3 +868,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-12 | §5.1 database detail adds `days[].files[].name|bytes` (relative file name and byte size) to the per-day footprint; API-docs / OpenAPI summaries updated | Tencent Hunyuan Hy |
 | 2026-12-15 | §5.1 database detail adds `days[].files[].modifiedAt` (file mtime in ms epoch, identical on Node and Go) to the per-day footprint; the `spec/api/api-docs.json` summary was updated | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §8 `GET /api/v1/status` gains a `disk` block (monitored path capacity, usage and `ok`/`warning`/`critical` state, `null` when unmeasurable) and `/metrics` gains the five `rtdb_disk_*` families; `spec/http/status.schema.json` and the packaged API-docs summary were updated | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §4 query primitives share one validation contract (`db` missing/invalid `E_INVALID_POINT`, `metricName` missing/empty `E_BAD_METRIC_NAME`, unknown database/metric 404); §4.5 states i64 `linear` rounding is half away from zero (`-1.5` → `-2`) and documents the `timestamps`/`mode` error codes; §8 `status.write` gains `backfilled` with its semantics and `rtdb_write_backfilled_total` | DeepSeek-V4.1-Flash |

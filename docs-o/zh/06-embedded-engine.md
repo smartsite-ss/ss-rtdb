@@ -126,6 +126,8 @@ const windows = await rtdb.queryAggregate('plant_a', 'station01.powerMeter.kwh',
 ```
 
 单次 `queryAggregate` 的窗口数超过 100 000 会抛出 `E_INVALID_RANGE`。
+`queryAt` 的 `linear` 模式作用于 i64 指标时按「四舍五入、半值远离零」取整（如 `-1.5` → `-2`），
+结果仍为 i64；`timestamps` 为空或超过 10 000 个抛 `E_INVALID_POINT`。
 
 ---
 
@@ -179,7 +181,7 @@ const stats = await rtdb.stats();
 | 分组 | 字段 |
 | ---- | ---- |
 | `uptimeMs`、`databases`、`metrics` | 实例规模 |
-| `write` | `pointsPerSec`、`bufferedPoints`、`duplicatePoints`、`qualityDropped` |
+| `write` | `pointsPerSec`、`bufferedPoints`、`duplicatePoints`、`backfilledPoints`、`qualityDropped` |
 | `wal` | `pendingBytes`、`pendingPoints`、`outstandingBatches`、`lastFsyncMs` |
 | `segments` | `openFiles`、`bytesToday` |
 | `cpu` | `percent`（单核百分比，可 >100）、`systemPercent`（占整机 0–100）、`userMs`、`systemMs` |
@@ -194,6 +196,8 @@ const stats = await rtdb.stats();
 `cpu.percent` 是相邻两次 `stats()` 之间的增量占用率，采样窗口最短 1 秒（更密的调用沿用上一次结果）；
 `cpu.userMs` / `cpu.systemMs` 是自 `open()` 起的累计值。`memory.rssMb` 是进程常驻内存，
 `memory.systemPercent` = RSS / 主机总内存，`memory.heapPercent` = `heapUsedMb` / `heapTotalMb`。
+`write.backfilledPoints` 是自 `open()` 起判定为乱序回补的接受点数（时间戳早于该指标会话高水位线，
+含 WAL 重放），对应 `/metrics` 的 `rtdb_write_backfilled_total`。
 
 ---
 
@@ -262,3 +266,4 @@ main()
 
 | 2026-10-18 | §7 `stats()` 新增 `cpu` / `memory` 分组（进程 CPU 占用率与内存占用率） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 质量位接入：§2 新增 `qualityStore` / `qualityOnReject`（含库级 `quality.json` 覆盖）；§3 说明 `quality` u8 位域；§4 `queryAt` 补充质量传播规则；§7 `stats().write` 新增 `qualityDropped` | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §4 补充 `queryAt` 的 i64 取整口径（四舍五入、半值远离零）与 `timestamps` 上限错误码；§7 `stats().write` 新增 `backfilledPoints` 并说明语义 | DeepSeek-V4.1-Flash |

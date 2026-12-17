@@ -2590,9 +2590,18 @@ function interpolateQueryAtValue(leftPoint: Point, rightPoint: Point, t: number)
   const ratio = span <= 0 ? 0 : (t - leftPoint.timestamp) / span;
   const value = leftValue + (rightValue - leftValue) * ratio;
   if (typeof leftPoint.value === 'bigint' && typeof rightPoint.value === 'bigint') {
-    return BigInt(Math.round(value));
+    return BigInt(roundHalfAwayFromZero(value));
   }
   return value;
+}
+
+/**
+ * Round half away from zero (ties go to the larger magnitude), matching Go's math.Round.
+ * JavaScript's Math.round rounds ties toward +Infinity, so -1.5 would become -1 instead of -2.
+ */
+function roundHalfAwayFromZero(value: number): number {
+  if (value < 0) return -Math.floor(-value + 0.5);
+  return Math.floor(value + 0.5);
 }
 
 /* ---------- Internal: streaming window aggregation ---------- */

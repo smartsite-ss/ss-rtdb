@@ -1369,6 +1369,7 @@ func atPointWithQuality(result types.AtPoint, point *types.Point) types.AtPoint 
 }
 
 // interpolateQueryAtValue linearly interpolates between two real points (i64 stays i64).
+// i64 results are rounded half away from zero (math.Round), matching the Node runtime's roundHalfAwayFromZero.
 func interpolateQueryAtValue(left types.Point, right types.Point, timestamp int64) types.Value {
 	leftValue := valueToNumber(left.Value)
 	rightValue := valueToNumber(right.Value)

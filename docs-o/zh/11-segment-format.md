@@ -57,15 +57,15 @@ CRC 作用域、写入十步链路、WAL 行格式与安全点、启动恢复，
 | ---- | ---- | ---- | ---- |
 | 0x00 | 8B | magic | ASCII `"SSRTDB01"` |
 | 0x08 | u16 | version | 格式版本，当前 `1`；不匹配抛 `E_CORRUPT_SEGMENT` |
-| 0x0A | u16 | flags | bit0 `zlibBlock`＝段内含整块 zlib 包装的块；bit1 `hasBackfillBlock` 为格式预留位，当前写路径不设置 |
+| 0x0A | u16 | flags | bit0 `zlibBlock`＝段内含整块 zlib 包装的块；bit1 `hasBackfillBlock`＝段内含至少一个回填块（写路径在追加回填块时置位） |
 | 0x0C | u32 | date | `yyyyMMdd` |
 | 0x10 | i64 | createdAt | 毫秒 epoch |
 | 0x18 | 8B | reserved | 0 |
 
-flags 的时序约束：段头在**建段时**一次性写入（flags=0）；写入侧在追加了一个 zlib 包装块
+flags 的时序约束：段头在**建段时**一次性写入（flags=0）；写入侧在追加了 zlib 包装块或回填块
 之后，调用 `setSegmentHeaderFlag` 以"内存 headerBytes 与磁盘 0x0A 处 u16 **同步按位或**"的
-方式补写标志——必须同步，因为封口时 Footer CRC 覆盖的是**内存中的 headerBytes**，若与磁盘
-头不一致，读侧校验会失败。
+方式补写对应标志位（`zlibBlock` / `hasBackfillBlock`）——必须同步，因为封口时 Footer CRC
+覆盖的是**内存中的 headerBytes**，若与磁盘头不一致，读侧校验会失败。
 
 ### 2.2 块 BlockHeader（固定 41B + metric 字节）
 
@@ -80,7 +80,7 @@ flags 的时序约束：段头在**建段时**一次性写入（flags=0）；写
 | tsRawLen | u32 | **落盘**时间戳负载字节数（见下） |
 | valRawLen | u32 | **落盘**值负载字节数（见下） |
 | tsMin / tsMax | i64×2 | 块内毫秒时间戳范围 |
-| flags | u16 | bit0 `backfill` 为格式预留位，当前写路径不设置；bit2 `qualityPresent`＝块尾附带每点 1B 质量数组；bit3 `receivedTime`＝块尾附带 16B 服务器接收时间窗口 |
+| flags | u16 | bit0 `backfill`＝块内含至少一个回补点（接受时时间戳严格早于该指标会话高水位线）；bit2 `qualityPresent`＝块尾附带每点 1B 质量数组；bit3 `receivedTime`＝块尾附带 16B 服务器接收时间窗口 |
 | reserved | u16 | 0 |
 | crc32 | u32 | 覆盖整个 BlockData（含质量数组与接收时间窗口尾，见 §4） |
 
@@ -187,6 +187,9 @@ codecId 已固定进格式，**不得复用或重排**：
    **一个块永不跨两个日目录**：读侧按日目录剪枝，若跨日块按其最早时间戳归入旧日目录，
    新日目录的范围查询就看不到块里较新的点。乱序回补（今天写入 → 昨天补发 → 再写今天）
    因此分别落到两个日目录；历史日的补发数据写成该日目录下的新容量段，已封口的段始终不重写、不重排。
+   接受时时间戳严格早于该指标会话高水位线（此前已接受的最大时间戳，含启动 WAL 重放顺序）的点记为
+   回补点：含回补点的块置块头 `backfill` 位，所在段头置 `hasBackfillBlock` 位；纯升序写入不置位，
+   字节布局与体积不变。
 10. **落段**：一次 flush 产出的块**先全部编码、再按数据日升序**依次 `appendBlock`（整块字节 +
     段内索引项）。跨零点时同一次 flush 里既有旧日块又有新日块，若按指标顺序逐块追加，每个块的
     "块日 ≠ 当前段日"都会触发一次切日封口，于是每个指标在两天目录各留一个几 KB 的单块段（实测
@@ -313,3 +316,4 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 2026-12-12 | §7 启动恢复补充 Go / Node 按 64K 点分批重放 WAL、最后刷完缓冲并完成收养批次后才监听；§9 实现索引列出两侧引擎文件 | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §5 第 10 步改为「一次 flush 的块先全部编码、再按数据日升序追加」：跨零点不再每指标各留一个单块小段；§6.2 新增「安全点解卡」（连续 12 次兜底 sweep 未推进即强制冲刷阻塞指标），§6.3 补充单调上涨的判别症状 | DeepSeek-V4.1-Flash |
 | 2026-12-16 | §6.2 细化安全点解卡：只强制冲刷真正停更（连续 12 次 sweep 缓冲点数不变）或长期低增长（180 次 sweep 仍达不到 `blockMinPoints`）的阻塞指标；仍在增长的指标继续积累成正常块，避免健康指标每 60 秒被打散成小块 | Tencent Hunyuan Hy |
+| 2026-12-17 | §2.1 / §2.2 的 `hasBackfillBlock` 与 `backfill` 位由「格式预留」改为实装：写路径按指标会话高水位线判定回补点并在块头 / 段头置位；§5 第 9 步补回补点定义；纯升序写入布局不变 | DeepSeek-V4.1-Flash |

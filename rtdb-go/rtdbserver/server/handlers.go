@@ -100,6 +100,47 @@ func (s *Server) requireMetric(writer http.ResponseWriter, request *http.Request
 	return false
 }
 
+// requireQueryDatabase validates the query body `db` field with the same error code as the Node server
+// (E_INVALID_POINT for a missing or malformed database name).
+func requireQueryDatabase(writer http.ResponseWriter, database *string) (string, bool) {
+	if database == nil || *database == "" {
+		writeError(writer, protocol.NewError("E_INVALID_POINT", "Missing database name parameter db"))
+		return "", false
+	}
+	if !databaseNamePattern.MatchString(*database) {
+		writeError(writer, protocol.NewError("E_INVALID_POINT", "Invalid database name: %s", *database))
+		return "", false
+	}
+	return *database, true
+}
+
+// requireQueryMetricName validates the query body `metricName` field with the same error code as the Node
+// server (E_BAD_METRIC_NAME for a missing or empty metric name).
+func requireQueryMetricName(writer http.ResponseWriter, metric *string) (string, bool) {
+	if metric == nil || *metric == "" {
+		writeError(writer, protocol.NewError("E_BAD_METRIC_NAME", "Invalid metric name"))
+		return "", false
+	}
+	return *metric, true
+}
+
+// requireQueryTarget validates db + metricName and checks database/metric existence (404 E_DB_NOT_FOUND /
+// E_METRIC_NOT_FOUND), in the same order as the Node query handlers.
+func (s *Server) requireQueryTarget(writer http.ResponseWriter, request *http.Request, database, metric *string) (string, string, bool) {
+	databaseName, ok := requireQueryDatabase(writer, database)
+	if !ok {
+		return "", "", false
+	}
+	metricName, ok := requireQueryMetricName(writer, metric)
+	if !ok {
+		return "", "", false
+	}
+	if !s.requireMetric(writer, request, databaseName, metricName) {
+		return "", "", false
+	}
+	return databaseName, metricName, true
+}
+
 // handleWrite implements POST /api/v1/write (JSON batch or Line Protocol).
 func (s *Server) handleWrite(writer http.ResponseWriter, request *http.Request) {
 	database := request.URL.Query().Get("db")
@@ -172,16 +213,15 @@ func (s *Server) handleQueryRange(writer http.ResponseWriter, request *http.Requ
 	if !s.decodeJSONBody(writer, request, &body) {
 		return
 	}
+	database, metricName, ok := s.requireQueryTarget(writer, request, body.Database, body.MetricName)
+	if !ok {
+		return
+	}
 	if missing := requireFields(
-		field{"db", body.Database != nil},
-		field{"metricName", body.MetricName != nil},
 		field{"start", body.Start != nil},
 		field{"end", body.End != nil},
 	); missing != "" {
 		writeError(writer, protocol.NewError("E_INVALID_RANGE", "Missing required fields: %s", missing))
-		return
-	}
-	if !s.requireMetric(writer, request, *body.Database, *body.MetricName) {
 		return
 	}
 	options := types.RangeOptions{Start: *body.Start, End: *body.End}
@@ -191,7 +231,7 @@ func (s *Server) handleQueryRange(writer http.ResponseWriter, request *http.Requ
 	if body.Order != nil {
 		options.Order = *body.Order
 	}
-	series, err := s.engine.QueryRange(request.Context(), *body.Database, *body.MetricName, options)
+	series, err := s.engine.QueryRange(request.Context(), database, metricName, options)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -209,18 +249,12 @@ func (s *Server) handleQueryLast(writer http.ResponseWriter, request *http.Reque
 	if !s.decodeJSONBody(writer, request, &body) {
 		return
 	}
-	if missing := requireFields(
-		field{"db", body.Database != nil},
-		field{"metricName", body.MetricName != nil},
-	); missing != "" {
-		writeError(writer, protocol.NewError("E_INVALID_RANGE", "Missing required fields: %s", missing))
-		return
-	}
-	if !s.requireMetric(writer, request, *body.Database, *body.MetricName) {
+	database, metricName, ok := s.requireQueryTarget(writer, request, body.Database, body.MetricName)
+	if !ok {
 		return
 	}
 	options := types.LastOptions{Before: body.Before}
-	point, err := s.engine.QueryLast(request.Context(), *body.Database, *body.MetricName, options)
+	point, err := s.engine.QueryLast(request.Context(), database, metricName, options)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -243,22 +277,30 @@ func (s *Server) handleQueryLastBatch(writer http.ResponseWriter, request *http.
 	if !s.decodeJSONBody(writer, request, &body) {
 		return
 	}
-	if missing := requireFields(
-		field{"db", body.Database != nil},
-		field{"metricNames", body.MetricNames != nil},
-	); missing != "" {
-		writeError(writer, protocol.NewError("E_INVALID_RANGE", "Missing required fields: %s", missing))
+	database, ok := requireQueryDatabase(writer, body.Database)
+	if !ok {
 		return
 	}
-	if len(body.MetricNames) == 0 || len(body.MetricNames) > types.MaxQueryLastMetrics {
-		writeError(writer, protocol.NewError("E_INVALID_RANGE",
-			"metricNames must carry 1..%d entries", types.MaxQueryLastMetrics))
+	if body.MetricNames == nil || len(body.MetricNames) == 0 {
+		writeError(writer, protocol.NewError("E_INVALID_POINT",
+			"query/last-batch body.metricNames must be a non-empty string array"))
 		return
 	}
-	if !s.requireDatabaseExists(writer, request, *body.Database) {
+	if len(body.MetricNames) > types.MaxQueryLastMetrics {
+		writeError(writer, protocol.NewError("E_BATCH_TOO_LARGE",
+			"metricNames accepts at most %d entries per call", types.MaxQueryLastMetrics))
 		return
 	}
-	results, err := s.engine.QueryLastMany(request.Context(), *body.Database, body.MetricNames, types.LastOptions{Before: body.Before})
+	for _, metricName := range body.MetricNames {
+		if metricName == "" {
+			writeError(writer, protocol.NewError("E_BAD_METRIC_NAME", "Invalid metric name"))
+			return
+		}
+	}
+	if !s.requireDatabaseExists(writer, request, database) {
+		return
+	}
+	results, err := s.engine.QueryLastMany(request.Context(), database, body.MetricNames, types.LastOptions{Before: body.Before})
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -287,20 +329,19 @@ func (s *Server) handleQueryCount(writer http.ResponseWriter, request *http.Requ
 	if !s.decodeJSONBody(writer, request, &body) {
 		return
 	}
+	database, metricName, ok := s.requireQueryTarget(writer, request, body.Database, body.MetricName)
+	if !ok {
+		return
+	}
 	if missing := requireFields(
-		field{"db", body.Database != nil},
-		field{"metricName", body.MetricName != nil},
 		field{"start", body.Start != nil},
 		field{"end", body.End != nil},
 	); missing != "" {
 		writeError(writer, protocol.NewError("E_INVALID_RANGE", "Missing required fields: %s", missing))
 		return
 	}
-	if !s.requireMetric(writer, request, *body.Database, *body.MetricName) {
-		return
-	}
 	options := types.CountOptions{Start: *body.Start, End: *body.End, Exact: body.Exact != nil && *body.Exact}
-	count, err := s.engine.QueryCount(request.Context(), *body.Database, *body.MetricName, options)
+	count, err := s.engine.QueryCount(request.Context(), database, metricName, options)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -321,9 +362,11 @@ func (s *Server) handleQueryAggregate(writer http.ResponseWriter, request *http.
 	if !s.decodeJSONBody(writer, request, &body) {
 		return
 	}
+	database, metricName, ok := s.requireQueryTarget(writer, request, body.Database, body.MetricName)
+	if !ok {
+		return
+	}
 	if missing := requireFields(
-		field{"db", body.Database != nil},
-		field{"metricName", body.MetricName != nil},
 		field{"start", body.Start != nil},
 		field{"end", body.End != nil},
 		field{"type", body.Type != nil},
@@ -332,11 +375,8 @@ func (s *Server) handleQueryAggregate(writer http.ResponseWriter, request *http.
 		writeError(writer, protocol.NewError("E_INVALID_RANGE", "Missing required fields: %s", missing))
 		return
 	}
-	if !s.requireMetric(writer, request, *body.Database, *body.MetricName) {
-		return
-	}
 	options := types.AggregateOptions{Start: *body.Start, End: *body.End, Type: *body.Type, WindowMs: *body.WindowMs}
-	windows, err := s.engine.QueryAggregate(request.Context(), *body.Database, *body.MetricName, options)
+	windows, err := s.engine.QueryAggregate(request.Context(), database, metricName, options)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -355,27 +395,24 @@ func (s *Server) handleQueryAt(writer http.ResponseWriter, request *http.Request
 	if !s.decodeJSONBody(writer, request, &body) {
 		return
 	}
-	if missing := requireFields(
-		field{"db", body.Database != nil},
-		field{"metricName", body.MetricName != nil},
-		field{"timestamps", body.Timestamps != nil},
-	); missing != "" {
-		writeError(writer, protocol.NewError("E_INVALID_RANGE", "Missing required fields: %s", missing))
+	database, metricName, ok := s.requireQueryTarget(writer, request, body.Database, body.MetricName)
+	if !ok {
 		return
 	}
-	if !s.requireMetric(writer, request, *body.Database, *body.MetricName) {
-		return
-	}
-	if len(body.Timestamps) > types.MaxQueryAtTimestamps {
-		writeError(writer, protocol.NewError("E_INVALID_RANGE",
-			"timestamps accepts at most %d entries per call", types.MaxQueryAtTimestamps))
+	if body.Timestamps == nil {
+		writeError(writer, protocol.NewError("E_INVALID_POINT", "query/at body.timestamps must be an integer array"))
 		return
 	}
 	options := types.AtOptions{Timestamps: body.Timestamps}
 	if body.Mode != nil {
+		if *body.Mode != "step" && *body.Mode != "linear" {
+			writeError(writer, protocol.NewError("E_INVALID_POINT",
+				"Invalid interpolation mode: %s (should be step|linear)", *body.Mode))
+			return
+		}
 		options.Mode = *body.Mode
 	}
-	points, err := s.engine.QueryAt(request.Context(), *body.Database, *body.MetricName, options)
+	points, err := s.engine.QueryAt(request.Context(), database, metricName, options)
 	if err != nil {
 		writeError(writer, err)
 		return

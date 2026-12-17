@@ -210,6 +210,41 @@ describe('client: 六方法与 i64 vt 双向编解码', () => {
     }
   });
 
+  it('queryAt cross-day: SDK decodes interpolated i64 bigint, vt and quality', async () => {
+    const { server, baseUrl } = await startTestServer();
+    try {
+      const client = new RtdbClient({ baseUrl });
+      const day1Late = new Date(2026, 0, 10, 23, 0, 0).getTime();
+      const day2Midnight = new Date(2026, 0, 11, 0, 0, 0).getTime();
+      const day2One = new Date(2026, 0, 11, 1, 0, 0).getTime();
+      await client.writeBatch('demo', [
+        { metricName: 'xday.i64', timestamp: day1Late, value: -2n },
+        { metricName: 'xday.i64', timestamp: day2One, value: -1n },
+        { metricName: 'xday.f64', timestamp: day1Late, value: 10 },
+        { metricName: 'xday.f64', timestamp: day2One, value: 40 },
+      ]);
+
+      const i64 = await client.queryAt('demo', 'xday.i64', {
+        timestamps: [day2Midnight],
+        mode: 'linear',
+      });
+      assert.equal(i64[0].state, 'interpolated');
+      assert.equal(i64[0].value, -2n);
+      assert.equal(typeof i64[0].value, 'bigint');
+      assert.equal(i64[0].quality, 0x20);
+
+      const f64 = await client.queryAt('demo', 'xday.f64', {
+        timestamps: [day2Midnight],
+        mode: 'linear',
+      });
+      assert.equal(f64[0].state, 'interpolated');
+      assert.equal(f64[0].value, 25);
+      assert.equal(f64[0].quality, 0x20);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('queryLastBatch 一次请求取回多指标最新点（顺序不变、未知指标为 null）', async () => {
     const { server, baseUrl } = await startTestServer();
     try {

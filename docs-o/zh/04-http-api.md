@@ -209,8 +209,9 @@ curl -X POST "http://127.0.0.1:6180/api/v1/write?db=plant_a" \
 
 ## 4. 查询原语
 
-四个原语都是 `POST` + JSON 请求体。每个都必须带 `db` 和 `metricName`；
-数据库和指标必须已存在（否则 `404`）。
+四个原语都是 `POST` + JSON 请求体。每个都必须带 `db` 和 `metricName`（`last-batch` 见 §4.2.1）；
+`db` 缺失或非法 → `400 E_INVALID_POINT`，`metricName` 缺失或空 → `400 E_BAD_METRIC_NAME`；
+数据库不存在 → `404 E_DB_NOT_FOUND`，指标不存在 → `404 E_METRIC_NOT_FOUND`。
 
 ### 4.1 `range`
 
@@ -344,13 +345,16 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/at" \
 
 - `timestamps`：毫秒 epoch 数组，无需有序，单次 ≤ 10 000 个（超出 `400 E_INVALID_POINT`）。
 - `mode`：`step`（默认，前值保持——取 ≤t 最近实测点）| `linear`（相邻两实测点之间线性插值；
-  仅 f64/i64 指标支持，其余值类型整批 `400 E_TYPE_MISMATCH`；i64 结果四舍五入后仍以 i64 返回）。
+  仅 f64/i64 指标支持，其余值类型整批 `400 E_TYPE_MISMATCH`；i64 结果按「四舍五入、恰好半值远离零」
+  取整（如 `-1.5` → `-2`）后仍以 i64 返回）。
 - `state`：`exact`＝存储中真实存在的点（含前值保持）；`interpolated`＝两实测点之间推算；
   `extrapolated`＝数据范围之外按最近点平推；`no-data`＝无任何数据（`v: null`）。
 - `quality`（响应中的 `q`）：`exact` / `extrapolated` 继承来源点的质量位；`interpolated`
   取前后两点中较差的 `severity`，`source` 置为 Interpolated（`0x20`），`reason` 继承较差点；
   质量位为 `0x00` 时省略 `q`。
 - 结果按请求顺序回显；未成块缓冲点参与（写后立查即可见）；metric 不存在返回 `404 E_METRIC_NOT_FOUND`。
+- `timestamps` 缺失、为空数组、含非整数元素或超过 10 000 个 → `400 E_INVALID_POINT`；`mode` 非
+  `step`/`linear`（或空串）→ `400 E_INVALID_POINT`。
 
 ### 4.6 读取值
 
@@ -575,7 +579,7 @@ curl http://127.0.0.1:6180/metrics      # Prometheus 文本暴露格式
   "databases": 2,
   "metrics": 1204,
   "build":  { "backend": "go", "version": "v0.2.3", "builtAt": "2026-12-09T14:16:43.610Z" },
-  "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "qualityDropped": 0, "tagsIgnored": 0 },
+  "write":  { "pointsPerSec": 51230, "buffered": 0, "duplicates": 13, "backfilled": 0, "qualityDropped": 0, "tagsIgnored": 0 },
   "wal":    { "pendingBytes": 0, "outstandingBatches": 0, "pendingPoints": 0, "lastFsyncMs": 1760691600000 },
   "segments": { "openFiles": 3, "bytesToday": 610000000 },
   "disk":   { "path": "/home/ss-rtdb/rtdb-data", "totalBytes": 68719476736, "usedBytes": 52000000000,
@@ -594,6 +598,10 @@ curl http://127.0.0.1:6180/metrics      # Prometheus 文本暴露格式
                           "unmappedMetrics": 0, "cardinalityWarn": false } }
 }
 ```
+
+`write.backfilled` 统计本会话判定为乱序回补的接受点数（接受时时间戳严格早于该指标会话高水位线，
+含启动时 WAL 重放的回补点），对应 `/metrics` 的 `rtdb_write_backfilled_total`；含回补点的块在块头
+置回补标志、所在段置段头回补标志（见 [11 — 存储格式](./11-segment-format.md) §2.1 / §2.2）。
 
 `build` 标识响应这个端点的进程，运维据此即可分辨两套运行时、确认线上部署的是哪个包：
 
@@ -806,3 +814,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-12 | §5.1 数据库详情的按天明细新增 `days[].files[].name|bytes`（文件相对名称与字节大小）；API 文档 / OpenAPI 摘要同步 | Tencent Hunyuan Hy |
 | 2026-12-15 | §5.1 数据库详情的按天明细新增 `days[].files[].modifiedAt`（文件最后修改时间，毫秒 epoch，Node / Go 双侧一致）；`spec/api/api-docs.json` 摘要同步 | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §8 `GET /api/v1/status` 新增 `disk` 段（监控路径的容量、使用率与 `ok`/`warning`/`critical` 状态，不可测为 `null`），`/metrics` 新增 5 个 `rtdb_disk_*` 指标族；`spec/http/status.schema.json` 与打包 API 文档摘要同步 | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §4 查询原语统一校验口径（`db` 缺失/非法 `E_INVALID_POINT`、`metricName` 缺失/空 `E_BAD_METRIC_NAME`、未知库/指标 404）；§4.5 明确 i64 `linear` 取整为「四舍五入、半值远离零」（`-1.5` → `-2`）及 `timestamps`/`mode` 错误码；§8 `status.write` 新增 `backfilled` 并说明回补语义与 `rtdb_write_backfilled_total` | DeepSeek-V4.1-Flash |

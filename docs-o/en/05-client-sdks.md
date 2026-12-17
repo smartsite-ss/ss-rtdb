@@ -99,10 +99,11 @@ for (const point of series.points) console.log(point.timestamp, point.value);
 // series.received: server receive-time window ({ min, max } ms epoch, block/batch granularity; absent for legacy servers/blocks)
 
 // at — batch point-in-time lookup (step = previous-value hold / linear = piecewise-linear; state tells real points from computed ones)
+// Returned point: timestamp / value / state / quality (u8 flags, omitted when Good; interpolated starts at 0x20)
 const atPoints = await client.queryAt('plant_a', 'station01.powerMeter.kwh', {
   timestamps: [startMs, startMs + 60_000], mode: 'linear',
 });
-for (const at of atPoints) console.log(at.timestamp, at.value, at.state);
+for (const at of atPoints) console.log(at.timestamp, at.value, at.state, at.quality);
 
 // last — latest point at or before `before` (omit for the latest overall)
 const last = await client.queryLast('plant_a', 'station01.powerMeter.kwh', { before: endMs });
@@ -140,6 +141,10 @@ await client.backup('plant_a', '/mnt/backups/2026-09', { startDay: '2026-09-01',
 Besides the write / WAL / cache / query counters, `StatusReport` carries `cpu` (`percent` of one core,
 `systemPercent` machine share, cumulative `userMs` / `systemMs`) and `memory` (`rssMb`, `heapTotalMb`,
 `heapUsedMb`, `externalMb`, `systemTotalMb`, `systemPercent`, `heapPercent`).
+`StatusReport.write` fields are `pointsPerSec`, `buffered`, `duplicates`, `backfilled`,
+`qualityDropped` and `tagsIgnored`; `backfilled` counts accepted points classified as out-of-order
+backfill this session (see [04 — HTTP API](./04-http-api.md) §8). The Python SDK's `status()` returns
+the raw JSON `dict`, which also carries `write.backfilled`.
 
 ### 1.6 Users and tokens (admin)
 
@@ -316,3 +321,4 @@ Same retry policy as the Node SDK: only `429` and transport failures are retried
 | 2026-10-18 | §1.4 documents sending/receiving the u8 `quality` flag and the storage policy; `StatusReport.write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); the workspace-source import example is now relative to `rtdb-node/` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: the Node SDK stays at `rtdb-node/packages/client-node` while the Python SDK moved to the repository-level `demo/client-python`; the SDK directory table, source-import example and `pip install` paths were updated | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §1.4 `queryAt` example includes the returned point's `quality` field; §1.5 lists the `StatusReport.write` fields and adds `backfilled` (the Python `status()` dict carries it too) | DeepSeek-V4.1-Flash |

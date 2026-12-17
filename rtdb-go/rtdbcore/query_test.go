@@ -9,8 +9,10 @@ import (
 	"context"
 	"math"
 	"testing"
+	"time"
 
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 )
 
@@ -587,5 +589,258 @@ func TestQueryRangeExposesStoredQuality(t *testing.T) {
 	}
 	if series.Points[0].Quality != 0x85 || series.Points[1].Quality != qualityGood {
 		t.Fatalf("qualities = 0x%02x, 0x%02x", series.Points[0].Quality, series.Points[1].Quality)
+	}
+}
+
+func crossDayTime(day int, hour int, minute int, second int) int64 {
+	return time.Date(2026, 1, day, hour, minute, second, 0, time.Local).UnixMilli()
+}
+
+func TestQueryAtCrossDaySemantics(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+
+	day1Late := crossDayTime(10, 23, 0, 0)
+	day2Midnight := crossDayTime(11, 0, 0, 0)
+	day2One := crossDayTime(11, 1, 0, 0)
+	day2Thirteen := crossDayTime(11, 13, 0, 0)
+	day3Midnight := crossDayTime(12, 0, 0, 0)
+	day3One := crossDayTime(12, 1, 0, 0)
+
+	if _, err := engine.WriteBatch(context.Background(), "xday_main", []types.WritePoint{
+		{Metric: "m.xday.f64", Point: types.Point{Timestamp: day1Late, Value: types.Float64(10)}},
+		{Metric: "m.xday.f64", Point: types.Point{Timestamp: day2Midnight, Value: types.Float64(20)}},
+		{Metric: "m.xday.f64", Point: types.Point{Timestamp: day2One, Value: types.Float64(40)}},
+		{Metric: "m.xday.f64", Point: types.Point{Timestamp: day3One, Value: types.Float64(100)}},
+	}); err != nil {
+		t.Fatalf("write cross-day points: %v", err)
+	}
+
+	series, err := engine.QueryRange(context.Background(), "xday_main", "m.xday.f64", types.RangeOptions{
+		Start: crossDayTime(10, 0, 0, 0), End: day3One,
+	})
+	if err != nil {
+		t.Fatalf("range cross-day: %v", err)
+	}
+	if len(series.Points) != 4 || series.Points[0].Timestamp != day1Late || series.Points[3].Timestamp != day3One {
+		t.Fatalf("cross-day range points = %+v", series.Points)
+	}
+
+	linear, err := engine.QueryAt(context.Background(), "xday_main", "m.xday.f64", types.AtOptions{
+		Timestamps: []int64{
+			crossDayTime(10, 23, 30, 0),
+			day2Midnight,
+			crossDayTime(11, 0, 30, 0),
+			day2Thirteen,
+			day3Midnight,
+			crossDayTime(10, 22, 0, 0),
+			crossDayTime(12, 2, 0, 0),
+		},
+		Mode: InterpolationLinear,
+	})
+	if err != nil {
+		t.Fatalf("linear cross-day: %v", err)
+	}
+	expectedStates := []types.AtState{
+		types.AtInterpolated, types.AtExact, types.AtInterpolated, types.AtInterpolated,
+		types.AtInterpolated, types.AtExtrapolated, types.AtExtrapolated,
+	}
+	expectedValues := []float64{15, 20, 30, 70, 97.5, 10, 100}
+	for index, point := range linear {
+		value, _ := point.Value.AsFloat64()
+		if point.State != expectedStates[index] || value != expectedValues[index] {
+			t.Fatalf("linear[%d] = state %q value %v, want state %q value %v",
+				index, point.State, value, expectedStates[index], expectedValues[index])
+		}
+	}
+	if linear[2].Quality != qualityInterpolated {
+		t.Fatalf("cross-day interpolated quality = 0x%02x, want 0x%02x", linear[2].Quality, qualityInterpolated)
+	}
+
+	step, err := engine.QueryAt(context.Background(), "xday_main", "m.xday.f64", types.AtOptions{
+		Timestamps: []int64{
+			crossDayTime(10, 22, 0, 0),
+			crossDayTime(10, 23, 30, 0),
+			day2Midnight,
+			crossDayTime(11, 0, 30, 0),
+			crossDayTime(11, 22, 0, 0),
+		},
+	})
+	if err != nil {
+		t.Fatalf("step cross-day: %v", err)
+	}
+	stepStates := []types.AtState{types.AtNoData, types.AtExact, types.AtExact, types.AtExact, types.AtExact}
+	stepValues := []float64{0, 10, 20, 20, 40}
+	for index, point := range step {
+		if point.State != stepStates[index] {
+			t.Fatalf("step[%d] state = %q, want %q", index, point.State, stepStates[index])
+		}
+		if point.State == types.AtNoData {
+			continue
+		}
+		if value, _ := point.Value.AsFloat64(); value != stepValues[index] {
+			t.Fatalf("step[%d] value = %v, want %v", index, value, stepValues[index])
+		}
+	}
+
+	// Empty-day gap: only the two endpoint day directories exist, geometric expansion must still find both.
+	sparseDir := t.TempDir()
+	sparseEngine := openEngine(t, DefaultOptions(sparseDir))
+	sparseMidpoint := crossDayTime(12, 12, 0, 0)
+	if _, err := sparseEngine.WriteBatch(context.Background(), "xday_sparse", []types.WritePoint{
+		{Metric: "m.sparse.mid", Point: types.Point{Timestamp: crossDayTime(10, 12, 0, 0), Value: types.Float64(0)}},
+		{Metric: "m.sparse.mid", Point: types.Point{Timestamp: crossDayTime(14, 12, 0, 0), Value: types.Float64(400)}},
+	}); err != nil {
+		t.Fatalf("write sparse points: %v", err)
+	}
+	sparseLinear, err := sparseEngine.QueryAt(context.Background(), "xday_sparse", "m.sparse.mid", types.AtOptions{
+		Timestamps: []int64{sparseMidpoint}, Mode: InterpolationLinear,
+	})
+	if err != nil {
+		t.Fatalf("sparse linear: %v", err)
+	}
+	if value, _ := sparseLinear[0].Value.AsFloat64(); sparseLinear[0].State != types.AtInterpolated || value != 200 {
+		t.Fatalf("sparse midpoint = %+v, want interpolated 200", sparseLinear[0])
+	}
+	if err := sparseEngine.Close(context.Background()); err != nil {
+		t.Fatalf("close sparse engine: %v", err)
+	}
+	sparseDays, err := store.ListDayDirectories(sparseDir, "xday_sparse")
+	if err != nil {
+		t.Fatalf("list sparse days: %v", err)
+	}
+	if len(sparseDays) != 2 || sparseDays[0] != 20260110 || sparseDays[1] != 20260114 {
+		t.Fatalf("sparse day directories = %v, want [20260110 20260114]", sparseDays)
+	}
+}
+
+func TestQueryAtCrossDayBackfillMixedBatch(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	day1Late := crossDayTime(10, 23, 0, 0)
+	day2Midnight := crossDayTime(11, 0, 0, 0)
+	day2One := crossDayTime(11, 1, 0, 0)
+	day2Three := crossDayTime(11, 3, 0, 0)
+
+	result, err := engine.WriteBatch(context.Background(), "xday_backfill", []types.WritePoint{
+		{Metric: "m.backfill", Point: types.Point{Timestamp: day2One, Value: types.Float64(40)}},
+		{Metric: "m.backfill", Point: types.Point{Timestamp: day1Late, Value: types.Float64(10)}},
+		{Metric: "m.backfill", Point: types.Point{Timestamp: day2Three, Value: types.Float64(60)}},
+	})
+	if err != nil {
+		t.Fatalf("write mixed-day batch: %v", err)
+	}
+	if result.Accepted != 3 {
+		t.Fatalf("accepted = %d, want 3", result.Accepted)
+	}
+	stats, err := engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	if stats.Write.BackfilledPoints != 1 {
+		t.Fatalf("backfilled points = %d, want 1", stats.Write.BackfilledPoints)
+	}
+
+	dayOne, err := engine.QueryRange(context.Background(), "xday_backfill", "m.backfill", types.RangeOptions{
+		Start: day1Late, End: day1Late,
+	})
+	if err != nil || len(dayOne.Points) != 1 || dayOne.Points[0].Timestamp != day1Late {
+		t.Fatalf("day1 range while buffered = %+v, %v", dayOne, err)
+	}
+	dayTwo, err := engine.QueryRange(context.Background(), "xday_backfill", "m.backfill", types.RangeOptions{
+		Start: day2Midnight, End: day2Three,
+	})
+	if err != nil || len(dayTwo.Points) != 2 || dayTwo.Points[0].Timestamp != day2One || dayTwo.Points[1].Timestamp != day2Three {
+		t.Fatalf("day2 range while buffered = %+v, %v", dayTwo, err)
+	}
+	interpolated, err := engine.QueryAt(context.Background(), "xday_backfill", "m.backfill", types.AtOptions{
+		Timestamps: []int64{day2Midnight}, Mode: InterpolationLinear,
+	})
+	if err != nil {
+		t.Fatalf("query at backfill midpoint: %v", err)
+	}
+	if value, _ := interpolated[0].Value.AsFloat64(); interpolated[0].State != types.AtInterpolated || value != 25 {
+		t.Fatalf("backfill midpoint = %+v, want interpolated 25", interpolated[0])
+	}
+	if err := engine.Close(context.Background()); err != nil {
+		t.Fatalf("close engine: %v", err)
+	}
+
+	reopened := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = reopened.Close(context.Background()) }()
+	reopenedDayOne, err := reopened.QueryRange(context.Background(), "xday_backfill", "m.backfill", types.RangeOptions{
+		Start: day1Late, End: day1Late,
+	})
+	if err != nil || len(reopenedDayOne.Points) != 1 || reopenedDayOne.Points[0].Timestamp != day1Late {
+		t.Fatalf("reopened day1 range = %+v, %v", reopenedDayOne, err)
+	}
+	reopenedAt, err := reopened.QueryAt(context.Background(), "xday_backfill", "m.backfill", types.AtOptions{
+		Timestamps: []int64{day2Midnight}, Mode: InterpolationLinear,
+	})
+	if err != nil {
+		t.Fatalf("reopened query at: %v", err)
+	}
+	if value, _ := reopenedAt[0].Value.AsFloat64(); reopenedAt[0].State != types.AtInterpolated || value != 25 {
+		t.Fatalf("reopened midpoint = %+v, want interpolated 25", reopenedAt[0])
+	}
+	days, err := store.ListDayDirectories(dataDir, "xday_backfill")
+	if err != nil {
+		t.Fatalf("list backfill days: %v", err)
+	}
+	if len(days) != 2 || days[0] != 20260110 || days[1] != 20260111 {
+		t.Fatalf("backfill day directories = %v, want [20260110 20260111]", days)
+	}
+}
+
+func TestQueryAtCrossDayI64RoundingAndQuality(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+
+	beforeMidnight := crossDayTime(10, 23, 59, 59)
+	afterMidnight := crossDayTime(11, 0, 0, 1)
+	day2Midnight := crossDayTime(11, 0, 0, 0)
+	if _, err := engine.WriteBatch(context.Background(), "xday_types", []types.WritePoint{
+		{Metric: "m.i64neg", Point: types.Point{Timestamp: beforeMidnight, Value: types.Int64(-2)}},
+		{Metric: "m.i64neg", Point: types.Point{Timestamp: afterMidnight, Value: types.Int64(-1)}},
+		{Metric: "m.i64pos", Point: types.Point{Timestamp: beforeMidnight, Value: types.Int64(1)}},
+		{Metric: "m.i64pos", Point: types.Point{Timestamp: afterMidnight, Value: types.Int64(4)}},
+		{Metric: "m.qc", Point: types.Point{Timestamp: crossDayTime(10, 23, 0, 0), Value: types.Float64(10)}},
+		{Metric: "m.qc", Point: types.Point{Timestamp: crossDayTime(11, 1, 0, 0), Value: types.Float64(40), Quality: 0x83}},
+	}); err != nil {
+		t.Fatalf("write i64/quality points: %v", err)
+	}
+
+	negative, err := engine.QueryAt(context.Background(), "xday_types", "m.i64neg", types.AtOptions{
+		Timestamps: []int64{day2Midnight}, Mode: InterpolationLinear,
+	})
+	if err != nil {
+		t.Fatalf("negative query at: %v", err)
+	}
+	if value, ok := negative[0].Value.AsInt64(); !ok || value != -2 {
+		t.Fatalf("negative i64 midpoint = %s, want -2 (half away from zero)", negative[0].Value.String())
+	}
+	positive, err := engine.QueryAt(context.Background(), "xday_types", "m.i64pos", types.AtOptions{
+		Timestamps: []int64{day2Midnight}, Mode: InterpolationLinear,
+	})
+	if err != nil {
+		t.Fatalf("positive query at: %v", err)
+	}
+	if value, ok := positive[0].Value.AsInt64(); !ok || value != 3 {
+		t.Fatalf("positive i64 midpoint = %s, want 3", positive[0].Value.String())
+	}
+
+	quality, err := engine.QueryAt(context.Background(), "xday_types", "m.qc", types.AtOptions{
+		Timestamps: []int64{day2Midnight}, Mode: InterpolationLinear,
+	})
+	if err != nil {
+		t.Fatalf("quality query at: %v", err)
+	}
+	if value, _ := quality[0].Value.AsFloat64(); value != 25 || quality[0].State != types.AtInterpolated {
+		t.Fatalf("cross-day quality point = %+v, want interpolated 25", quality[0])
+	}
+	if quality[0].Quality != 0xA3 {
+		t.Fatalf("cross-day interpolated quality = 0x%02x, want 0xa3", quality[0].Quality)
 	}
 }

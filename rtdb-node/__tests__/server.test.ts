@@ -605,6 +605,24 @@ describe('server: 查询四原语', () => {
         mode: 'nearest',
       });
       assert.equal(badMode.status, 400);
+      assert.equal((await readErrorBody(badMode)).error, ERROR_CODE.InvalidPoint);
+
+      const emptyMode = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        metricName: 'atm',
+        timestamps: [BASE],
+        mode: '',
+      });
+      assert.equal(emptyMode.status, 400);
+      assert.equal((await readErrorBody(emptyMode)).error, ERROR_CODE.InvalidPoint);
+
+      const emptyTimestamps = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        metricName: 'atm',
+        timestamps: [],
+      });
+      assert.equal(emptyTimestamps.status, 400);
+      assert.equal((await readErrorBody(emptyTimestamps)).error, ERROR_CODE.InvalidPoint);
 
       const badTimestamps = await postJson(baseUrl, '/api/v1/query/at', {
         db: 'query',
@@ -612,6 +630,108 @@ describe('server: 查询四原语', () => {
         timestamps: 'nope',
       });
       assert.equal(badTimestamps.status, 400);
+      assert.equal((await readErrorBody(badTimestamps)).error, ERROR_CODE.InvalidPoint);
+
+      const missingTimestamps = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        metricName: 'atm',
+      });
+      assert.equal(missingTimestamps.status, 400);
+      assert.equal((await readErrorBody(missingTimestamps)).error, ERROR_CODE.InvalidPoint);
+
+      const tooManyTimestamps = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        metricName: 'atm',
+        timestamps: Array.from({ length: 10_001 }, (_, index) => BASE + index),
+      });
+      assert.equal(tooManyTimestamps.status, 400);
+      assert.equal((await readErrorBody(tooManyTimestamps)).error, ERROR_CODE.InvalidPoint);
+
+      const missingDatabase = await postJson(baseUrl, '/api/v1/query/at', {
+        metricName: 'atm',
+        timestamps: [BASE],
+      });
+      assert.equal(missingDatabase.status, 400);
+      assert.equal((await readErrorBody(missingDatabase)).error, ERROR_CODE.InvalidPoint);
+
+      const missingMetric = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        timestamps: [BASE],
+      });
+      assert.equal(missingMetric.status, 400);
+      assert.equal((await readErrorBody(missingMetric)).error, ERROR_CODE.BadMetricName);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('query/at across local midnight: vt=2 i64 half-away-from-zero and quality propagation', async () => {
+    const { server, baseUrl } = await startTestServer();
+    try {
+      const day1Late = new Date(2026, 0, 10, 23, 0, 0).getTime();
+      const day2Midnight = new Date(2026, 0, 11, 0, 0, 0).getTime();
+      const day2One = new Date(2026, 0, 11, 1, 0, 0).getTime();
+      const day3One = new Date(2026, 0, 12, 1, 0, 0).getTime();
+
+      const write = await postJson(baseUrl, '/api/v1/write?db=query', [
+        { metricName: 'xday.f64', t: day1Late, v: 10 },
+        { metricName: 'xday.f64', t: day2One, v: 40 },
+        { metricName: 'xday.f64', t: day3One, v: 100 },
+        { metricName: 'xday.i64', t: day1Late, v: '-2', vt: 2 },
+        { metricName: 'xday.i64', t: day2One, v: '-1', vt: 2 },
+        { metricName: 'xday.q', t: day1Late, v: 10 },
+        { metricName: 'xday.q', t: day2One, v: 40, quality: 0x83 },
+      ]);
+      assert.equal(write.status, 200);
+
+      const response = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        metricName: 'xday.f64',
+        timestamps: [day2Midnight, day3One],
+        mode: 'linear',
+      });
+      assert.equal(response.status, 200);
+      const body = (await response.json()) as {
+        points: { t: number; v: unknown; vt: number; q?: number; state: string }[];
+      };
+      assert.deepEqual(
+        body.points.map((point) => [point.state, point.v, point.vt, point.q]),
+        [
+          ['interpolated', 25, 1, 0x20],
+          ['exact', 100, 1, undefined],
+        ],
+      );
+
+      const i64Response = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        metricName: 'xday.i64',
+        timestamps: [day2Midnight],
+        mode: 'linear',
+      });
+      assert.equal(i64Response.status, 200);
+      const i64Body = (await i64Response.json()) as {
+        points: { v: unknown; vt: number; q?: number; state: string }[];
+      };
+      assert.deepEqual(
+        [i64Body.points[0].state, i64Body.points[0].v, i64Body.points[0].vt, i64Body.points[0].q],
+        ['interpolated', '-2', 2, 0x20],
+        '-1.5 rounds half away from zero to -2',
+      );
+
+      const qualityResponse = await postJson(baseUrl, '/api/v1/query/at', {
+        db: 'query',
+        metricName: 'xday.q',
+        timestamps: [day2Midnight],
+        mode: 'linear',
+      });
+      assert.equal(qualityResponse.status, 200);
+      const qualityBody = (await qualityResponse.json()) as {
+        points: { v: unknown; q?: number; state: string }[];
+      };
+      assert.deepEqual(
+        [qualityBody.points[0].state, qualityBody.points[0].v, qualityBody.points[0].q],
+        ['interpolated', 25, 0xa3],
+      );
     } finally {
       await server.stop();
     }

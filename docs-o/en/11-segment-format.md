@@ -59,16 +59,17 @@ Except for the ASCII magic, **every integer is little-endian (LE)**. Top to bott
 | ------ | ---- | ----- | ------- |
 | 0x00 | 8B | magic | ASCII `"SSRTDB01"` |
 | 0x08 | u16 | version | format version, currently `1`; mismatch throws `E_CORRUPT_SEGMENT` |
-| 0x0A | u16 | flags | bit0 `zlibBlock` = the segment contains a zlib-wrapped whole block; bit1 `hasBackfillBlock` is a reserved format bit, not set by the current write path |
+| 0x0A | u16 | flags | bit0 `zlibBlock` = the segment contains a zlib-wrapped whole block; bit1 `hasBackfillBlock` = the segment contains at least one backfill block (set by the write path when such a block is appended) |
 | 0x0C | u32 | date | `yyyyMMdd` |
 | 0x10 | i64 | createdAt | ms epoch |
 | 0x18 | 8B | reserved | 0 |
 
 Timing constraint for flags: the header is written once at **segment creation** (flags=0); after the
-write side appends a zlib-wrapped block it calls `setSegmentHeaderFlag`, which bitwise-ORs the flag
-into the **in-memory headerBytes and the on-disk u16 at 0x0A in sync** — the sync is mandatory
-because the Footer CRC computed at seal time covers the **in-memory headerBytes**; an inconsistency
-with the on-disk header would fail read-side verification.
+write side appends a zlib-wrapped block or a backfill block it calls `setSegmentHeaderFlag`, which
+bitwise-ORs the matching flag (`zlibBlock` / `hasBackfillBlock`) into the **in-memory headerBytes and
+the on-disk u16 at 0x0A in sync** — the sync is mandatory because the Footer CRC computed at seal time
+covers the **in-memory headerBytes**; an inconsistency with the on-disk header would fail read-side
+verification.
 
 ### 2.2 Block header (fixed 41B + metric bytes)
 
@@ -83,7 +84,7 @@ with the on-disk header would fail read-side verification.
 | tsRawLen | u32 | **on-disk** timestamp payload byte count (see below) |
 | valRawLen | u32 | **on-disk** value payload byte count (see below) |
 | tsMin / tsMax | i64×2 | ms timestamp range within the block |
-| flags | u16 | bit0 `backfill` is a reserved format bit, not set by the current write path; bit2 `qualityPresent` = a 1B-per-point quality array is appended at the block tail; bit3 `receivedTime` = a 16B server receive-time window is appended at the block tail |
+| flags | u16 | bit0 `backfill` = the block contains at least one backfill point (timestamp strictly earlier than the metric session's high-water mark when accepted); bit2 `qualityPresent` = a 1B-per-point quality array is appended at the block tail; bit3 `receivedTime` = a 16B server receive-time window is appended at the block tail |
 | reserved | u16 | 0 |
 | crc32 | u32 | covers the whole BlockData (including the quality array and the receive-time window tail, §4) |
 
@@ -206,7 +207,11 @@ One `append` call = one batch; the full pipeline:
    directory, so a cross-day block filed under its earliest timestamp would hide its newer points from
    a query on the later day. Out-of-order backfill (write now → backfill yesterday → write now again)
    therefore lands in two day directories, and late points for a historical day become a fresh capacity
-   segment there — sealed segments are never rewritten or re-sorted.
+   segment there — sealed segments are never rewritten or re-sorted. A point whose timestamp at
+   acceptance is strictly earlier than the metric session's high-water mark (the highest timestamp
+   accepted so far, including the WAL replay order) is a backfill point: a block containing one sets
+   the block `backfill` bit and its segment sets the header `hasBackfillBlock` bit; strictly ascending
+   writes leave both bits clear, so the byte layout and size are unchanged.
 10. **Append to segment**: a flush encodes all of its blocks first and then appends them with
     `appendBlock` (whole block bytes plus an index entry) **in ascending data-day order**. Around
     midnight one flush holds both the ending and the new day; appending metric by metric makes every
@@ -351,3 +356,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-12-12 | §7 startup recovery documents 64K-point chunked WAL replay in Go and Node, with a final buffer flush and adopted-batch completion before the listener opens; §9 implementation index lists both engine files | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §5 step 10 now encodes a whole flush first and appends in ascending data-day order, so a midnight boundary no longer leaves one single-block segment per metric; §6.2 adds the safe-point stall release (force-flush the blocking metrics after 12 fallback sweeps without progress) and §6.3 the monotonic-growth symptom | DeepSeek-V4.1-Flash |
 | 2026-12-16 | §6.2 refines safe-point stall release: only blocked metrics that are idle (unchanged buffer for 12 sweeps) or stay below `blockMinPoints` for 180 sweeps are force-flushed; still-growing metrics keep accumulating into normal blocks instead of being split into tiny blocks every minute | Tencent Hunyuan Hy |
+| 2026-12-17 | §2.1 / §2.2 `hasBackfillBlock` and `backfill` are no longer reserved: the write path classifies backfill points against the metric session high-water mark and sets the block/segment flag; §5 step 9 defines a backfill point; strictly ascending writes keep the layout unchanged | DeepSeek-V4.1-Flash |

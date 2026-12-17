@@ -96,10 +96,11 @@ for (const point of series.points) console.log(point.timestamp, point.value);
 // series.received：服务器接收时间窗口（{ min, max } 毫秒 epoch，块/批次粒度；旧服务端/旧块为缺省）
 
 // at —— 任意时刻批量取值（step=前值保持 / linear=线性插值；state 区分实测与推算）
+// 返回点：timestamp / value / state / quality（u8 质量位，Good 时缺省；interpolated 为 0x20 起）
 const atPoints = await client.queryAt('plant_a', 'station01.powerMeter.kwh', {
   timestamps: [startMs, startMs + 60_000], mode: 'linear',
 });
-for (const at of atPoints) console.log(at.timestamp, at.value, at.state);
+for (const at of atPoints) console.log(at.timestamp, at.value, at.state, at.quality);
 
 // last —— `before` 时刻或之前的最新点（省略 = 全局最新）
 const last = await client.queryLast('plant_a', 'station01.powerMeter.kwh', { before: endMs });
@@ -136,6 +137,10 @@ await client.backup('plant_a', '/mnt/backups/2026-09', { startDay: '2026-09-01',
 `StatusReport` 除了写入 / WAL / 缓存 / 查询统计外，还包含 `cpu`（`percent` 单核百分比、
 `systemPercent` 整机占比、`userMs` / `systemMs` 累计值）与 `memory`（`rssMb`、`heapTotalMb`、
 `heapUsedMb`、`externalMb`、`systemTotalMb`、`systemPercent`、`heapPercent`）。
+`StatusReport.write` 字段为 `pointsPerSec`、`buffered`、`duplicates`、`backfilled`、
+`qualityDropped`、`tagsIgnored`；`backfilled` 是本会话判定为乱序回补的接受点数（见
+[04 — HTTP API](./04-http-api.md) §8）。Python SDK 的 `status()` 直接返回原始 JSON `dict`，
+其中同样包含 `write.backfilled`。
 
 ### 1.6 用户与令牌（管理面）
 
@@ -313,3 +318,4 @@ except RtdbClientError as error:
 | 2026-10-18 | §1.4 补充 `quality` u8 质量位的收发与落盘策略说明；`StatusReport.write` 增加 `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；工作区源码导入示例改为相对 `rtdb-node/` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：Node SDK 留在 `rtdb-node/packages/client-node`，Python SDK 迁至仓库根 `demo/client-python`；SDK 目录表、源码导入示例与 `pip install` 路径同步 | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §1.4 `queryAt` 示例补充返回点的 `quality` 字段；§1.5 说明 `StatusReport.write` 字段清单并新增 `backfilled`（Python `status()` 同样包含） | DeepSeek-V4.1-Flash |

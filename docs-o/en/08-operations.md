@@ -243,6 +243,14 @@ disk view. `segments.bytesToday` is cached for at most 1 second and invalidated 
 flushes and retention/restore. The byte total may therefore lag by up to one second, but status scrapes
 no longer slow down linearly with the accumulated block count.
 
+`write.backfilled` (`rtdb_write_backfilled_total` on `/metrics`) counts accepted points classified as
+out-of-order backfill this session (at acceptance the timestamp is strictly earlier than the metric
+session's high-water mark, including backfill points replayed from the WAL at start-up); blocks and
+segments containing backfill points set the block `backfill` and segment-header `hasBackfillBlock`
+flags (see 11 §2.1 / §2.2). The process families `rtdb_process_cpu_*` / `rtdb_process_memory_*` are
+sampled by each runtime's own process and exposed identically through `/metrics` and
+`status.cpu` / `status.memory` on both Node and Go.
+
 Prometheus scrape example:
 
 ```yaml
@@ -388,3 +396,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-12-15 | §9 alert table adds the `wal.outstandingBatches` growth signal: the FIFO head can be pinned by an idle metric's small buffer (released automatically, see 11 §6.2) | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §9 alert table adds `disk.usedPercent` / `disk.state`; new §9.1 "Disk alerts and monitoring baselines" covers the `monitor` thresholds (70% / 80% defaults), the `wal.outstandingBatches` return-to-zero baseline, the `segments.bytesToday` write-volume baseline with the 2026-12-15 production snapshot, and a Prometheus alert rule example | DeepSeek-V4.1-Flash |
 | 2026-12-16 | §9 / §10 update the WAL backlog signal: an idle metric is force-released after 12 fallback sweeps, while a still-growing metric that never reaches `blockMinPoints` is force-released after at most 180 sweeps; both alert descriptions now match 11 §6.2 | Tencent Hunyuan Hy |
+| 2026-12-17 | §9 explains the `write.backfilled` / `rtdb_write_backfilled_total` backfill accounting and the block/segment flags; states that the process resource families are exposed identically by both Node and Go | DeepSeek-V4.1-Flash |

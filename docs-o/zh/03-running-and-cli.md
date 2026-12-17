@@ -167,16 +167,23 @@ memory.heapPercent: 45.39 %
 write.pointsPerSec: 51,230
 write.buffered: 0
 write.duplicates: 13
+write.backfilled: 0
 write.qualityDropped: 0
 write.tagsIgnored: 0
 wal.pendingBytes: 0 B
 wal.outstandingBatches: 0
 segments.openFiles: 3
 cache.blocks: 256
+disk.path: /home/ss-rtdb/rtdb-data
+disk.usedPercent: 78.8 %
+disk.state: warning
 ```
 
 `cpu.percent` 是**单核**百分比（多核满载可超过 100），`cpu.systemPercent` 是占整机 CPU 的比例；
 `memory.rssMb` 为常驻内存，`memory.systemPercent` = RSS / 主机总内存，`memory.heapPercent` = 堆已用 / 堆总量。
+`write.backfilled` 是本会话判定为乱序回补的接受点数（时间戳早于该指标会话高水位线，定义见
+[04 — HTTP API](./04-http-api.md) §8）。`disk.*` 是监控路径的容量状态，路径不可测时统一显示 `-`。
+Node 与 Go 两套 `rtdbctl` 的文本输出字段与顺序一致。
 
 `--json` 形式输出完整报告，还包括 `wal.pendingPoints`、`wal.lastFsyncMs`、
 `segments.bytesToday`、`cpu.userMs`/`cpu.systemMs`、`memory.heapTotalMb`/`systemTotalMb`、
@@ -378,3 +385,4 @@ systemctl start ss-rtdb
 | 2026-12-12 | 发布 zip 改用 Windows `tar.exe` 生成，条目使用 `/` 路径分隔符，避免 Linux 解压出反斜杠文件名 | Tencent Hunyuan Hy |
 | 2026-12-12 | 修正优雅退出：`SIGINT`/`SIGTERM` 关闭监听返回 wrapped `net.ErrClosed` 时按成功退出（原 systemd 会记为 failed） | DeepSeek-V4.1-Flash |
 | 2026-12-14 | §2 新增 `--restart` 两种模式：默认走内置安装器 `bin/lib/remote-install.sh`（停服→换 release→同步控制台→切软链→启动→版本校验，失败回滚，同名 tag 覆盖安装），设置 `RTDB_DEPLOY_RESTART_CMD` 时改用自定义命令；新增 `--install-root` / `RTDB_DEPLOY_INSTALL_ROOT` | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §2.4 `status` 输出新增 `write.backfilled` 与 `disk.*` 行并说明口径；Go `rtdbctl status` 文本输出补齐 `cpu.*` / `memory.*` / `segments.openFiles` / `cache.blocks`，与 Node 输出字段及顺序一致 | DeepSeek-V4.1-Flash |

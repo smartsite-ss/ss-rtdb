@@ -221,6 +221,12 @@ systemctl start ss-rtdb
 恢复后重建；`segments.bytesToday` 最多缓存 1 秒，并在写入、定时刷盘与保留 / 恢复时失效。
 因此 `segments.bytesToday` 可能有不超过 1 秒的滞后，但状态抓取不再随累计块数线性变慢。
 
+`write.backfilled`（`/metrics` 为 `rtdb_write_backfilled_total`）统计本会话判定为乱序回补的接受点数
+（接受时时间戳严格早于该指标会话高水位线，含启动时 WAL 重放的回补点）；含回补点的块与段分别置
+块头 `backfill` 与段头 `hasBackfillBlock` 标志（见 11 §2.1 / §2.2）。进程资源族
+`rtdb_process_cpu_*` / `rtdb_process_memory_*` 在 Node 与 Go 运行时均由各自进程采样后在 `/metrics`
+与 `status.cpu` / `status.memory` 中同口径暴露。
+
 Prometheus 抓取示例：
 
 ```yaml
@@ -364,3 +370,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-15 | §9 告警表补充 `wal.outstandingBatches` 单调增长这一判别：队首批次可能被停更指标的少量缓冲钉住（引擎自动解卡，见 11 §6.2） | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §9 告警表新增 `disk.usedPercent` / `disk.state`；新增 §9.1「磁盘告警与监控基线」：`monitor` 阈值（默认 70% / 80%）、`wal.outstandingBatches` 回落基线、`segments.bytesToday` 写入量基线与线上 2026-12-15 快照、Prometheus 告警规则示例 | DeepSeek-V4.1-Flash |
 | 2026-12-16 | §9 / §10 更新 WAL 积压判定：停更指标连续 12 次兜底 sweep 后强制解卡，仍在增长但长期达不到 `blockMinPoints` 的指标最多保留 180 次 sweep；两条告警说明与 11 §6.2 同步 | Tencent Hunyuan Hy |
+| 2026-12-17 | §9 说明 `write.backfilled` / `rtdb_write_backfilled_total` 的回补统计口径与块 / 段标志；明确进程资源指标族在 Node / Go 两侧同口径暴露 | DeepSeek-V4.1-Flash |

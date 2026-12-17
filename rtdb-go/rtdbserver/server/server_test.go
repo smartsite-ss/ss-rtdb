@@ -8,6 +8,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -832,5 +833,109 @@ func TestQueryAtPropagatesQuality(t *testing.T) {
 	exactBad := points[2].(map[string]any)
 	if exactBad["q"] != float64(64) {
 		t.Errorf("exact point q = %v, want 64", exactBad["q"])
+	}
+}
+
+func TestQueryAtCrossDayAndErrorCodes(t *testing.T) {
+	server, _ := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "writer", "writer-password")
+
+	day1Late := time.Date(2026, 1, 10, 23, 0, 0, 0, time.Local).UnixMilli()
+	day2Midnight := time.Date(2026, 1, 11, 0, 0, 0, 0, time.Local).UnixMilli()
+	day2One := time.Date(2026, 1, 11, 1, 0, 0, 0, time.Local).UnixMilli()
+	day3One := time.Date(2026, 1, 12, 1, 0, 0, 0, time.Local).UnixMilli()
+
+	writeBody := fmt.Sprintf(`[
+		{"metricName":"xday.f64","t":%d,"v":10},
+		{"metricName":"xday.f64","t":%d,"v":40},
+		{"metricName":"xday.f64","t":%d,"v":100},
+		{"metricName":"xday.i64","t":%d,"v":"-2","vt":2},
+		{"metricName":"xday.i64","t":%d,"v":"-1","vt":2},
+		{"metricName":"xday.q","t":%d,"v":10},
+		{"metricName":"xday.q","t":%d,"v":40,"quality":131}
+	]`, day1Late, day2One, day3One, day1Late, day2One, day1Late, day2One)
+	if status, payload := doJSON(t, "POST", server.URL+"/api/v1/write?db=plant_a", token, writeBody); status != 200 {
+		t.Fatalf("write cross-day points = %d %v", status, payload)
+	}
+
+	atBody := fmt.Sprintf(`{"db":"plant_a","metricName":"xday.f64","timestamps":[%d,%d],"mode":"linear"}`,
+		day2Midnight, day3One)
+	status, payload := doJSON(t, "POST", server.URL+"/api/v1/query/at", token, atBody)
+	if status != 200 {
+		t.Fatalf("query/at f64 = %d %v", status, payload)
+	}
+	points := payload["points"].([]any)
+	interpolated := points[0].(map[string]any)
+	if interpolated["state"] != "interpolated" || interpolated["v"] != float64(25) ||
+		interpolated["vt"] != float64(1) || interpolated["q"] != float64(0x20) {
+		t.Errorf("cross-day f64 interpolated = %v", interpolated)
+	}
+	exact := points[1].(map[string]any)
+	if _, present := exact["q"]; present {
+		t.Errorf("good exact point must omit q: %v", exact)
+	}
+
+	i64Body := fmt.Sprintf(`{"db":"plant_a","metricName":"xday.i64","timestamps":[%d],"mode":"linear"}`, day2Midnight)
+	status, payload = doJSON(t, "POST", server.URL+"/api/v1/query/at", token, i64Body)
+	if status != 200 {
+		t.Fatalf("query/at i64 = %d %v", status, payload)
+	}
+	i64Point := payload["points"].([]any)[0].(map[string]any)
+	if i64Point["state"] != "interpolated" || i64Point["v"] != "-2" ||
+		i64Point["vt"] != float64(2) || i64Point["q"] != float64(0x20) {
+		t.Errorf("cross-day i64 interpolated = %v, want interpolated '-2' vt=2 q=32 (half away from zero)", i64Point)
+	}
+
+	qualityBody := fmt.Sprintf(`{"db":"plant_a","metricName":"xday.q","timestamps":[%d],"mode":"linear"}`, day2Midnight)
+	status, payload = doJSON(t, "POST", server.URL+"/api/v1/query/at", token, qualityBody)
+	if status != 200 {
+		t.Fatalf("query/at quality = %d %v", status, payload)
+	}
+	qualityPoint := payload["points"].([]any)[0].(map[string]any)
+	if qualityPoint["state"] != "interpolated" || qualityPoint["v"] != float64(25) || qualityPoint["q"] != float64(0xa3) {
+		t.Errorf("cross-day quality point = %v, want interpolated 25 q=0xa3", qualityPoint)
+	}
+
+	tooManyTimestamps := `{"db":"plant_a","metricName":"xday.f64","timestamps":[` +
+		strings.Repeat("100,", 10000) + `100]}`
+	errorCases := []struct {
+		name   string
+		path   string
+		body   string
+		status int
+		code   string
+	}{
+		{"missing timestamps", "/api/v1/query/at", `{"db":"plant_a","metricName":"xday.f64"}`, 400, "E_INVALID_POINT"},
+		{"empty timestamps", "/api/v1/query/at", `{"db":"plant_a","metricName":"xday.f64","timestamps":[]}`, 400, "E_INVALID_POINT"},
+		{"timestamps wrong type", "/api/v1/query/at", `{"db":"plant_a","metricName":"xday.f64","timestamps":"nope"}`, 400, "E_INVALID_POINT"},
+		{"timestamps non-integer", "/api/v1/query/at", `{"db":"plant_a","metricName":"xday.f64","timestamps":[1.5]}`, 400, "E_INVALID_POINT"},
+		{"too many timestamps", "/api/v1/query/at", tooManyTimestamps, 400, "E_INVALID_POINT"},
+		{"invalid mode", "/api/v1/query/at", fmt.Sprintf(`{"db":"plant_a","metricName":"xday.f64","timestamps":[%d],"mode":"nearest"}`, day2Midnight), 400, "E_INVALID_POINT"},
+		{"empty mode", "/api/v1/query/at", fmt.Sprintf(`{"db":"plant_a","metricName":"xday.f64","timestamps":[%d],"mode":""}`, day2Midnight), 400, "E_INVALID_POINT"},
+		{"missing db at", "/api/v1/query/at", `{"metricName":"xday.f64","timestamps":[100]}`, 400, "E_INVALID_POINT"},
+		{"missing metric at", "/api/v1/query/at", `{"db":"plant_a","timestamps":[100]}`, 400, "E_BAD_METRIC_NAME"},
+		{"missing db range", "/api/v1/query/range", `{"metricName":"xday.f64","start":0,"end":10}`, 400, "E_INVALID_POINT"},
+		{"missing metric range", "/api/v1/query/range", `{"db":"plant_a","start":0,"end":10}`, 400, "E_BAD_METRIC_NAME"},
+		{"last-batch empty names", "/api/v1/query/last-batch", `{"db":"plant_a","metricNames":[]}`, 400, "E_INVALID_POINT"},
+		{"last-batch missing db", "/api/v1/query/last-batch", `{"metricNames":["xday.f64"]}`, 400, "E_INVALID_POINT"},
+	}
+	for _, testCase := range errorCases {
+		status, payload := doJSON(t, "POST", server.URL+testCase.path, token, testCase.body)
+		if status != testCase.status || payload["error"] != testCase.code {
+			t.Errorf("%s = %d %v, want %d %s", testCase.name, status, payload, testCase.status, testCase.code)
+		}
+	}
+
+	names := make([]string, 1001)
+	for index := range names {
+		names[index] = fmt.Sprintf("m%d", index)
+	}
+	tooManyBody, err := json.Marshal(map[string]any{"db": "plant_a", "metricNames": names})
+	if err != nil {
+		t.Fatalf("marshal last-batch body: %v", err)
+	}
+	status, payload = doJSON(t, "POST", server.URL+"/api/v1/query/last-batch", token, string(tooManyBody))
+	if status != 413 || payload["error"] != "E_BATCH_TOO_LARGE" {
+		t.Errorf("last-batch too many = %d %v, want 413 E_BATCH_TOO_LARGE", status, payload)
 	}
 }

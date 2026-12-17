@@ -660,7 +660,7 @@ paths:
       summary: Point-in-time lookup with step or linear interpolation.
       responses:
         200:
-          description: "`{\"points\":[{\"t\":…,\"v\":…,\"vt\":…,\"state\":\"exact|interpolated|extrapolated|no-data\"}]}`."
+          description: "`{\"points\":[{\"t\":…,\"v\":…,\"vt\":…,\"q\":…,\"state\":\"exact|interpolated|extrapolated|no-data\"}]}`; `q` is the u8 quality flag and is omitted when Good (`0x00`)."
           content:
             application/json:
               schema:
@@ -700,7 +700,7 @@ paths:
                     type: integer
                 mode:
                   type: string
-                  description: "`step` (default, previous-value hold) or `linear` (f64/i64 only)."
+                  description: "`step` (default, previous-value hold) or `linear` (f64/i64 only; i64 rounds half away from zero)."
               required:
                 - db
                 - metricName

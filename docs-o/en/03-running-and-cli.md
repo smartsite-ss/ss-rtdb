@@ -172,17 +172,25 @@ memory.heapPercent: 45.39 %
 write.pointsPerSec: 51,230
 write.buffered: 0
 write.duplicates: 13
+write.backfilled: 0
 write.qualityDropped: 0
 write.tagsIgnored: 0
 wal.pendingBytes: 0 B
 wal.outstandingBatches: 0
 segments.openFiles: 3
 cache.blocks: 256
+disk.path: /home/ss-rtdb/rtdb-data
+disk.usedPercent: 78.8 %
+disk.state: warning
 ```
 
 `cpu.percent` is in **percent of one core** (a multi-core saturation can exceed 100) and
 `cpu.systemPercent` is the share of the whole machine; `memory.rssMb` is resident memory,
 `memory.systemPercent` = RSS / host total memory, and `memory.heapPercent` = heap used / heap total.
+`write.backfilled` counts accepted points classified as out-of-order backfill this session (timestamp
+earlier than the metric session's high-water mark; see [04 — HTTP API](./04-http-api.md) §8).
+`disk.*` report the monitored path's capacity state and render `-` when the path is unmeasurable.
+The Node and Go `rtdbctl` binaries emit the same text fields in the same order.
 
 The `--json` form emits the full report, including `wal.pendingPoints`, `wal.lastFsyncMs`,
 `segments.bytesToday`, `cpu.userMs`/`cpu.systemMs`, `memory.heapTotalMb`/`systemTotalMb`,
@@ -393,3 +401,4 @@ systemctl start ss-rtdb
 | 2026-12-12 | Release zips are now written by Windows `tar.exe` with forward-slash entries, so Linux extraction keeps valid relative paths | Tencent Hunyuan Hy |
 | 2026-12-12 | Graceful `SIGINT`/`SIGTERM` shutdown now exits 0 when closing the listener returns a wrapped `net.ErrClosed` (previously systemd recorded the stop as failed) | DeepSeek-V4.1-Flash |
 | 2026-12-14 | §2 documents the two `--restart` modes: the built-in installer `bin/lib/remote-install.sh` (stop → swap release → sync console → flip symlink → start → version check, with rollback and in-place overwrite for the same tag) and the `RTDB_DEPLOY_RESTART_CMD` override; adds `--install-root` / `RTDB_DEPLOY_INSTALL_ROOT` | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §2.4 `status` output adds `write.backfilled` and the `disk.*` lines with their definitions; the Go `rtdbctl status` text output now includes `cpu.*` / `memory.*` / `segments.openFiles` / `cache.blocks`, matching the Node output fields and order | DeepSeek-V4.1-Flash |

@@ -1111,8 +1111,17 @@ describe('引擎: queryAt 插值取值', () => {
       assert.equal(results[0].value, 10n);
       assert.equal(typeof results[0].value, 'bigint');
       assert.equal(results[1].state, 'interpolated');
-      assert.equal(results[1].value, 12n, '10 + 3×0.5 = 11.5 → 四舍五入 12');
+      assert.equal(results[1].value, 12n, '10 + 3×0.5 = 11.5 → half away from zero 12');
       assert.equal(typeof results[1].value, 'bigint');
+
+      await engine.writeBatch('db', pointsFrom('m.i64neg', [-2n, -1n], DAY_BASE));
+      const negative = await engine.queryAt('db', 'm.i64neg', {
+        timestamps: [DAY_BASE + 500],
+        mode: 'linear',
+      });
+      assert.equal(negative[0].state, 'interpolated');
+      assert.equal(negative[0].value, -2n, '-1.5 must round half away from zero to -2 (matches Go)');
+      assert.equal(typeof negative[0].value, 'bigint');
     } finally {
       await engine.close();
     }
