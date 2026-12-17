@@ -329,9 +329,11 @@ OpenSSH，不会打印，也不会写入私有配置以外的位置。该目录�
   `sh remote-install.sh <zip> <install-root>`。安装器依次：停服务（systemd 单元，缺省 `ss-rtdb`，
   无该单元时退回 `pkill`）→ 解包到 `<install-root>/releases/<version>`（`<version>` 取自包内
   `VERSION.json`）→ 备份并同步 `<install-root>/admin/dist` → 切换 `<install-root>/current` 软链 →
-  启动 → 轮询 `/api/v1/status`，直到 `build.version` 等于新版本。**同名 tag 重发即覆盖安装**：
+  启动 → 轮询 `/api/v1/status`，直到 `build.version` 等于新版本（默认最长等 180 秒，可用环境变量
+  `RTDB_WAIT` 调整；大库启动需恢复段与重放 WAL，常见 30–60 秒）。**同名 tag 重发即覆盖安装**：
   替换 release 目录前先停服务，因此不会触发 `ETXTBSY`（运行中的二进制被覆写）；版本校验失败会
-  自动回滚到切换前的 release 并重新启动。旧 release 目录保留，可直接 `ln -sfn` 回切。安装根目录
+  先停掉仍在启动的新实例，再自动回滚到切换前的 release 并重新启动（避免旧软链下残留新进程）。
+  旧 release 目录保留，可直接 `ln -sfn` 回切。安装根目录
   缺省 `/home/ss-rtdb`，可用 `--install-root=<dir>`、`RTDB_DEPLOY_INSTALL_ROOT` 或私有配置的
   `deploy.installRoot` 指定；安装器从不触碰 `conf/` 与 `rtdb-data/`。
 - **自定义命令**：设置了 `RTDB_DEPLOY_RESTART_CMD` 时改为执行该命令，适用于不使用
@@ -386,3 +388,4 @@ systemctl start ss-rtdb
 | 2026-12-12 | 修正优雅退出：`SIGINT`/`SIGTERM` 关闭监听返回 wrapped `net.ErrClosed` 时按成功退出（原 systemd 会记为 failed） | DeepSeek-V4.1-Flash |
 | 2026-12-14 | §2 新增 `--restart` 两种模式：默认走内置安装器 `bin/lib/remote-install.sh`（停服→换 release→同步控制台→切软链→启动→版本校验，失败回滚，同名 tag 覆盖安装），设置 `RTDB_DEPLOY_RESTART_CMD` 时改用自定义命令；新增 `--install-root` / `RTDB_DEPLOY_INSTALL_ROOT` | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §2.4 `status` 输出新增 `write.backfilled` 与 `disk.*` 行并说明口径；Go `rtdbctl status` 文本输出补齐 `cpu.*` / `memory.*` / `segments.openFiles` / `cache.blocks`，与 Node 输出字段及顺序一致 | DeepSeek-V4.1-Flash |
+| 2026-12-17 | §2 `--restart` 内置安装器：版本校验等待默认值由 30 秒改为 180 秒（`RTDB_WAIT` 可调，覆盖大库启动 30–60 秒场景）；回滚前先停止仍在启动的新实例再切回旧 release，避免旧软链下残留新进程 | DeepSeek-V4.1-Flash |

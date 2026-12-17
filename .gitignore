@@ -27,6 +27,9 @@ bin/.sea-tools/
 bin/*.token
 bin/*.log
 
+# 本地上传脚本不入库
+bin/upload-rtdb.bat
+
 # Python SDK artifacts (demo/client-python)
 __pycache__/
 *.pyc

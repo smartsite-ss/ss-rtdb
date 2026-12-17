@@ -27,7 +27,8 @@
 #  Environment:
 #    RTDB_UNIT   systemd unit name (default: ss-rtdb)
 #    RTDB_PORT   health-check port (default: conf/rtdb-server.json port, else 6180)
-#    RTDB_WAIT   seconds to wait for the new version (default: 30)
+#    RTDB_WAIT   seconds to wait for the new version (default: 180; large data roots
+#                need 30-60 s or more to replay recovery/WAL before the port opens)
 #
 #  Exit codes: 0 = installed and verified, 1 = install or verification failed (rolled back),
 #              2 = usage error or missing prerequisites.
@@ -38,7 +39,7 @@ set -eu
 ZIP=${1:-}
 ROOT=${2:-/home/ss-rtdb}
 UNIT=${RTDB_UNIT:-ss-rtdb}
-WAIT=${RTDB_WAIT:-30}
+WAIT=${RTDB_WAIT:-180}
 
 if [ -z "$ZIP" ]; then
     echo "[ERROR] usage: sh remote-install.sh <package.zip> [install-root]" >&2
@@ -157,6 +158,14 @@ done
 
 if [ "$VERIFIED" != "1" ]; then
     echo "[ERROR] $TAG did not answer on port $PORT within ${WAIT}s - rolling back" >&2
+    # Stop the instance first: a slow start may still be replaying the data root and would
+    # otherwise keep running the new binary after the symlink has been rolled back.
+    if [ "$HAVE_SYSTEMD" = "1" ]; then
+        systemctl stop "$UNIT" || true
+    else
+        pkill -f "rtdbctl serve" 2>/dev/null || true
+        pkill -f "packages/server/src/main.ts" 2>/dev/null || true
+    fi
     if [ -n "$PREVIOUS" ]; then
         ln -sfn "$PREVIOUS" "$ROOT/current"
     fi
@@ -164,8 +173,12 @@ if [ "$VERIFIED" != "1" ]; then
     if [ -d "$RELEASE.old" ]; then
         mv "$RELEASE.old" "$RELEASE"
     fi
-    if [ "$HAVE_SYSTEMD" = "1" ]; then
-        systemctl start "$UNIT" || true
+    if [ -n "$PREVIOUS" ]; then
+        if [ "$HAVE_SYSTEMD" = "1" ]; then
+            systemctl start "$UNIT" || true
+        else
+            ( cd "$ROOT" && nohup "$ROOT/current/start.sh" >>/tmp/rtdb-install.log 2>&1 & )
+        fi
     fi
     exit 1
 fi
