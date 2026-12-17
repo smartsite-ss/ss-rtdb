@@ -16,6 +16,9 @@ rtdb_write_buffered_points 7
 # HELP rtdb_write_duplicate_points_total Duplicate points silently discarded this session.
 # TYPE rtdb_write_duplicate_points_total counter
 rtdb_write_duplicate_points_total 5
+# HELP rtdb_write_backfilled_total Points accepted as out-of-order backfill this session (timestamp earlier than the metric's high-water mark).
+# TYPE rtdb_write_backfilled_total counter
+rtdb_write_backfilled_total 3
 # HELP rtdb_write_quality_dropped_total Points discarded by the quality store policy this session (quality.onReject=drop).
 # TYPE rtdb_write_quality_dropped_total counter
 rtdb_write_quality_dropped_total 2

@@ -434,6 +434,47 @@ describe('引擎: WAL 批次与安全点', () => {
     }
   });
 
+  it('counts accepted out-of-order points in stats.write.backfilledPoints (live and WAL replay)', async () => {
+    const dataDir = createDataDir();
+    const database = 'backfilldb';
+    const engine = await openEngine(dataDir, { flushIntervalMs: 60_000 });
+    try {
+      await engine.writeBatch(database, pointsFrom('bf.metric', [1, 2], DAY_BASE));
+      const initialStats = await engine.stats();
+      assert.equal(initialStats.write.backfilledPoints, 0, 'fresh points must not be counted as backfilled');
+
+      const result = await engine.writeBatch(database, [
+        { metricName: 'bf.metric', timestamp: DAY_BASE + 500, value: 1.5 },
+        { metricName: 'bf.metric', timestamp: DAY_BASE + 3000, value: 3 },
+      ]);
+      assert.equal(result.accepted, 2);
+      const afterBackfill = await engine.stats();
+      assert.equal(afterBackfill.write.backfilledPoints, 1, 'only the earlier point is a backfill');
+    } finally {
+      await engine.close();
+    }
+
+    // Direct WAL append simulates a crash window replayed at open(): out-of-order points still count.
+    const replayDir = createDataDir();
+    const replayDatabase = 'replaydb';
+    const store = new SegmentStore({ dataDir: replayDir });
+    const wal = new WriteAheadLog({ store, database: replayDatabase });
+    wal.append([
+      { metricName: 'bf.replay', timestamp: DAY_BASE + 1000, value: 1 },
+      { metricName: 'bf.replay', timestamp: DAY_BASE, value: 2 },
+      { metricName: 'bf.replay', timestamp: DAY_BASE + 2000, value: 3 },
+    ]);
+    wal.close();
+
+    const reopened = await openEngine(replayDir);
+    try {
+      const stats = await reopened.stats();
+      assert.equal(stats.write.backfilledPoints, 1, 'replayed out-of-order points must be counted');
+    } finally {
+      await reopened.close();
+    }
+  });
+
   it('replays a large crash window in bounded chunks and advances the safe point', async () => {
     const dataDir = createDataDir();
     const database = 'chunkdb';

@@ -438,6 +438,7 @@ type StatusReport struct {
 		PointsPerSec   float64
 		Buffered       int64
 		Duplicates     int64
+		Backfilled     int64
 		QualityDropped int64
 		TagsIgnored    int64
 	}
@@ -528,6 +529,7 @@ func (c *Client) Status(ctx context.Context) (StatusReport, error) {
 		report.Write.PointsPerSec, _ = numberToFloat(write["pointsPerSec"])
 		report.Write.Buffered, _ = numberToInt64(write["buffered"], "write.buffered")
 		report.Write.Duplicates, _ = numberToInt64(write["duplicates"], "write.duplicates")
+		report.Write.Backfilled, _ = numberToInt64(write["backfilled"], "write.backfilled")
 		report.Write.QualityDropped, _ = numberToInt64(write["qualityDropped"], "write.qualityDropped")
 		report.Write.TagsIgnored, _ = numberToInt64(write["tagsIgnored"], "write.tagsIgnored")
 	}

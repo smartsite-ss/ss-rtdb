@@ -58,6 +58,7 @@ type JsonAtPoint struct {
 	T     int64  `json:"t"`
 	V     any    `json:"v"` // null = no-data
 	Vt    uint8  `json:"vt"`
+	Q     *uint8 `json:"q,omitempty"`
 	State string `json:"state"`
 }
 
@@ -93,12 +94,15 @@ func EncodeValue(value types.Value) (any, uint8) {
 // EncodePoint maps a core point to the wire shape; quality 0 (= Good) omits `q`.
 func EncodePoint(point types.Point) JsonPoint {
 	value, marker := EncodeValue(point.Value)
-	jsonPoint := JsonPoint{T: point.Timestamp, V: value, Vt: marker}
-	if point.Quality != 0 {
-		quality := point.Quality
-		jsonPoint.Q = &quality
+	return JsonPoint{T: point.Timestamp, V: value, Vt: marker, Q: encodeQuality(point.Quality)}
+}
+
+// encodeQuality omits quality 0 (= Good) so the wire only carries non-zero flags.
+func encodeQuality(quality uint8) *uint8 {
+	if quality == 0 {
+		return nil
 	}
-	return jsonPoint
+	return &quality
 }
 
 // EncodeSeries maps a range result to the wire shape.
@@ -145,6 +149,7 @@ func EncodeAtPoints(points []types.AtPoint) []JsonAtPoint {
 			T:     point.Timestamp,
 			V:     value,
 			Vt:    marker,
+			Q:     encodeQuality(point.Quality),
 			State: string(point.State),
 		})
 	}

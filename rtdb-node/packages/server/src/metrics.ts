@@ -82,6 +82,7 @@ export function encodePrometheusMetrics(input: PrometheusMetricsInput): string {
   appendFamily(lines, 'rtdb_write_points_per_second', [{ value: stats.write.pointsPerSec }]);
   appendFamily(lines, 'rtdb_write_buffered_points', [{ value: stats.write.bufferedPoints }]);
   appendFamily(lines, 'rtdb_write_duplicate_points_total', [{ value: stats.write.duplicatePoints }]);
+  appendFamily(lines, 'rtdb_write_backfilled_total', [{ value: stats.write.backfilledPoints }]);
   appendFamily(lines, 'rtdb_write_quality_dropped_total', [{ value: stats.write.qualityDropped }]);
   appendFamily(lines, 'rtdb_write_tags_ignored_total', [{ value: tagsIgnored }]);
 

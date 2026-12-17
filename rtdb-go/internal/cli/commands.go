@@ -238,6 +238,7 @@ func statusCommand(environment *Environment) (int, error) {
 		{"write.pointsPerSec", fmt.Sprintf("%v", report.Write.PointsPerSec)},
 		{"write.buffered", formatNumber(report.Write.Buffered)},
 		{"write.duplicates", formatNumber(report.Write.Duplicates)},
+		{"write.backfilled", formatNumber(report.Write.Backfilled)},
 		{"write.qualityDropped", formatNumber(report.Write.QualityDropped)},
 		{"write.tagsIgnored", formatNumber(report.Write.TagsIgnored)},
 		{"wal.pendingBytes", formatBytes(report.Wal.PendingBytes)},

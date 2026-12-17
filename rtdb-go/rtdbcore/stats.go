@@ -80,11 +80,12 @@ type EngineStats struct {
 
 // WriteStats groups the write-path counters.
 type WriteStats struct {
-	AcceptedPoints  int64
-	BufferedPoints  int64
-	DuplicatePoints int64
-	QualityDropped  int64
-	PointsPerSecond float64
+	AcceptedPoints   int64
+	BufferedPoints   int64
+	DuplicatePoints  int64
+	BackfilledPoints int64
+	QualityDropped   int64
+	PointsPerSecond  float64
 }
 
 // WALStats groups the write-ahead-log counters.
@@ -258,6 +259,7 @@ func (e *Engine) Stats(ctx context.Context) (EngineStats, error) {
 	var walPendingBytes int64
 	var outstandingBatches int
 	var walLastFsyncMs int64
+	var replayedBackfilled int64
 	for _, database := range databases {
 		metricNames, err := e.metricSnapshot(database)
 		if err != nil {
@@ -276,6 +278,7 @@ func (e *Engine) Stats(ctx context.Context) (EngineStats, error) {
 				metrics++
 			}
 			bufferedPoints += int64(context.writer.pendingPoints)
+			replayedBackfilled += context.backfilledPoints
 			walPendingBytes += context.wal.PendingBytes()
 			outstandingBatches += len(context.wal.OutstandingBatchIDs())
 			if fsyncMs := context.wal.LastFsyncMs(); fsyncMs > walLastFsyncMs {
@@ -305,11 +308,12 @@ func (e *Engine) Stats(ctx context.Context) (EngineStats, error) {
 
 	stats.Metrics = metrics
 	stats.Write = WriteStats{
-		AcceptedPoints:  e.acceptedPoints,
-		BufferedPoints:  bufferedPoints,
-		DuplicatePoints: e.duplicatePoints,
-		QualityDropped:  e.qualityDroppedPoints,
-		PointsPerSecond: e.sessionPointsPerSecond(),
+		AcceptedPoints:   e.acceptedPoints,
+		BufferedPoints:   bufferedPoints,
+		DuplicatePoints:  e.duplicatePoints,
+		BackfilledPoints: e.backfilledPoints + replayedBackfilled,
+		QualityDropped:   e.qualityDroppedPoints,
+		PointsPerSecond:  e.sessionPointsPerSecond(),
 	}
 	stats.WAL = WALStats{
 		PendingBytes:       walPendingBytes,

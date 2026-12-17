@@ -750,3 +750,87 @@ func TestWriteUsageStats(t *testing.T) {
 		t.Errorf("usage ledger missing lastDatabase=plant_a: %v", payload)
 	}
 }
+
+func TestUnknownMetricQueriesReturn404(t *testing.T) {
+	server, _ := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "writer", "writer-password")
+	if status, _ := doJSON(t, "POST", server.URL+"/api/v1/write?db=plant_a", token,
+		`[{"metricName":"temp","timestamp":100,"value":1.5}]`); status != 200 {
+		t.Fatalf("seed write = %d", status)
+	}
+
+	requests := []struct {
+		name string
+		path string
+		body string
+	}{
+		{"range", "/api/v1/query/range", `{"db":"plant_a","metricName":"ghost","start":0,"end":1000}`},
+		{"count", "/api/v1/query/count", `{"db":"plant_a","metricName":"ghost","start":0,"end":1000}`},
+		{"last", "/api/v1/query/last", `{"db":"plant_a","metricName":"ghost"}`},
+		{"at", "/api/v1/query/at", `{"db":"plant_a","metricName":"ghost","timestamps":[100]}`},
+		{"aggregate", "/api/v1/query/aggregate", `{"db":"plant_a","metricName":"ghost","start":0,"end":1000,"type":"avg","windowMs":500}`},
+	}
+	for _, request := range requests {
+		status, payload := doJSON(t, "POST", server.URL+request.path, token, request.body)
+		if status != 404 || payload["error"] != "E_METRIC_NOT_FOUND" {
+			t.Errorf("%s unknown metric = %d %v, want 404 E_METRIC_NOT_FOUND", request.name, status, payload)
+		}
+	}
+
+	// last-batch keeps its own contract: unknown metric names resolve to null instead of failing the page.
+	status, payload := doJSON(t, "POST", server.URL+"/api/v1/query/last-batch", token,
+		`{"db":"plant_a","metricNames":["ghost"]}`)
+	if status != 200 {
+		t.Fatalf("last-batch unknown metric = %d %v", status, payload)
+	}
+	points := payload["points"].([]any)
+	if len(points) != 1 || points[0].(map[string]any)["point"] != nil {
+		t.Errorf("last-batch unknown metric point = %v, want null", points)
+	}
+
+	// Unknown database: 404 E_DB_NOT_FOUND and no directory is created by the read path.
+	status, payload = doJSON(t, "POST", server.URL+"/api/v1/query/range", token,
+		`{"db":"missing_db","metricName":"temp","start":0,"end":1000}`)
+	if status != 404 || payload["error"] != "E_DB_NOT_FOUND" {
+		t.Errorf("unknown database = %d %v, want 404 E_DB_NOT_FOUND", status, payload)
+	}
+	status, payload = doJSON(t, "GET", server.URL+"/api/v1/databases", token, "")
+	if status != 200 {
+		t.Fatalf("databases = %d", status)
+	}
+	if databases := payload["databases"].([]any); len(databases) != 1 || databases[0] != "plant_a" {
+		t.Errorf("databases after unknown-db query = %v, want [plant_a]", databases)
+	}
+}
+
+func TestQueryAtPropagatesQuality(t *testing.T) {
+	server, _ := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "writer", "writer-password")
+	// Left point Good (q omitted), right point carries quality 0x40.
+	if status, payload := doJSON(t, "POST", server.URL+"/api/v1/write?db=plant_a", token,
+		`[{"metricName":"q","timestamp":1000,"value":0},{"metricName":"q","timestamp":2000,"value":10,"quality":64}]`); status != 200 {
+		t.Fatalf("write = %d %v", status, payload)
+	}
+	status, payload := doJSON(t, "POST", server.URL+"/api/v1/query/at", token,
+		`{"db":"plant_a","metricName":"q","timestamps":[1000,1500,2000],"mode":"linear"}`)
+	if status != 200 {
+		t.Fatalf("at = %d %v", status, payload)
+	}
+	points := payload["points"].([]any)
+	if len(points) != 3 {
+		t.Fatalf("points = %v", points)
+	}
+	exactGood := points[0].(map[string]any)
+	if _, present := exactGood["q"]; present {
+		t.Errorf("good exact point must omit q: %v", exactGood)
+	}
+	interpolated := points[1].(map[string]any)
+	q, ok := interpolated["q"].(float64)
+	if !ok || int(q)&0x20 == 0 {
+		t.Errorf("interpolated point q = %v, want Interpolated source bit 0x20: %v", interpolated["q"], interpolated)
+	}
+	exactBad := points[2].(map[string]any)
+	if exactBad["q"] != float64(64) {
+		t.Errorf("exact point q = %v, want 64", exactBad["q"])
+	}
+}

@@ -169,6 +169,8 @@ export interface StatusReport {
     pointsPerSec: number;
     buffered: number;
     duplicates: number;
+    /** Points accepted as out-of-order backfill; 0 against older servers */
+    backfilled?: number;
     /** Points discarded by the quality store policy (`quality.onReject='drop'`); 0 against older servers */
     qualityDropped?: number;
     tagsIgnored: number;
@@ -465,6 +467,7 @@ export class RtdbClient {
         pointsPerSec: readIntegerField(write, 'pointsPerSec'),
         buffered: readIntegerField(write, 'buffered'),
         duplicates: readIntegerField(write, 'duplicates'),
+        backfilled: write.backfilled === undefined ? 0 : readIntegerField(write, 'backfilled'),
         qualityDropped: write.qualityDropped === undefined ? 0 : readIntegerField(write, 'qualityDropped'),
         tagsIgnored: readIntegerField(write, 'tagsIgnored'),
       },
@@ -902,7 +905,9 @@ function requireJsonAtPoint(value: unknown): JsonAtPoint {
   if (typeof record.state !== 'string') {
     throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/at point.state must be a string');
   }
-  return { t: timestamp, v: record.v as JsonAtPoint['v'], vt: marker as JsonAtPoint['vt'], state: record.state };
+  const point: JsonAtPoint = { t: timestamp, v: record.v as JsonAtPoint['v'], vt: marker as JsonAtPoint['vt'], state: record.state };
+  if (typeof record.q === 'number') point.q = record.q;
+  return point;
 }
 
 function requireJsonWindow(value: unknown): JsonWindow {

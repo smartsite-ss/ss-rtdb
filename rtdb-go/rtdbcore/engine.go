@@ -89,6 +89,7 @@ type Engine struct {
 	firstWriteEpochMs    int64
 	acceptedPoints       int64
 	duplicatePoints      int64
+	backfilledPoints     int64
 	qualityDroppedPoints int64
 }
 
@@ -111,6 +112,9 @@ type database struct {
 	// qualityStore is the per-database `quality.json` override; empty means inherit the global policy.
 	qualityStore       QualityStorePolicy
 	hasQualityOverride bool
+
+	// backfilledPoints counts out-of-order points accepted by the startup/WAL replay path of this database.
+	backfilledPoints int64
 
 	outstanding   []outstandingBatch
 	acceptedTotal map[string]int64
@@ -349,9 +353,11 @@ func (d *database) replay(entries []wal.Entry) error {
 		if _, _, err := d.writer.checkBatch(points); err != nil {
 			return err
 		}
-		if _, err := d.writer.append(points); err != nil {
+		_, backfilled, err := d.writer.append(points)
+		if err != nil {
 			return err
 		}
+		d.backfilledPoints += int64(backfilled)
 		d.recordMetrics(points)
 	}
 	if _, err := d.writer.flushAll(); err != nil {
@@ -508,13 +514,14 @@ func (e *Engine) WriteBatch(ctx context.Context, database string, points []types
 	if err != nil {
 		return WriteResult{}, err
 	}
-	accepted, err := context.writer.append(deduped)
+	accepted, backfilled, err := context.writer.append(deduped)
 	if err != nil {
 		return WriteResult{}, err
 	}
 	context.recordBatch(receipt.BatchID, deduped)
 	context.recordMetrics(deduped)
 	e.acceptedPoints += int64(accepted)
+	e.backfilledPoints += int64(backfilled)
 	e.invalidateBytesTodayCache()
 	if e.firstWriteEpochMs == 0 {
 		e.firstWriteEpochMs = time.Now().UnixMilli()

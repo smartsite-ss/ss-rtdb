@@ -62,7 +62,7 @@
     "write": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["pointsPerSec", "buffered", "duplicates", "qualityDropped", "tagsIgnored"],
+      "required": ["pointsPerSec", "buffered", "duplicates", "backfilled", "qualityDropped", "tagsIgnored"],
       "properties": {
         "pointsPerSec": {
           "type": "number",
@@ -81,6 +81,12 @@
           "minimum": 0,
           "x-unit": "points",
           "description": "Points discarded as duplicates of an existing (metric, timestamp) this session."
+        },
+        "backfilled": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "points",
+          "description": "Points accepted as out-of-order backfill this session (timestamp earlier than the metric's high-water mark)."
         },
         "qualityDropped": {
           "type": "integer",

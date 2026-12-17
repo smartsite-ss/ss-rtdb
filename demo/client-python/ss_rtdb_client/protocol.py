@@ -113,6 +113,7 @@ class AtPoint:
     timestamp: int
     value: Optional[PointValue]
     state: str
+    quality: Optional[int] = None
 
 
 # ---------- internal numeric predicates ----------
@@ -339,5 +340,12 @@ def decode_at_points(records: Any) -> List[AtPoint]:
             if not _is_number(marker):
                 raise RtdbClientError(CLIENT_ERROR_CODE["Transport"], "query/at point.vt must carry a value type marker")
             value = decode_value(raw_value, int(marker))
-        decoded.append(AtPoint(timestamp=int(timestamp), value=value, state=str(state)))
+        decoded.append(
+            AtPoint(
+                timestamp=int(timestamp),
+                value=value,
+                state=str(state),
+                quality=int(record["q"]) if _is_number(record.get("q")) else None,
+            )
+        )
     return decoded

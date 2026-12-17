@@ -87,6 +87,8 @@ export interface ClientAtPoint {
   value: PointValue | null;
   /** `exact` = a real stored point; `interpolated`/`extrapolated` = computed (linear only); `no-data` */
   state: AtPointState;
+  /** u8 quality flags; omitted when Good (0x00) */
+  quality?: number;
 }
 
 /* ---------- Wire shapes (server response fragments) ---------- */
@@ -116,6 +118,7 @@ export interface JsonAtPoint {
   t: number;
   v: number | string | boolean | null;
   vt: ValueType;
+  q?: number;
   state: string;
 }
 
@@ -242,10 +245,12 @@ export function decodeAtPoints(records: readonly JsonAtPoint[]): ClientAtPoint[]
         `query/at point.state must be one of exact|interpolated|extrapolated|no-data: ${String(record.state)}`,
       );
     }
-    return {
+    const point: ClientAtPoint = {
       timestamp: record.t,
       value: record.v === null ? null : decodeValue(record.v, record.vt),
       state: record.state as AtPointState,
     };
+    if (typeof record.q === 'number') point.quality = record.q;
+    return point;
   });
 }

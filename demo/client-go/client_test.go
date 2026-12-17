@@ -380,7 +380,7 @@ func TestQueryAtDecodesRows(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"points":[` +
 			`{"t":1000,"v":"9","vt":2,"state":"exact"},` +
-			`{"t":1500,"v":2.25,"vt":1,"state":"interpolated"}` +
+			`{"t":1500,"v":2.25,"vt":1,"q":32,"state":"interpolated"}` +
 			`]}`))
 	}, Options{})
 
@@ -391,10 +391,10 @@ func TestQueryAtDecodesRows(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("rows: %+v", rows)
 	}
-	if rows[0].State != "exact" || rows[0].Value.(int64) != 9 {
+	if rows[0].State != "exact" || rows[0].Value.(int64) != 9 || rows[0].Quality != 0 {
 		t.Fatalf("row 0: %+v", rows[0])
 	}
-	if rows[1].State != "interpolated" || rows[1].Value != 2.25 {
+	if rows[1].State != "interpolated" || rows[1].Value != 2.25 || rows[1].Quality != 0x20 {
 		t.Fatalf("row 1: %+v", rows[1])
 	}
 }

@@ -38,6 +38,10 @@ type writer struct {
 	blocksSinceSync  int
 	committedBlocks  int64
 	latestSeenDay    uint32
+	// highWater tracks the highest accepted timestamp per metric (session-scoped). A point strictly
+	// earlier than this mark is a backfilled point: its block sets BlockFlagBackfill and the segment
+	// header sets SegmentFlagHasBackfillBlock.
+	highWater map[string]int64
 
 	// stagedBlocks and stagedTruncations hold one flush's encoded blocks and the buffer heads those
 	// blocks consume. A flush encodes first and appends afterwards in data-day order (see flushStaged).
@@ -71,6 +75,7 @@ type metricBuffer struct {
 	bools      []bool
 	strs       []string
 	qualities  []uint8
+	backfilled []bool
 	bytes      int64
 
 	receivedMin int64
@@ -90,6 +95,7 @@ func newWriter(database string, options Options, appender *store.Appender) *writ
 		buffers:           make(map[string]*metricBuffer),
 		lockedValueTypes:  make(map[string]types.ValueType),
 		appendedByMetric:  make(map[string]int64),
+		highWater:         make(map[string]int64),
 	}
 }
 
@@ -138,13 +144,14 @@ func (w *writer) checkBatch(points []types.WritePoint) (map[string]types.ValueTy
 
 // append buffers a validated batch and forms blocks for the metrics it touched. Validation and
 // backpressure run again so a direct call cannot skip them; a rejection leaves the buffer untouched.
-func (w *writer) append(points []types.WritePoint) (int, error) {
+// It returns the accepted point count and how many of those points were out-of-order backfill points.
+func (w *writer) append(points []types.WritePoint) (int, int, error) {
 	if len(points) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	batchTypes, _, err := w.checkBatch(points)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 
 	firstDay := format.DateNumberFromTimestamp(points[0].Timestamp)
@@ -152,7 +159,7 @@ func (w *writer) append(points []types.WritePoint) (int, error) {
 	if w.latestSeenDay != 0 && firstDay > w.latestSeenDay {
 		// Cross-day: the previous day's buffer must reach disk first so day directories stay intact.
 		if _, err := w.flushAllLocked(); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
 	if w.latestSeenDay == 0 || lastDay > w.latestSeenDay {
@@ -160,13 +167,22 @@ func (w *writer) append(points []types.WritePoint) (int, error) {
 	}
 
 	receivedAt := time.Now().UnixMilli()
+	backfilledCount := 0
 	for index := range points {
 		point := &points[index]
 		buffer, err := w.requireBuffer(point.Metric, batchTypes[point.Metric])
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		buffer.push(point, receivedAt)
+		highWater, seen := w.highWater[point.Metric]
+		backfilled := seen && point.Timestamp < highWater
+		if backfilled {
+			backfilledCount++
+		}
+		if !seen || point.Timestamp > highWater {
+			w.highWater[point.Metric] = point.Timestamp
+		}
+		buffer.push(point, receivedAt, backfilled)
 		w.pendingPoints++
 		w.pendingBytes += pointCostBytes(buffer.valueType, point.Value)
 	}
@@ -174,17 +190,17 @@ func (w *writer) append(points []types.WritePoint) (int, error) {
 		if buffer, ok := w.buffers[metric]; ok {
 			if err := w.drainBuffer(buffer, false); err != nil {
 				w.discardStaged()
-				return 0, err
+				return 0, 0, err
 			}
 		}
 	}
 	if err := w.flushStaged(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err := w.syncIfNeeded(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return len(points), nil
+	return len(points), backfilledCount, nil
 }
 
 // flushReady forms blocks for metrics that reached blockMinPoints (the periodic fallback trigger).
@@ -413,9 +429,13 @@ func (w *writer) stageBlock(buffer *metricBuffer, offset int, count int) (int64,
 	for _, indices := range groups {
 		dayTimestamps := make([]int64, len(indices))
 		dayQualities := make([]uint8, len(indices))
+		backfill := false
 		for position, source := range indices {
 			dayTimestamps[position] = timestamps[source]
 			dayQualities[position] = qualities[source]
+			if buffer.backfilled[offset+source] {
+				backfill = true
+			}
 		}
 		values := codecValuesAt(buffer.valueType, f64, i64, bools, strs, indices)
 
@@ -443,6 +463,7 @@ func (w *writer) stageBlock(buffer *metricBuffer, offset int, count int) (int64,
 			Timestamps:  sortedTimestamps,
 			Values:      values,
 			Quality:     quality,
+			Backfill:    backfill,
 			ReceivedMin: &receivedMin,
 			ReceivedMax: &receivedMax,
 		})
@@ -459,9 +480,10 @@ func (w *writer) stageBlock(buffer *metricBuffer, offset int, count int) (int64,
 }
 
 // push appends one point to the buffer columns.
-func (b *metricBuffer) push(point *types.WritePoint, receivedAt int64) {
+func (b *metricBuffer) push(point *types.WritePoint, receivedAt int64, backfilled bool) {
 	b.timestamps = append(b.timestamps, point.Timestamp)
 	b.qualities = append(b.qualities, point.Quality)
+	b.backfilled = append(b.backfilled, backfilled)
 	switch b.valueType {
 	case types.TypeFloat64:
 		value, _ := point.Value.AsFloat64()
@@ -488,6 +510,7 @@ func (b *metricBuffer) push(point *types.WritePoint, receivedAt int64) {
 func (b *metricBuffer) truncateHead(count int) {
 	b.timestamps = b.timestamps[count:]
 	b.qualities = b.qualities[count:]
+	b.backfilled = b.backfilled[count:]
 	switch b.valueType {
 	case types.TypeFloat64:
 		b.f64 = b.f64[count:]

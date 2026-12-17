@@ -66,6 +66,17 @@
       "goHelp": "Duplicate points discarded this session."
     },
     {
+      "name": "rtdb_write_backfilled_total",
+      "type": "counter",
+      "help": "Points accepted as out-of-order backfill this session (timestamp earlier than the metric's high-water mark).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ],
+      "goHelp": "Points accepted as out-of-order backfill this session."
+    },
+    {
       "name": "rtdb_write_quality_dropped_total",
       "type": "counter",
       "help": "Points discarded by the quality store policy this session (quality.onReject=drop).",
@@ -210,8 +221,7 @@
       "runtimes": [
         "node",
         "go"
-      ],
-      "goHelp": "Process CPU usage (platform sampler pending)."
+      ]
     },
     {
       "name": "rtdb_process_cpu_system_percent",
@@ -219,9 +229,9 @@
       "help": "Process CPU usage since the previous sample, percent of the whole machine ([0,100]).",
       "labels": [],
       "runtimes": [
-        "node"
-      ],
-      "goNote": "not collected by the Go runtime yet"
+        "node",
+        "go"
+      ]
     },
     {
       "name": "rtdb_process_cpu_user_seconds_total",
@@ -229,9 +239,9 @@
       "help": "Cumulative process user CPU time since the engine was opened.",
       "labels": [],
       "runtimes": [
-        "node"
-      ],
-      "goNote": "not collected by the Go runtime yet"
+        "node",
+        "go"
+      ]
     },
     {
       "name": "rtdb_process_cpu_system_seconds_total",
@@ -239,9 +249,9 @@
       "help": "Cumulative process kernel CPU time since the engine was opened.",
       "labels": [],
       "runtimes": [
-        "node"
-      ],
-      "goNote": "not collected by the Go runtime yet"
+        "node",
+        "go"
+      ]
     },
     {
       "name": "rtdb_process_resident_memory_bytes",

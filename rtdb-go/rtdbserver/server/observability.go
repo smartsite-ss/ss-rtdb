@@ -37,6 +37,7 @@ func (s *Server) handleStatus(writer http.ResponseWriter, request *http.Request)
 			"pointsPerSec":   stats.Write.PointsPerSecond,
 			"buffered":       stats.Write.BufferedPoints,
 			"duplicates":     stats.Write.DuplicatePoints,
+			"backfilled":     stats.Write.BackfilledPoints,
 			"qualityDropped": stats.Write.QualityDropped,
 			"tagsIgnored":    s.tagsIgnoredTotal(),
 		},
@@ -145,14 +146,14 @@ func (s *Server) memorySnapshot() runtimeMemory {
 	return snapshot
 }
 
-// cpuSnapshot returns the process CPU figures. The Go runtime does not expose process CPU time
-// portably; the counters stay zero until G1c adds a platform sampler (documented deviation).
+// cpuSnapshot returns the process CPU figures from the process CPU sampler (see cpu_sampler.go).
 func (s *Server) cpuSnapshot() map[string]any {
+	percent, systemPercent, userMs, systemMs := s.cpu.snapshot()
 	return map[string]any{
-		"percent":       0,
-		"systemPercent": 0,
-		"userMs":        0,
-		"systemMs":      0,
+		"percent":       percent,
+		"systemPercent": systemPercent,
+		"userMs":        userMs,
+		"systemMs":      systemMs,
 	}
 }
 
@@ -204,6 +205,7 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 	sample("rtdb_write_points_per_second", stats.Write.PointsPerSecond)
 	sample("rtdb_write_buffered_points", stats.Write.BufferedPoints)
 	sample("rtdb_write_duplicate_points_total", stats.Write.DuplicatePoints)
+	sample("rtdb_write_backfilled_total", stats.Write.BackfilledPoints)
 	sample("rtdb_write_quality_dropped_total", stats.Write.QualityDropped)
 	sample("rtdb_write_tags_ignored_total", s.tagsIgnoredTotal())
 	sample("rtdb_wal_pending_bytes", stats.WAL.PendingBytes)
@@ -229,7 +231,11 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 		sample("rtdb_disk_used_percent", disk.UsedPercent)
 		sample("rtdb_disk_state", diskStateCode(disk.State))
 	}
-	sample("rtdb_process_cpu_percent", 0)
+	cpuPercent, cpuSystemPercent, cpuUserMs, cpuSystemMs := s.cpu.snapshot()
+	sample("rtdb_process_cpu_percent", cpuPercent)
+	sample("rtdb_process_cpu_system_percent", cpuSystemPercent)
+	sample("rtdb_process_cpu_user_seconds_total", cpuUserMs/1000)
+	sample("rtdb_process_cpu_system_seconds_total", cpuSystemMs/1000)
 	sample("rtdb_process_resident_memory_bytes", uint64(memory.rssMb*1_000_000))
 	sample("rtdb_process_heap_total_bytes", uint64(memory.heapTotalMb*1_000_000))
 	sample("rtdb_process_heap_used_bytes", uint64(memory.heapUsedMb*1_000_000))

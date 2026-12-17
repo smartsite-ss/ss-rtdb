@@ -67,6 +67,7 @@ type AtPoint struct {
 	Timestamp int64
 	Value     any
 	Vt        uint8
+	Quality   uint8 // 0 = Good (omitted on the wire)
 	State     string
 }
 
@@ -286,7 +287,15 @@ func decodeAtPoints(raw []any) ([]AtPoint, error) {
 			return nil, err
 		}
 		state, _ := entry["state"].(string)
-		points = append(points, AtPoint{Timestamp: timestamp, Value: value, Vt: marker, State: state})
+		point := AtPoint{Timestamp: timestamp, Value: value, Vt: marker, State: state}
+		if quality, ok := entry["q"]; ok && quality != nil {
+			decoded, err := numberToUint8(quality, "atPoint.q")
+			if err != nil {
+				return nil, err
+			}
+			point.Quality = decoded
+		}
+		points = append(points, point)
 	}
 	return points, nil
 }

@@ -610,6 +610,7 @@ export class RtdbServer {
         pointsPerSec: stats.write.pointsPerSec,
         buffered: stats.write.bufferedPoints,
         duplicates: stats.write.duplicatePoints,
+        backfilled: stats.write.backfilledPoints,
         qualityDropped: stats.write.qualityDropped,
         tagsIgnored: this.tagsIgnoredCount,
       },

@@ -36,6 +36,9 @@ type Block struct {
 	Values     codec.Values
 	// Quality is optional; when it holds at least one non-zero value the block carries a quality array.
 	Quality []uint8
+	// Backfill marks a block that contains at least one out-of-order point (timestamp earlier than the
+	// metric's high-water mark when accepted); sets BlockFlagBackfill and the segment header bit.
+	Backfill bool
 	// ReceivedMin/ReceivedMax are optional; both must be set to write the receive-time window.
 	ReceivedMin *int64
 	ReceivedMax *int64
@@ -271,6 +274,9 @@ func encodeBlock(block Block) (encodedBlock, error) {
 	data = append(data, values.Payload...)
 
 	flags := uint16(0)
+	if block.Backfill {
+		flags |= format.BlockFlagBackfill
+	}
 	qualityPresent := false
 	if block.Quality != nil {
 		for _, value := range block.Quality {
@@ -318,10 +324,14 @@ func encodeBlock(block Block) (encodedBlock, error) {
 			TimestampMax: block.Timestamps[count-1],
 		},
 		segmentFlags: func() uint16 {
+			segmentFlags := uint16(0)
 			if values.CodecID == codec.ZlibWrapCodecID {
-				return format.SegmentFlagZlibBlock
+				segmentFlags |= format.SegmentFlagZlibBlock
 			}
-			return 0
+			if block.Backfill {
+				segmentFlags |= format.SegmentFlagHasBackfillBlock
+			}
+			return segmentFlags
 		}(),
 	}, nil
 }

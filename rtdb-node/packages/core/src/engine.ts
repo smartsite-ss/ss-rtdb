@@ -220,7 +220,7 @@ const REPLAY_CHUNK_POINTS = 64 * 1024;
 
 /* ---------- Public types ---------- */
 
-/** Engine runtime metrics (status output, per Detailed Design §3.4; only `write.backfilled` remains deferred to M2) */
+/** Engine runtime metrics (status output, per Detailed Design §3.4) */
 export interface EngineStats {
   /** Milliseconds elapsed since `open()` */
   uptimeMs: number;
@@ -235,6 +235,8 @@ export interface EngineStats {
     bufferedPoints: number;
     /** Duplicate points silently discarded this session */
     duplicatePoints: number;
+    /** Points accepted as out-of-order backfill this session (timestamp earlier than the metric's high-water mark) */
+    backfilledPoints: number;
     /** Points discarded by the quality store policy this session (`quality.onReject='drop'` only) */
     qualityDropped: number;
     /** Session-average accepted points per second (`acceptedPoints` / seconds since the first write; 0 before it) */
@@ -494,6 +496,7 @@ export class RtdbEngine {
   private openedAt = 0;
   private acceptedPointCount = 0;
   private duplicatePointCount = 0;
+  private backfilledPointCount = 0;
   private qualityDroppedPointCount = 0;
   /** Epoch ms of the first write this session (0 = no write yet; base of `write.pointsPerSec`) */
   private firstWriteEpochMs = 0;
@@ -685,6 +688,7 @@ export class RtdbEngine {
     this.recordBatch(context, receipt.batchId, deduped);
     this.duplicatePointCount += duplicateCount;
     this.acceptedPointCount += result.accepted;
+    this.backfilledPointCount += result.backfilled;
     this.invalidateBytesTodayCache();
     if (this.firstWriteEpochMs === 0) this.firstWriteEpochMs = Date.now();
     this.tryCompleteBatches(context);
@@ -1169,6 +1173,7 @@ export class RtdbEngine {
         acceptedPoints: this.acceptedPointCount,
         bufferedPoints,
         duplicatePoints: this.duplicatePointCount,
+        backfilledPoints: this.backfilledPointCount,
         qualityDropped: this.qualityDroppedPointCount,
         pointsPerSec: this.sessionPointsPerSecond(),
       },
@@ -1848,6 +1853,7 @@ export class RtdbEngine {
         if (replayedWritePoints.length > 0) {
           const result = context.writer.append(replayedWritePoints);
           this.acceptedPointCount += result.accepted;
+          this.backfilledPointCount += result.backfilled;
           replayedCounts.set(metricName, (replayedCounts.get(metricName) ?? 0) + result.accepted);
         }
       }

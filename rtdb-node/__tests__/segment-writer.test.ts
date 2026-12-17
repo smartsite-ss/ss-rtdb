@@ -587,6 +587,45 @@ describe('segment-writer: 跨天与容量段滚动', () => {
     const decoded = decodeBlock(content.segmentBytes, block);
     assert.deepStrictEqual(decoded.values, values);
   });
+
+  it('marks backfilled blocks and the segment header when points arrive below the metric high-water mark', () => {
+    const fixture = createFixture();
+    const base = new Date(2026, 0, 5, 12, 0, 0).getTime();
+
+    const first = fixture.writer.append(floatPoints('m.normal', base, 3));
+    assert.deepStrictEqual(
+      { accepted: first.accepted, backfilled: first.backfilled },
+      { accepted: 3, backfilled: 0 },
+      'the first write of a metric is never backfilled',
+    );
+
+    const second = fixture.writer.append([
+      { metricName: 'm.backfill', timestamp: base, value: 1 },
+      { metricName: 'm.backfill', timestamp: base + 2000, value: 2 },
+      { metricName: 'm.backfill', timestamp: base + 500, value: 3 },
+      { metricName: 'm.backfill', timestamp: base + 3000, value: 4 },
+    ]);
+    assert.equal(second.backfilled, 1, 'only the point earlier than the high-water mark is backfilled');
+
+    const closed = fixture.writer.close();
+    const content = readSealedSegment(
+      closed.sealedSegments[0].segmentFilePath,
+      closed.sealedSegments[0].indexFilePath,
+    );
+    assert.notEqual(
+      content.headerFlags & SEGMENT_HEADER_FLAG.hasBackfillBlock,
+      0,
+      'a segment containing a backfilled block must set hasBackfillBlock',
+    );
+    const normalBlock = content.blocks.find((block) => block.metricName === 'm.normal');
+    const backfillBlock = content.blocks.find((block) => block.metricName === 'm.backfill');
+    assert.ok(normalBlock !== undefined && backfillBlock !== undefined);
+    assert.equal(normalBlock.flags & BLOCK_FLAG.backfill, 0, 'a normal block must not set backfill');
+    assert.equal(backfillBlock.flags & BLOCK_FLAG.backfill, BLOCK_FLAG.backfill, 'a backfilled block must set bit0');
+    const decoded = decodeBlock(content.segmentBytes, backfillBlock);
+    assert.deepStrictEqual(decoded.timestamps, [base, base + 500, base + 2000, base + 3000]);
+    assert.deepStrictEqual(decoded.values, [1, 3, 2, 4]);
+  });
 });
 
 /* ---------- 段文件 fsync 与 WAL 安全点顺序 ---------- */

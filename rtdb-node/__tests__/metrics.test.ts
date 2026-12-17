@@ -25,7 +25,7 @@ const stats: EngineStats = {
   uptimeMs: 12345,
   databases: 3,
   metrics: 42,
-  write: { acceptedPoints: 1000, bufferedPoints: 7, duplicatePoints: 5, qualityDropped: 2, pointsPerSec: 81.5 },
+  write: { acceptedPoints: 1000, bufferedPoints: 7, duplicatePoints: 5, backfilledPoints: 3, qualityDropped: 2, pointsPerSec: 81.5 },
   wal: { pendingBytes: 4096, outstandingBatches: 2, pendingPoints: 11, lastFsyncMs: 1700000000123 },
   segments: { openFiles: 9, bytesToday: 1048576 },
   cpu: { percent: 12.5, systemPercent: 3.25, userMs: 1000, systemMs: 250 },

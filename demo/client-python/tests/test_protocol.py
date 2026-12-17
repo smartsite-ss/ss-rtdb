@@ -250,14 +250,16 @@ class DecodeShapeTests(unittest.TestCase):
         decoded = decode_at_points(
             [
                 {"t": 100, "v": 1.5, "vt": 1, "state": "exact"},
-                {"t": 150, "v": 2.5, "vt": 1, "state": "interpolated"},
+                {"t": 150, "v": 2.5, "vt": 1, "q": 32, "state": "interpolated"},
                 {"t": 200, "v": None, "vt": 1, "state": "no-data"},
             ]
         )
         self.assertEqual(len(decoded), 3)
         self.assertEqual(decoded[0].state, "exact")
         self.assertEqual(decoded[0].value, 1.5)
+        self.assertIsNone(decoded[0].quality)
         self.assertEqual(decoded[1].state, "interpolated")
+        self.assertEqual(decoded[1].quality, 32)
         self.assertEqual(decoded[2].state, "no-data")
         self.assertIsNone(decoded[2].value)
 

@@ -53,6 +53,8 @@ export interface JsonAtPoint {
   /** f64→number; i64→decimal string; bool→boolean; string→string; null = no-data */
   v: number | string | boolean | null;
   vt: ValueType;
+  /** u8 quality flags; omitted when Good (0x00) */
+  q?: number;
   /** 'exact' | 'interpolated' | 'extrapolated' | 'no-data' */
   state: string;
 }
@@ -104,7 +106,9 @@ export function encodeAtPoints(points: readonly AtPoint[]): JsonAtPoint[] {
   return points.map((point) => {
     // no-data keeps a null value; vt is irrelevant there but the field stays present for wire uniformity
     const encoded = point.value === null ? { v: null as null, vt: ValueType.Float64 } : encodeValue(point.value);
-    return { t: point.timestamp, v: encoded.v, vt: encoded.vt, state: point.state };
+    const json: JsonAtPoint = { t: point.timestamp, v: encoded.v, vt: encoded.vt, state: point.state };
+    if (point.quality !== undefined && point.quality !== 0) json.q = point.quality;
+    return json;
   });
 }
 

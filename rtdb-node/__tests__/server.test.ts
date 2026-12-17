@@ -587,14 +587,14 @@ describe('server: 查询四原语', () => {
         mode: 'linear',
       });
       const body = (await response.json()) as {
-        points: { t: number; v: unknown; vt: number; state: string }[];
+        points: { t: number; v: unknown; vt: number; q?: number; state: string }[];
       };
       assert.deepEqual(
-        body.points.map((point) => [point.state, point.v]),
+        body.points.map((point) => [point.state, point.v, point.q]),
         [
-          ['interpolated', 5],
-          ['interpolated', 25],
-          ['extrapolated', 40],
+          ['interpolated', 5, 0x20],
+          ['interpolated', 25, 0x20],
+          ['extrapolated', 40, undefined],
         ],
       );
 
@@ -1977,6 +1977,7 @@ const EXPECTED_PROMETHEUS_METRIC_NAMES = [
   'rtdb_write_points_per_second',
   'rtdb_write_buffered_points',
   'rtdb_write_duplicate_points_total',
+  'rtdb_write_backfilled_total',
   'rtdb_write_quality_dropped_total',
   'rtdb_write_tags_ignored_total',
   'rtdb_wal_pending_bytes',
@@ -2095,7 +2096,14 @@ describe('server: Prometheus /metrics 与 /healthz（S14）', () => {
       uptimeMs: 12_500,
       databases: 3,
       metrics: 10,
-      write: { acceptedPoints: 0, bufferedPoints: 7, duplicatePoints: 2, qualityDropped: 0, pointsPerSec: 0 },
+      write: {
+        acceptedPoints: 0,
+        bufferedPoints: 7,
+        duplicatePoints: 2,
+        backfilledPoints: 0,
+        qualityDropped: 0,
+        pointsPerSec: 0,
+      },
       wal: { pendingBytes: 100, outstandingBatches: 1, pendingPoints: 5, lastFsyncMs: 2_000 },
       segments: { openFiles: 4, bytesToday: 1_000 },
       cpu: { percent: 12.5, systemPercent: 1.25, userMs: 1_500, systemMs: 500 },

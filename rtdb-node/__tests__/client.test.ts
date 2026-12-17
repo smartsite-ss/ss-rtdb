@@ -192,11 +192,11 @@ describe('client: 六方法与 i64 vt 双向编解码', () => {
         mode: 'linear',
       });
       assert.deepEqual(
-        results.map((point) => [point.state, point.value]),
+        results.map((point) => [point.state, point.value, point.quality]),
         [
-          ['exact', 0],
-          ['interpolated', 5],
-          ['extrapolated', 10],
+          ['exact', 0, undefined],
+          ['interpolated', 5, 0x20],
+          ['extrapolated', 10, undefined],
         ],
       );
 

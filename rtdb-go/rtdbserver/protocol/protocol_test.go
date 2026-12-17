@@ -95,11 +95,26 @@ func TestEncodeSeriesAndSummaries(t *testing.T) {
 		{Timestamp: 5, Value: types.Int64(9), State: types.AtExact},
 		{Timestamp: 6, State: types.AtNoData},
 	})
-	if atPoints[0].V != "9" || atPoints[0].State != "exact" {
+	if atPoints[0].V != "9" || atPoints[0].State != "exact" || atPoints[0].Q != nil {
 		t.Errorf("atPoint[0] = %+v", atPoints[0])
 	}
 	if atPoints[1].V != nil || atPoints[1].Vt != VtFloat64 || atPoints[1].State != "no-data" {
 		t.Errorf("atPoint[1] = %+v", atPoints[1])
+	}
+
+	// queryAt quality: 0 (= Good) omits q; non-zero flags (e.g. 0x20 Interpolated) travel as q.
+	interpolated := EncodeAtPoints([]types.AtPoint{
+		{Timestamp: 7, Value: types.Float64(2.5), State: types.AtInterpolated, Quality: 0x20},
+	})
+	if interpolated[0].Q == nil || *interpolated[0].Q != 0x20 {
+		t.Errorf("interpolated atPoint q = %v, want 0x20", interpolated[0].Q)
+	}
+	encodedAt, err := json.Marshal(interpolated[0])
+	if err != nil {
+		t.Fatalf("marshal atPoint: %v", err)
+	}
+	if want := `{"t":7,"v":2.5,"vt":1,"q":32,"state":"interpolated"}`; string(encodedAt) != want {
+		t.Errorf("atPoint wire shape = %s, want %s", encodedAt, want)
 	}
 
 	summaries := EncodeMetricSummaries([]types.MetricSummary{

@@ -362,7 +362,7 @@ class QueryParsingTests(unittest.TestCase):
         payload = {
             "points": [
                 {"t": 10, "v": 1.5, "vt": 1, "state": "exact"},
-                {"t": 20, "v": 2.5, "vt": 1, "state": "interpolated"},
+                {"t": 20, "v": 2.5, "vt": 1, "q": 32, "state": "interpolated"},
                 {"t": 30, "v": None, "vt": 1, "state": "no-data"},
             ]
         }
@@ -371,8 +371,12 @@ class QueryParsingTests(unittest.TestCase):
         self.assertEqual(len(points), 3)
         self.assertIsInstance(points[0], AtPoint)
         self.assertEqual(
-            [(point.timestamp, point.value, point.state) for point in points],
-            [(10, 1.5, "exact"), (20, 2.5, "interpolated"), (30, None, "no-data")],
+            [(point.timestamp, point.value, point.state, point.quality) for point in points],
+            [
+                (10, 1.5, "exact", None),
+                (20, 2.5, "interpolated", 32),
+                (30, None, "no-data", None),
+            ],
         )
         self.assertEqual(
             transport.parsed_body(0),

@@ -34,6 +34,7 @@ type Server struct {
 	staticRoot string
 
 	startedAtMs int64
+	cpu         *processCPUSampler
 
 	mu          sync.Mutex
 	tagsIgnored int64
@@ -49,6 +50,7 @@ func New(cfg config.Config, engine *rtdbcore.Engine, users *auth.UserStore, toke
 		tokens:      tokens,
 		staticRoot:  staticRoot,
 		startedAtMs: time.Now().UnixMilli(),
+		cpu:         newProcessCPUSampler(),
 		usage:       map[string]*tokenUsage{},
 	}
 	if cfg.CompatInfluxEnabled {

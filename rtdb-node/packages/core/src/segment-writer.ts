@@ -114,6 +114,8 @@ export interface WriterFlushResult {
 export interface WriteResult extends WriterFlushResult {
   /** Points of this batch accepted (buffered); a validation failure throws and never reaches here */
   accepted: number;
+  /** Accepted points of this batch whose timestamp was earlier than the metric's high-water mark */
+  backfilled: number;
 }
 
 /** Single-metric buffer: timestamps and values as parallel arrays; `bytes` is the memory usage estimate (used by the watermark getters, not for rejection) */
@@ -124,6 +126,8 @@ interface MetricBuffer {
   values: Array<Point['value']>;
   /** u8 quality flags parallel to `timestamps` / `values` (0 = Good) */
   qualities: number[];
+  /** Per-point backfill marker (1 = timestamp earlier than the metric's high-water mark when accepted) */
+  backfilled: number[];
   bytes: number;
   /**
    * Server receive-time window of the points currently buffered (ms epoch; null = no points tracked
@@ -174,6 +178,12 @@ export class SegmentWriter {
   private metricGeneration = 0;
   /** The most recently seen date number, used for the cross-day test (null = not written yet) */
   private latestSeenDateNumber: number | null = null;
+  /**
+   * Per-metric highest accepted timestamp (session high-water mark). A point whose timestamp is strictly
+   * earlier than this mark is a backfilled (out-of-order) point: its block gets `BLOCK_FLAG.backfill` and
+   * its segment header `SEGMENT_HEADER_FLAG.hasBackfillBlock`.
+   */
+  private readonly highWaterTimestamps = new Map<string, number>();
 
   constructor(options: SegmentWriterOptions) {
     this.store = options.store;
@@ -228,7 +238,7 @@ export class SegmentWriter {
    */
   append(points: readonly WritePoint[]): WriteResult {
     const result: WriterFlushResult = { blockCount: 0, pointCount: 0, sealedSegments: [] };
-    if (points.length === 0) return { ...result, accepted: 0 };
+    if (points.length === 0) return { ...result, accepted: 0, backfilled: 0 };
 
     const { valueTypes: batchValueTypes, bytes: batchBytes } = this.validateBatch(points);
     this.enforceBackpressure(points.length, batchBytes);
@@ -248,11 +258,19 @@ export class SegmentWriter {
         : Math.max(this.latestSeenDateNumber, lastDateNumber);
 
     const receivedAt = Date.now();
+    let batchBackfilled = 0;
     for (const point of points) {
       const buffer = this.requireBuffer(point.metricName, batchValueTypes);
+      const highWater = this.highWaterTimestamps.get(point.metricName);
+      const backfilled = highWater !== undefined && point.timestamp < highWater ? 1 : 0;
+      if (backfilled === 1) batchBackfilled += 1;
+      if (highWater === undefined || point.timestamp > highWater) {
+        this.highWaterTimestamps.set(point.metricName, point.timestamp);
+      }
       buffer.timestamps.push(point.timestamp);
       buffer.values.push(point.value);
       buffer.qualities.push(point.quality ?? QUALITY.good);
+      buffer.backfilled.push(backfilled);
       buffer.bytes += pointCostBytes(buffer.valueType, point.value);
       if (buffer.receivedMin === null) buffer.receivedMin = receivedAt;
       buffer.receivedMax = receivedAt;
@@ -272,7 +290,7 @@ export class SegmentWriter {
     // Blocks appended inside this append may already complete a WAL batch on the caller's side, so the
     // segment must be durable before `append()` returns (engine: append -> safe point).
     this.syncSegmentsIfNeeded();
-    return { ...result, accepted: points.length };
+    return { ...result, accepted: points.length, backfilled: batchBackfilled };
   }
 
   /**
@@ -567,6 +585,7 @@ export class SegmentWriter {
       timestamps: [],
       values: [],
       qualities: [],
+      backfilled: [],
       bytes: 0,
       receivedMin: null,
       receivedMax: null,
@@ -640,6 +659,9 @@ export class SegmentWriter {
       if (item.block.valueCodecId === CODEC_ID.zlibWrap) {
         this.store.setSegmentHeaderFlag(this.database, SEGMENT_HEADER_FLAG.zlibBlock);
       }
+      if (item.block.backfilled) {
+        this.store.setSegmentHeaderFlag(this.database, SEGMENT_HEADER_FLAG.hasBackfillBlock);
+      }
 
       this.store.appendBlock(this.database, item.block.blockBytes, {
         metricName: item.metricName,
@@ -656,6 +678,7 @@ export class SegmentWriter {
       buffer.timestamps.splice(0, truncation.points);
       buffer.values.splice(0, truncation.points);
       buffer.qualities.splice(0, truncation.points);
+      buffer.backfilled.splice(0, truncation.points);
       buffer.bytes -= truncation.releasedBytes;
       if (buffer.timestamps.length === 0) this.buffers.delete(buffer.metricName);
     }
@@ -686,6 +709,7 @@ export class SegmentWriter {
     const timestamps = buffer.timestamps.slice(offset, offset + count);
     const values = buffer.values.slice(offset, offset + count);
     const qualities = buffer.qualities.slice(offset, offset + count);
+    const backfilledFlags = buffer.backfilled.slice(offset, offset + count);
     let releasedBytes = 0;
     for (const value of values) releasedBytes += pointCostBytes(buffer.valueType, value);
 
@@ -700,11 +724,13 @@ export class SegmentWriter {
       const dayTimestamps = new Array<number>(indices.length);
       const dayValues = new Array<Point['value']>(indices.length);
       const dayQualities = new Array<number>(indices.length);
+      let dayBackfilled = false;
       for (let index = 0; index < indices.length; index += 1) {
         const source = indices[index];
         dayTimestamps[index] = timestamps[source];
         dayValues[index] = values[source];
         dayQualities[index] = qualities[source];
+        if (backfilledFlags[source] === 1) dayBackfilled = true;
       }
 
       const block = encodeSegmentBlock(
@@ -716,6 +742,7 @@ export class SegmentWriter {
         dayQualities,
         receivedMin,
         receivedMax,
+        dayBackfilled,
       );
       staged.push({
         metricName: buffer.metricName,
@@ -870,6 +897,8 @@ interface EncodedSegmentBlock {
   timestampMin: number;
   timestampMax: number;
   valueCodecId: number;
+  /** Whether the block carries `BLOCK_FLAG.backfill` (at least one out-of-order point) */
+  backfilled: boolean;
 }
 
 /** One encoded block staged by a flush, waiting for its append slot (see `appendStaged`) */
@@ -904,6 +933,7 @@ function encodeSegmentBlock(
   unsortedQualities: readonly number[],
   receivedMin: number,
   receivedMax: number,
+  backfilled: boolean,
 ): EncodedSegmentBlock {
   const count = unsortedTimestamps.length;
   if (count < 1) {
@@ -949,7 +979,10 @@ function encodeSegmentBlock(
     valueRawLength: encodedValues.payload.length,
     timestampMin,
     timestampMax,
-    flags: BLOCK_FLAG.receivedTime | (qualityBytes === null ? 0 : BLOCK_FLAG.qualityPresent),
+    flags:
+      BLOCK_FLAG.receivedTime |
+      (qualityBytes === null ? 0 : BLOCK_FLAG.qualityPresent) |
+      (backfilled ? BLOCK_FLAG.backfill : 0),
     crc32: blockDataCrc32Full(timestampEncoded, encodedValues.payload, qualityBytes, receivedBytes),
   });
 
@@ -963,6 +996,7 @@ function encodeSegmentBlock(
     timestampMin,
     timestampMax,
     valueCodecId: encodedValues.codecId,
+    backfilled,
   };
 }
 
