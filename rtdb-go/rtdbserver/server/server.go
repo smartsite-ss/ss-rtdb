@@ -134,6 +134,10 @@ func (s *Server) routeNative(writer http.ResponseWriter, request *http.Request, 
 		s.require(writer, request, scopeQuery, func(w http.ResponseWriter, r *http.Request) {
 			s.handleDatabaseInfo(w, r, segments[1])
 		})
+	case segments[0] == "databases" && len(segments) == 4 && segments[2] == "metadata" && method == http.MethodGet:
+		s.require(writer, request, scopeQuery, func(w http.ResponseWriter, r *http.Request) {
+			s.handleDatabaseMetadataFile(w, r, segments[1], segments[3])
+		})
 	case segments[0] == "metrics" && len(segments) == 2 && method == http.MethodGet:
 		s.require(writer, request, scopeQuery, func(w http.ResponseWriter, r *http.Request) {
 			s.handleListMetrics(w, r, segments[1])

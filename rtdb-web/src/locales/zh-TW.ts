@@ -177,6 +177,7 @@ export const zhTW: Record<MessageKey, string> = {
   'databases.filesTitle': '{day} 的檔案',
   'databases.filesClose': '關閉',
   'databases.metadataTitle': '資料庫中繼資料檔案',
+  'databases.download': '下載',
   'databases.retentionPlaceholder': '例如 30',
   'databases.apply': '套用',
   'databases.empty': '未回報任何資料庫。寫入至少一個資料點即可建立。',

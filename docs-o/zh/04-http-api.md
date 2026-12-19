@@ -435,6 +435,12 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 `modifiedAt`（毫秒 epoch），与 `days[].files[]` 的语义一致。它只覆盖这三种已知元数据文件，
 不把根目录里零散的 WAL 或用户文件混入；旧服务端未提供该字段时控制台不显示该分区。
 
+`GET /api/v1/databases/:db/metadata/:file` 以附件形式下载上述某个元数据文件：`file` 仅接受
+`metrics.json` / `quality.json` / `retention.json`，其他名称返回 `400 E_INVALID_POINT`；未知库返回
+`404 E_DB_NOT_FOUND`，文件不存在返回 `404 E_NOT_FOUND`。响应为原始文件字节，带
+`Content-Type: application/json; charset=utf-8`、`Content-Disposition: attachment; filename="<file>"`
+与 `Cache-Control: no-store`；需要 `query` 权限。控制台「数据库元数据文件」表的**下载**按钮即调用此接口。
+
 ---
 
 ## 6. 保留策略与备份
@@ -836,3 +842,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 `metricCount` 说明改为两级派生元数据：库级 `{database}/metrics.json` 快速路径 + 今天/活动日与写缓冲叠加，失效时级联重建；库级契约见 `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 改为今天/活动日也进入持久化并集；新 key 触发一次级联重建，普通写入不改动元数据文件 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 数据库详情新增 `metadataFiles[]`（库根目录 `metrics.json` / `quality.json` / `retention.json` 的 `name` / `bytes` / `modifiedAt`，Node / Go 双侧一致）；示例与 `spec/api/api-docs.json` 摘要同步 | Tencent Hunyuan Hy |
+| 2026-12-19 | §5.1 新增 `GET /api/v1/databases/:db/metadata/:file` 附件下载端点（白名单三文件、`query` 权限、404/400 语义）；端点目录与 `spec/api/api-docs.json` 同步 | Tencent Hunyuan Hy |

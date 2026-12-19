@@ -180,6 +180,7 @@ export const th: Record<MessageKey, string> = {
   'databases.filesTitle': 'ไฟล์ของ {day}',
   'databases.filesClose': 'ปิด',
   'databases.metadataTitle': 'ไฟล์เมตาข้อมูลของฐานข้อมูล',
+  'databases.download': 'ดาวน์โหลด',
   'databases.retentionPlaceholder': 'เช่น 30',
   'databases.apply': 'ใช้',
   'databases.empty':

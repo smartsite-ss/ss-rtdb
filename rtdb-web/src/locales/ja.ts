@@ -180,6 +180,7 @@ export const ja: Record<MessageKey, string> = {
   'databases.filesTitle': '{day} のファイル',
   'databases.filesClose': '閉じる',
   'databases.metadataTitle': 'データベースのメタデータファイル',
+  'databases.download': 'ダウンロード',
   'databases.retentionPlaceholder': '例: 30',
   'databases.apply': '適用',
   'databases.empty':

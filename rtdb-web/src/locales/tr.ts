@@ -180,6 +180,7 @@ export const tr: Record<MessageKey, string> = {
   'databases.filesTitle': '{day} dosyaları',
   'databases.filesClose': 'Kapat',
   'databases.metadataTitle': 'Veritabanı meta veri dosyaları',
+  'databases.download': 'İndir',
   'databases.retentionPlaceholder': 'ör. 30',
   'databases.apply': 'Uygula',
   'databases.empty':

@@ -36,7 +36,7 @@
 | 依赖策略校验（运行时闭包无第三方） | `npm run check:deps` |
 | 生成跨运行时黄金样本（`spec/fixtures/`） | `npm run spec:fixtures`（固定输入 + 固定时钟，重复生成逐字节一致） |
 | 跨运行时门禁（Go 写 → Node 读） | `npm run check:go-fixtures`（读 `rtdb-go` 的 `testdata/go-written.json` 段、`rtdbcore/wal/testdata/go-written.json` 与 `go-hash.json` 口令哈希）；Go 侧 `cd rtdb-go && go test ./...`，黄金文件用 `RTDB_GO_UPDATE_GOLDEN=1 go test ./...` 重生成 |
-| API 契约元数据同步 / 校验 | **只改** `spec/api/api-docs.json` 与 `spec/api/metrics.json`（唯一 canonical）→ `npm run sync:api-contracts` 生成两侧副本（Node `packages/server/src/*.json`、Go `rtdb-go/rtdbserver/server/{apidocs,metrics}.json`）→ `npm run check:api-contracts` 逐字节校验三份一致；副本为生成产物，禁止手改。`api-docs.json` 含 2 families / 11 groups / 38 endpoints / 8 条 501；`metrics.json` 含 42 项指标（34 项双运行时、8 项 Node 独有，带 `goNote`）。Go 侧另有同名校验测试，文件缺失时跳过 |
+| API 契约元数据同步 / 校验 | **只改** `spec/api/api-docs.json` 与 `spec/api/metrics.json`（唯一 canonical）→ `npm run sync:api-contracts` 生成两侧副本（Node `packages/server/src/*.json`、Go `rtdb-go/rtdbserver/server/{apidocs,metrics}.json`）→ `npm run check:api-contracts` 逐字节校验三份一致；副本为生成产物，禁止手改。`api-docs.json` 含 2 families / 11 groups / 39 endpoints / 8 条 501；`metrics.json` 含 42 项指标（34 项双运行时、8 项 Node 独有，带 `goNote`）。Go 侧另有同名校验测试，文件缺失时跳过 |
 | 构建可发布产物（仅 core、client-node） | `npm run build` |
 | 基准 | `npm run bench` |
 | 吞吐回归门禁（退化 >15% 失败） | `npm run bench:regression`（`-- --update-baseline` 重录基线） |
@@ -419,3 +419,4 @@ bin\push-remote.bat main master         # 也可显式指定本地分支与 gite
 | 2026-12-15 | 新增磁盘监控：配置段 `monitor`（`diskPath` / `diskWarnPercent` 70 / `diskCriticalPercent` 80，1..100 钳制，Node/Go + schema + conf），`GET /api/v1/status` 新增 `disk` 块（不可测为 `null`）、`/metrics` 新增 5 个 `rtdb_disk_*` 指标族（Node/Go 同步）；Node/Go SDK 解析 `disk`、两侧 CLI `status` 增加磁盘行；Web 状态页新增「磁盘空间」分组与预警/紧急横幅（16 种语言补齐）；文档 02 / 04 / 07 / 08 中英同步并新增 08 §9.1 磁盘告警与 `wal.outstandingBatches` / `segments.bytesToday` 监控基线 | DeepSeek-V4.1-Flash |
 | 2026-12-16 | P0 压缩率优化第 1 项（Node / Go 同步）：WAL 安全点解卡按指标区分「停更」与「仍在增长」——连续 12 次 sweep 缓冲点数不变才强制冲刷，增长指标继续积累到 `blockMinPoints` 成正常块，长期低增长最多保留 180 次 sweep（约 15 分钟）；避免健康指标每 60 秒被打散成 ~90 点的小块；文档 08 / 11 中英同步 | Tencent Hunyuan Hy |
 | 2026-12-19 | 数据库详情新增 `metadataFiles[]`（库根 `metrics.json` / `quality.json` / `retention.json` 的 `name` / `bytes` / `modifiedAt`）：Node `size.ts` 与 Go `retention/size.go` + `rtdbserver/server/handlers.go` 同步，Web 控制台展开区新增「数据库元数据文件」分区（16 种语言补齐）；`spec/api/api-docs.json` 与文档 04 / 07 中英同步 | Tencent Hunyuan Hy |
+| 2026-12-19 | 新增 `GET /api/v1/databases/{db}/metadata/{file}` 下载端点（白名单 `metrics.json` / `quality.json` / `retention.json`，`query` 权限，附件响应）：Node / Go 双端同步，Web 元数据文件表新增「下载」按钮（16 种语言补齐）；`api-docs.json` 端点计数 38 → 39，文档 04 / 07 中英同步 | Tencent Hunyuan Hy |

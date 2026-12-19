@@ -526,6 +526,68 @@ func TestDatabaseDetailMetadataFiles(t *testing.T) {
 	}
 }
 
+// TestDatabaseMetadataFileDownload checks that the metadata download endpoint streams the exact file as an
+// attachment and rejects unsupported names / absent files with the same codes as Node.
+func TestDatabaseMetadataFileDownload(t *testing.T) {
+	server, cfg := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "admin", "admin-password")
+
+	databaseDirectory := filepath.Join(cfg.DataDir, "download_db")
+	if err := os.MkdirAll(databaseDirectory, 0o755); err != nil {
+		t.Fatalf("create database directory: %v", err)
+	}
+	content := `{"version":1,"database":"download_db","days":[],"metrics":[],"fingerprint":"` + strings.Repeat("0", 64) + `"}`
+	if err := os.WriteFile(filepath.Join(databaseDirectory, "metrics.json"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write metrics.json: %v", err)
+	}
+
+	request, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/databases/download_db/metadata/metrics.json", nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read download body: %v", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("download status = %d %s", response.StatusCode, body)
+	}
+	if string(body) != content {
+		t.Errorf("download body = %q, want %q", body, content)
+	}
+	if got := response.Header.Get("Content-Disposition"); got != `attachment; filename="metrics.json"` {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	if got := response.Header.Get("Content-Type"); !strings.Contains(got, "application/json") {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if got := response.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q", got)
+	}
+
+	for _, testCase := range []struct {
+		name   string
+		path   string
+		status int
+		code   string
+	}{
+		{"unsupported file", "/api/v1/databases/download_db/metadata/retention.notes.txt", 400, "E_INVALID_POINT"},
+		{"missing file", "/api/v1/databases/download_db/metadata/quality.json", 404, "E_NOT_FOUND"},
+		{"unknown database", "/api/v1/databases/missing_db/metadata/metrics.json", 404, "E_DB_NOT_FOUND"},
+	} {
+		status, payload := doJSON(t, "GET", server.URL+testCase.path, token, "")
+		if status != testCase.status || payload["error"] != testCase.code {
+			t.Errorf("%s = %d %v, want %d / %s", testCase.name, status, payload, testCase.status, testCase.code)
+		}
+	}
+}
+
 // TestDatabaseDetailMetricCount checks that GET /api/v1/databases/:db reports metricCount equal to
 // the distinct metric names served by GET /api/v1/metrics/:db, including duplicate writes and
 // repeated calls (cache hit / valid day sidecar path).

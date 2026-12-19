@@ -180,6 +180,7 @@ export const ko: Record<MessageKey, string> = {
   'databases.filesTitle': '{day} 파일',
   'databases.filesClose': '닫기',
   'databases.metadataTitle': '데이터베이스 메타데이터 파일',
+  'databases.download': '다운로드',
   'databases.retentionPlaceholder': '예: 30',
   'databases.apply': '적용',
   'databases.empty':

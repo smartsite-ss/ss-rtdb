@@ -179,6 +179,7 @@ export const de: Record<MessageKey, string> = {
   'databases.filesTitle': 'Dateien von {day}',
   'databases.filesClose': 'Schließen',
   'databases.metadataTitle': 'Datenbank-Metadatendateien',
+  'databases.download': 'Herunterladen',
   'databases.retentionPlaceholder': 'z. B. 30',
   'databases.apply': 'Anwenden',
   'databases.empty': 'Keine Datenbank gemeldet. Erstellen Sie eine, indem Sie mindestens einen Punkt schreiben.',

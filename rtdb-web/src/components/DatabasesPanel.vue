@@ -82,6 +82,11 @@ function closeDayFiles(): void {
   fileDialog.value = null;
 }
 
+/** Download one database-level metadata file through the authenticated API client */
+async function downloadMetadataFile(database: string, file: string): Promise<void> {
+  await run(() => props.client.downloadDatabaseMetadataFile(database, file));
+}
+
 /**
  * File modification time for the dialog: the local `YYYY-MM-DD HH:mm:ss` used everywhere else in the console.
  * A server that does not report `modifiedAt` yields a dash instead of the 1970 epoch.
@@ -267,6 +272,7 @@ watch(
                             <th>{{ t('databases.column.fileName') }}</th>
                             <th>{{ t('databases.column.bytes') }}</th>
                             <th>{{ t('databases.column.modifiedAt') }}</th>
+                            <th />
                           </tr>
                         </thead>
                         <tbody>
@@ -274,6 +280,15 @@ watch(
                             <td class="mono break-all">{{ file.name }}</td>
                             <td class="mono">{{ formatBytes(file.bytes) }}</td>
                             <td class="mono time-cell">{{ formatModifiedAt(file.modifiedAt) }}</td>
+                            <td>
+                              <button
+                                class="small"
+                                :disabled="busy"
+                                @click="downloadMetadataFile(row.database, file.name)"
+                              >
+                                {{ t('databases.download') }}
+                              </button>
+                            </td>
                           </tr>
                         </tbody>
                       </table>

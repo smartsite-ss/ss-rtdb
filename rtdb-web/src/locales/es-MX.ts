@@ -180,6 +180,7 @@ export const esMX: Record<MessageKey, string> = {
   'databases.filesTitle': 'Archivos de {day}',
   'databases.filesClose': 'Cerrar',
   'databases.metadataTitle': 'Archivos de metadatos de la base de datos',
+  'databases.download': 'Descargar',
   'databases.retentionPlaceholder': 'p. ej. 30',
   'databases.apply': 'Aplicar',
   'databases.empty':

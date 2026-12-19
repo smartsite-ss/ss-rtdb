@@ -461,6 +461,13 @@ override), each with `name` / `bytes` / `modifiedAt` (ms epoch) — the same sha
 only those three known metadata files, so a stray WAL or user note at the root is not mixed in; the console
 hides the section when an older server omits the field.
 
+`GET /api/v1/databases/:db/metadata/:file` downloads one of those metadata files as an attachment. `file`
+accepts only `metrics.json` / `quality.json` / `retention.json` (any other name returns `400 E_INVALID_POINT`);
+an unknown database returns `404 E_DB_NOT_FOUND` and a missing file returns `404 E_NOT_FOUND`. The response is
+the raw file bytes with `Content-Type: application/json; charset=utf-8`,
+`Content-Disposition: attachment; filename="<file>"` and `Cache-Control: no-store`, and requires the `query`
+scope. The **Download** button in the console's database-metadata table calls this endpoint.
+
 ---
 
 ## 6. Retention and backup
@@ -894,3 +901,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 `metricCount` now describes the two-level derived metadata: the database-level `{database}/metrics.json` fast path plus the today/active-day and buffered overlay, with a cascaded rebuild on invalidation; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 now states that today / the active day are included in the persisted union; a new metric key triggers one cascaded rebuild while ordinary writes leave the metadata files untouched | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 database detail adds `metadataFiles[]` (`name` / `bytes` / `modifiedAt` for the root-level `metrics.json` / `quality.json` / `retention.json`, identical on Node and Go); the example and `spec/api/api-docs.json` summary were updated | Tencent Hunyuan Hy |
+| 2026-12-19 | §5.1 adds the `GET /api/v1/databases/:db/metadata/:file` attachment-download endpoint (three-file whitelist, `query` scope, 404/400 semantics); the endpoint catalogue and `spec/api/api-docs.json` were updated | Tencent Hunyuan Hy |

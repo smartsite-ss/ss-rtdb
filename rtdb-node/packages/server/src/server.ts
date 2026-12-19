@@ -22,7 +22,8 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ERROR_CODE, RtdbError } from '../../core/src/errors.ts';
-import { MAX_QUERY_LAST_METRICS, RtdbEngine } from '../../core/src/engine.ts';
+import { MAX_QUERY_LAST_METRICS, QUALITY_FILE_NAME, RETENTION_FILE_NAME, RtdbEngine } from '../../core/src/engine.ts';
+import { DATABASE_METRICS_FILE_NAME } from '../../core/src/format.ts';
 import { measureDatabaseSize } from '../../core/src/size.ts';
 import type { AggregateType, RangeOptions, WritePoint } from '../../core/src/types.ts';
 import { API_DOCS_CONTENT_TYPE, API_DOCS_PATH, API_DOCS_SPEC_CONTENT_TYPE, API_DOCS_SPEC_PATH, buildOpenApiDocument, renderApiDocsPage } from './api-docs.ts';
@@ -57,6 +58,14 @@ const ADMIN_PATH = '/admin';
 const DATABASES_PATH = '/api/v1/databases';
 /** Management detail of one database (on-disk footprint + retention); see `core/src/size.ts` */
 const DATABASES_PREFIX = '/api/v1/databases/';
+/** Download of a database-level metadata file: `/api/v1/databases/{db}/metadata/{file}` */
+const DATABASE_METADATA_MARKER = '/metadata/';
+/** Only these database-root files are downloadable; a stray WAL or user note is never exposed */
+const DATABASE_METADATA_FILE_NAMES: readonly string[] = [
+  DATABASE_METRICS_FILE_NAME,
+  QUALITY_FILE_NAME,
+  RETENTION_FILE_NAME,
+];
 const ADMIN_USERS_PATH = '/api/v1/admin/users';
 const ADMIN_USERS_PREFIX = '/api/v1/admin/users/';
 const ADMIN_TOKENS_PATH = '/api/v1/admin/tokens';
@@ -388,6 +397,21 @@ export class RtdbServer {
       await this.handleDatabases(request, response);
       return;
     }
+    // Metadata download is a sub-path of the database detail route; match it before the catch-all
+    // `databases/{db}` branch, which would otherwise reject the slash as an invalid database name.
+    const metadataMarkerIndex = pathname.startsWith(DATABASES_PREFIX)
+      ? pathname.indexOf(DATABASE_METADATA_MARKER, DATABASES_PREFIX.length)
+      : -1;
+    if (metadataMarkerIndex > DATABASES_PREFIX.length) {
+      if (method !== 'GET') throw methodNotAllowed('GET');
+      await this.handleDatabaseMetadataFile(
+        request,
+        response,
+        requireDatabaseName(safeDecode(pathname.slice(DATABASES_PREFIX.length, metadataMarkerIndex))),
+        safeDecode(pathname.slice(metadataMarkerIndex + DATABASE_METADATA_MARKER.length)),
+      );
+      return;
+    }
     if (pathname.startsWith(DATABASES_PREFIX)) {
       if (method !== 'GET') throw methodNotAllowed('GET');
       await this.handleDatabaseDetail(
@@ -702,6 +726,28 @@ export class RtdbServer {
       metricCount,
       directory: reportedDatabaseDirectory(this.config, report.directory, database),
     });
+  }
+
+  /**
+   * `GET /api/v1/databases/:db/metadata/:file` — download one database-level metadata file as an attachment.
+   * The file name is a strict whitelist, so a crafted path can never reach a segment, WAL or arbitrary file.
+   */
+  private async handleDatabaseMetadataFile(
+    request: IncomingMessage,
+    response: ServerResponse,
+    database: string,
+    file: string,
+  ): Promise<void> {
+    this.requireAuth(request, 'query', database);
+    if (!DATABASE_METADATA_FILE_NAMES.includes(file)) {
+      throw new HttpFailure(400, ERROR_CODE.InvalidPoint, `Unsupported metadata file: ${file}`);
+    }
+    await this.requireDatabaseExists(database);
+    const filePath = join(resolve(this.config.dataDir), database, file);
+    if (!existsSync(filePath)) {
+      throw new HttpFailure(404, SERVER_ERROR_CODE.RouteNotFound, `Metadata file not found: ${file}`);
+    }
+    await this.sendDownload(response, filePath, file);
   }
 
   private async handleMetrics(request: IncomingMessage, response: ServerResponse, database: string): Promise<void> {
@@ -1236,6 +1282,23 @@ export class RtdbServer {
       'Content-Length': Buffer.byteLength(body),
     });
     response.end(body);
+  }
+
+  /** Stream a file as a browser download; only whitelisted metadata names reach here */
+  private sendDownload(response: ServerResponse, filePath: string, fileName: string): Promise<void> {
+    return new Promise<void>((resolvePromise, rejectPromise) => {
+      const stat = statSync(filePath);
+      response.writeHead(200, {
+        'Content-Type': MIME_TYPE_BY_EXTENSION[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+        'Content-Length': stat.size,
+        'Content-Disposition': `attachment; filename="${fileName}"`,
+        'Cache-Control': 'no-store',
+      });
+      const stream = createReadStream(filePath);
+      stream.on('error', rejectPromise);
+      stream.on('end', () => resolvePromise());
+      stream.pipe(response);
+    });
   }
 
   private sendFile(response: ServerResponse, filePath: string): Promise<void> {

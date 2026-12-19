@@ -167,6 +167,33 @@ describe('database size file details', () => {
     }
   });
 
+  it('HTTP metadata download streams the file as an attachment', async () => {
+    const dataDir = nextDataDir('metadata-download');
+    writeFileSync(join(dataDir, 'alpha', 'metrics.json'), '{"version":1,"metrics":[]}');
+    const { server, baseUrl } = await startServer(dataDir);
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/databases/alpha/metadata/metrics.json`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /application\/json/);
+      assert.equal(response.headers.get('content-disposition'), 'attachment; filename="metrics.json"');
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      // Startup preload may rebuild the inventory; the download must still return valid JSON for this database.
+      const downloaded = JSON.parse(await response.text()) as { database: string; version: number; metrics: string[] };
+      assert.equal(downloaded.database, 'alpha');
+      assert.equal(downloaded.version, 1);
+      assert.deepStrictEqual(downloaded.metrics, []);
+
+      const unsupported = await fetch(`${baseUrl}/api/v1/databases/alpha/metadata/retention.notes.txt`);
+      assert.equal(unsupported.status, 400);
+      const missing = await fetch(`${baseUrl}/api/v1/databases/alpha/metadata/quality.json`);
+      assert.equal(missing.status, 404);
+      const unknownDatabase = await fetch(`${baseUrl}/api/v1/databases/missing/metadata/metrics.json`);
+      assert.equal(unknownDatabase.status, 404);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('rtdbctl size --by-day --json exposes the same files array', async () => {
     const dataDir = nextDataDir('cli');
     const sink = captureIo();

@@ -180,6 +180,7 @@ export const ru: Record<MessageKey, string> = {
   'databases.filesTitle': 'Файлы за {day}',
   'databases.filesClose': 'Закрыть',
   'databases.metadataTitle': 'Файлы метаданных базы данных',
+  'databases.download': 'Скачать',
   'databases.retentionPlaceholder': 'напр. 30',
   'databases.apply': 'Применить',
   'databases.empty':

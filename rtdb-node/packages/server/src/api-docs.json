@@ -188,6 +188,37 @@
     {
       "group": "catalog",
       "method": "GET",
+      "path": "/api/v1/databases/{db}/metadata/{file}",
+      "summary": "Download one database-level metadata file as an attachment.",
+      "scope": "query",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+        },
+        {
+          "name": "file",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "One of `metrics.json`, `quality.json`, `retention.json`; any other name is rejected with `400 E_INVALID_POINT`."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "Raw file bytes with `Content-Type: application/json; charset=utf-8`, `Content-Disposition: attachment; filename=\"{file}\"` and `Cache-Control: no-store`."
+      },
+      "notes": [
+        "Requires the `query` scope; an unknown database returns `404 E_DB_NOT_FOUND` and a missing file returns `404 E_NOT_FOUND`.",
+        "The file name is a strict whitelist, so a crafted path cannot reach a segment, WAL or arbitrary file."
+      ]
+    },
+    {
+      "group": "catalog",
+      "method": "GET",
       "path": "/api/v1/metrics/{db}",
       "summary": "List the metrics of a database with their first/last timestamp and locked value type.",
       "scope": "query",

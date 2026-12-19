@@ -175,6 +175,7 @@ export const zh: Record<MessageKey, string> = {
   'databases.filesTitle': '{day} 的文件',
   'databases.filesClose': '关闭',
   'databases.metadataTitle': '数据库元数据文件',
+  'databases.download': '下载',
   'databases.retentionPlaceholder': '例如 30',
   'databases.apply': '应用',
   'databases.empty': '暂无数据库。写入至少一个点后自动创建。',

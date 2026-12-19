@@ -12,6 +12,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -916,6 +917,37 @@ type databaseFileEntry struct {
 	Name       string `json:"name"`
 	Bytes      int64  `json:"bytes"`
 	ModifiedAt int64  `json:"modifiedAt"`
+}
+
+// handleDatabaseMetadataFile serves one database-root metadata file as an attachment. The file name is
+// validated against a strict whitelist, so a crafted path cannot reach a segment, WAL or arbitrary file.
+func (s *Server) handleDatabaseMetadataFile(writer http.ResponseWriter, request *http.Request, database string, file string) {
+	if !databaseNamePattern.MatchString(database) {
+		writeError(writer, protocol.NewError("E_NOT_FOUND", "Database does not exist: %s", database))
+		return
+	}
+	if file != "metrics.json" && file != "quality.json" && file != "retention.json" {
+		writeError(writer, protocol.NewError("E_INVALID_POINT", "Unsupported metadata file: %s", file))
+		return
+	}
+	if !s.requireDatabaseExists(writer, request, database) {
+		return
+	}
+	content, err := os.ReadFile(filepath.Join(s.config.DataDir, database, file))
+	if err != nil {
+		if os.IsNotExist(err) {
+			writeError(writer, protocol.NewError("E_NOT_FOUND", "Metadata file not found: %s", file))
+		} else {
+			writeError(writer, protocol.NewError("E_IO", "Failed to read metadata file %s: %v", file, err))
+		}
+		return
+	}
+	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writer.Header().Set("Content-Length", strconv.Itoa(len(content)))
+	writer.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", file))
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.WriteHeader(http.StatusOK)
+	_, _ = writer.Write(content)
 }
 
 // databaseDetail measures one database directory through the shared core counter (no data-root lock;

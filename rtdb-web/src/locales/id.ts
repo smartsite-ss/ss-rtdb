@@ -180,6 +180,7 @@ export const id: Record<MessageKey, string> = {
   'databases.filesTitle': 'Berkas {day}',
   'databases.filesClose': 'Tutup',
   'databases.metadataTitle': 'Berkas metadata basis data',
+  'databases.download': 'Unduh',
   'databases.retentionPlaceholder': 'mis. 30',
   'databases.apply': 'Terapkan',
   'databases.empty':

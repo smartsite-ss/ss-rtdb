@@ -340,6 +340,27 @@ export class RtdbAdminApiClient {
     return this.request<RtdbDatabaseReport>('GET', `/api/v1/databases/${encodeURIComponent(database)}`);
   }
 
+  /**
+   * `GET /api/v1/databases/{database}/metadata/{file}` — download one database-root metadata file.
+   * The response is an attachment (`application/json`), so it is consumed as a Blob instead of JSON.
+   */
+  async downloadDatabaseMetadataFile(database: string, file: string): Promise<void> {
+    const path = `/api/v1/databases/${encodeURIComponent(database)}/metadata/${encodeURIComponent(file)}`;
+    const headers: Record<string, string> = {};
+    if (this.accessToken.length > 0) headers.Authorization = `Bearer ${this.accessToken}`;
+    const response = await fetch(`${this.apiBaseUrl}${path}`, { headers });
+    if (!response.ok) throw toApiError(response.status, await response.text());
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = file;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   async listMetrics(database: string): Promise<RtdbMetricSummary[]> {
     const body = await this.request<{ metrics: RtdbMetricSummary[] }>('GET', `/api/v1/metrics/${encodeURIComponent(database)}`);
     return body.metrics;
