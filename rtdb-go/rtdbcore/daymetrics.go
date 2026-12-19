@@ -102,26 +102,26 @@ func (e *Engine) MetricCount(ctx context.Context, database string) (int, error) 
 				activeDay = day
 			}
 		}
-		if entry, ok := e.metricCounts[database]; ok && entry.generation == generation &&
-			entry.today == today && entry.activeDay == activeDay &&
-			entry.committedBlocks == committedBlocks && equalUint32Slices(entry.dateNumbers, dateNumbers) {
-			count := len(entry.names)
-			e.writeMu.Unlock()
-			return count, nil
+		generationChanged := false
+		if entry, ok := e.metricCounts[database]; ok {
+			if entry.generation == generation && entry.today == today && entry.activeDay == activeDay &&
+				entry.committedBlocks == committedBlocks && equalUint32Slices(entry.dateNumbers, dateNumbers) {
+				count := len(entry.names)
+				e.writeMu.Unlock()
+				return count, nil
+			}
+			if entry.generation != generation {
+				generationChanged = true
+			}
 		}
 		verified := e.metricMetadataVerified[database]
 		epoch := e.metricMetadataEpoch[database]
+		overlay := overlayMetricNamesForDays(today, activeDay, buffered)
 		e.writeMu.Unlock()
 
-		excluded := map[uint32]struct{}{today: {}}
-		if activeDay != 0 {
-			excluded[activeDay] = struct{}{}
-		}
+		// Every existing day, today and the active segment's day included, is part of the persisted union.
 		persistedDays := make([]uint32, 0, len(dateNumbers))
 		for _, dateNumber := range dateNumbers {
-			if _, isExcluded := excluded[dateNumber]; isExcluded {
-				continue
-			}
 			if ctx != nil {
 				if err := ctx.Err(); err != nil {
 					return 0, rtdberrors.Wrap(rtdberrors.CodeInternal, err, "engine: metric count canceled")
@@ -150,10 +150,10 @@ func (e *Engine) MetricCount(ctx context.Context, database string) (int, error) 
 
 		var baseMetrics []string
 		persisted := true
-		if recordValid && datesMatch && verified {
+		if recordValid && datesMatch && verified && !generationChanged {
 			baseMetrics = existingRecord.Metrics
 		} else {
-			refresh, err := e.refreshMetricMetadataForDatabase(database, excluded, nil)
+			refresh, err := e.refreshMetricMetadataForDatabase(database, nil, nil, overlay)
 			if err != nil {
 				return 0, err
 			}
@@ -167,29 +167,6 @@ func (e *Engine) MetricCount(ctx context.Context, database string) (int, error) 
 		}
 		for _, metric := range buffered {
 			names[metric] = struct{}{}
-		}
-		for _, dateNumber := range dateNumbers {
-			if _, isExcluded := excluded[dateNumber]; !isExcluded {
-				continue
-			}
-			hasSegments, err := store.DayDirectoryHasSegmentFiles(e.dayDirectoryPath(database, dateNumber), dateNumber)
-			if err != nil {
-				return 0, err
-			}
-			if !hasSegments {
-				continue
-			}
-			snapshot, err := store.ReadDayMetricsFromSegments(store.DayMetricsSegmentReadOptions{
-				DataDir:    e.dataDir,
-				Database:   database,
-				DateNumber: dateNumber,
-			})
-			if err != nil {
-				return 0, err
-			}
-			for _, metric := range snapshot.Metrics {
-				names[metric] = struct{}{}
-			}
 		}
 
 		currentToday := format.DateNumberFromTimestamp(time.Now().UnixMilli())
@@ -245,8 +222,7 @@ func (e *Engine) MetricCount(ctx context.Context, database string) (int, error) 
 // RebuildMetricMetadata rebuilds the derived metric metadata of a database, optionally limited to an
 // inclusive day range. Days inside the range are force-rebuilt from segments (existing day sidecars
 // ignored); days outside the range reuse valid day sidecars and are rebuilt only when missing or
-// invalid. Today and the active segment's day are never persisted but still reflected in the returned
-// metric count. `metrics.json` is rewritten atomically and engine caches are cleared. Idempotent and
+// invalid. Today and the active segment's day are persisted as well, with buffered metric keys merged in. `metrics.json` is rewritten atomically and engine caches are cleared. Idempotent and
 // crash-safe.
 func (e *Engine) RebuildMetricMetadata(ctx context.Context, database string, options MetricMetadataRebuildOptions) (MetricMetadataRebuildResult, error) {
 	if err := e.ready(ctx); err != nil {
@@ -272,12 +248,15 @@ func (e *Engine) RebuildMetricMetadata(ctx context.Context, database string, opt
 	defer e.writeMu.Unlock()
 
 	today := format.DateNumberFromTimestamp(time.Now().UnixMilli())
-	excluded := map[uint32]struct{}{today: {}}
 	activeDay := uint32(0)
-	if day, ok := e.activeSegmentDay(database); ok {
-		activeDay = day
-		excluded[day] = struct{}{}
+	var buffered []string
+	if context, ok := e.existingDatabase(database); ok {
+		buffered = context.writer.bufferedMetricNames()
+		if day := context.writer.appender.ActiveDay(); day != 0 {
+			activeDay = day
+		}
 	}
+	overlay := overlayMetricNamesForDays(today, activeDay, buffered)
 	existingDays, err := store.ListDayDirectories(e.dataDir, database)
 	if err != nil {
 		return MetricMetadataRebuildResult{}, err
@@ -292,32 +271,10 @@ func (e *Engine) RebuildMetricMetadata(ctx context.Context, database string, opt
 			continue
 		}
 		selectedDays = append(selectedDays, dateNumber)
-		if _, isExcluded := excluded[dateNumber]; !isExcluded {
-			forcedDays[dateNumber] = struct{}{}
-		}
+		forcedDays[dateNumber] = struct{}{}
 	}
 	rebuiltSet := make(map[uint32]struct{})
-	for _, dateNumber := range selectedDays {
-		if _, isExcluded := excluded[dateNumber]; !isExcluded {
-			continue
-		}
-		// Today / active day: rebuild from segments for the result only (never persist a sidecar).
-		hasSegments, err := store.DayDirectoryHasSegmentFiles(e.dayDirectoryPath(database, dateNumber), dateNumber)
-		if err != nil {
-			return MetricMetadataRebuildResult{}, err
-		}
-		if hasSegments {
-			if _, err := store.ReadDayMetricsFromSegments(store.DayMetricsSegmentReadOptions{
-				DataDir:    e.dataDir,
-				Database:   database,
-				DateNumber: dateNumber,
-			}); err != nil {
-				return MetricMetadataRebuildResult{}, err
-			}
-		}
-		rebuiltSet[dateNumber] = struct{}{}
-	}
-	refresh, err := e.refreshMetricMetadataForDatabase(database, excluded, forcedDays)
+	refresh, err := e.refreshMetricMetadataForDatabase(database, nil, forcedDays, overlay)
 	if err != nil {
 		return MetricMetadataRebuildResult{}, err
 	}
@@ -325,9 +282,7 @@ func (e *Engine) RebuildMetricMetadata(ctx context.Context, database string, opt
 		rebuiltSet[dateNumber] = struct{}{}
 	}
 	for _, dateNumber := range selectedDays {
-		if _, isExcluded := excluded[dateNumber]; !isExcluded {
-			rebuiltSet[dateNumber] = struct{}{}
-		}
+		rebuiltSet[dateNumber] = struct{}{}
 	}
 	rebuiltDays := make([]uint32, 0, len(rebuiltSet))
 	for dateNumber := range rebuiltSet {
@@ -347,28 +302,8 @@ func (e *Engine) RebuildMetricMetadata(ctx context.Context, database string, opt
 	for _, metric := range refresh.Record.Metrics {
 		names[metric] = struct{}{}
 	}
-	for _, dateNumber := range existingDays {
-		if _, isExcluded := excluded[dateNumber]; !isExcluded {
-			continue
-		}
-		hasSegments, err := store.DayDirectoryHasSegmentFiles(e.dayDirectoryPath(database, dateNumber), dateNumber)
-		if err != nil {
-			return MetricMetadataRebuildResult{}, err
-		}
-		if !hasSegments {
-			continue
-		}
-		snapshot, err := store.ReadDayMetricsFromSegments(store.DayMetricsSegmentReadOptions{
-			DataDir:    e.dataDir,
-			Database:   database,
-			DateNumber: dateNumber,
-		})
-		if err != nil {
-			return MetricMetadataRebuildResult{}, err
-		}
-		for _, metric := range snapshot.Metrics {
-			names[metric] = struct{}{}
-		}
+	for _, metric := range buffered {
+		names[metric] = struct{}{}
 	}
 	generation := int64(0)
 	committedBlocks := int64(0)
@@ -421,13 +356,15 @@ func (e *Engine) refreshMetricMetadataForDatabase(
 	database string,
 	excludedDays map[uint32]struct{},
 	forcedDays map[uint32]struct{},
+	overlay map[uint32][]string,
 ) (store.DatabaseMetricsRefreshResult, error) {
 	return store.RefreshDatabaseMetrics(store.DatabaseMetricsRefreshOptions{
-		DataDir:      e.dataDir,
-		Database:     database,
-		ExcludedDays: excludedDays,
-		ForcedDays:   forcedDays,
-		Persist:      true,
+		DataDir:        e.dataDir,
+		Database:       database,
+		ExcludedDays:   excludedDays,
+		ForcedDays:     forcedDays,
+		OverlayMetrics: overlay,
+		Persist:        true,
 	})
 }
 
@@ -436,11 +373,15 @@ func (e *Engine) refreshMetricMetadataForDatabase(
 // verification are cleared so the next metric count retries.
 func (e *Engine) tryRefreshDatabaseMetricsLocked(database string) {
 	today := format.DateNumberFromTimestamp(time.Now().UnixMilli())
-	excluded := map[uint32]struct{}{today: {}}
-	if activeDay, ok := e.activeSegmentDay(database); ok {
-		excluded[activeDay] = struct{}{}
+	activeDay := uint32(0)
+	var buffered []string
+	if context, ok := e.existingDatabase(database); ok {
+		buffered = context.writer.bufferedMetricNames()
+		if day := context.writer.appender.ActiveDay(); day != 0 {
+			activeDay = day
+		}
 	}
-	refresh, err := e.refreshMetricMetadataForDatabase(database, excluded, nil)
+	refresh, err := e.refreshMetricMetadataForDatabase(database, nil, nil, overlayMetricNamesForDays(today, activeDay, buffered))
 	delete(e.metricCounts, database)
 	delete(e.metricSnapshots, database)
 	if err != nil {
@@ -454,6 +395,18 @@ func (e *Engine) tryRefreshDatabaseMetricsLocked(database string) {
 	} else {
 		delete(e.metricMetadataVerified, database)
 	}
+}
+
+// overlayMetricNamesForDays maps buffered metric keys to the open days whose sidecar should receive them.
+func overlayMetricNamesForDays(today uint32, activeDay uint32, buffered []string) map[uint32][]string {
+	if len(buffered) == 0 {
+		return nil
+	}
+	overlay := map[uint32][]string{today: buffered}
+	if activeDay != 0 {
+		overlay[activeDay] = buffered
+	}
+	return overlay
 }
 
 func equalUint32Slices(left []uint32, right []uint32) bool {

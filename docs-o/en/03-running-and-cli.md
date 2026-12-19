@@ -335,7 +335,7 @@ rtdbctl metadata rebuild plant_a --from 20261201 --to 20261219
 Offline maintenance of the derived metric inventories: the per-day `{yyyyMMdd}/{yyyyMMdd}.metrics`
 sidecars and the database-level `{database}/metrics.json` union. Days inside the optional inclusive
 `yyyyMMdd` range are force-rebuilt from the segment files; days outside it are reused when their sidecar
-is still valid. Today and the active segment's day are never persisted but still counted. Like `repair`,
+is still valid. Today and the active segment's day are persisted as well, with buffered keys merged in. Like `repair`,
 this command must run with the server stopped. `--json` reports `database`, `startDay` / `endDay` (numbers
 or `null`), `rebuiltDays` (ascending) and `metricCount`. Formats: `spec/format/day-metrics-v1.md` and
 `spec/format/database-metrics-v1.md`; operational context: 08 §1.
@@ -424,3 +424,4 @@ systemctl start ss-rtdb
 | 2026-12-17 | §2.4 `status` output adds `write.backfilled` and the `disk.*` lines with their definitions; the Go `rtdbctl status` text output now includes `cpu.*` / `memory.*` / `segments.openFiles` / `cache.blocks`, matching the Node output fields and order | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §2 `--restart` built-in installer: the version-check wait defaults to 180 s instead of 30 s (`RTDB_WAIT` overrides; large data roots take 30–60 s to start); rollback now stops a still-starting new instance before restoring the previous release, so no new process lingers under the old symlink | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §2 adds the offline `metadata rebuild <db> [--from/--to]` subcommand to the command table and §2.14 (day + database metric inventories, `--json` payload, server-stopped requirement); 08 §1 now cross-references §2.14 | Tencent Hunyuan Hy |
+| 2026-12-19 | §2.14 now states that today and the active day are persisted too, with buffered metric keys merged in | Tencent Hunyuan Hy |

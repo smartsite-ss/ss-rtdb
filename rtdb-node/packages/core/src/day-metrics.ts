@@ -93,6 +93,12 @@ export interface DayMetricsLoadOptions {
    * rebuild `rebuildMetricMetadata`).
    */
   forceRebuild?: boolean;
+  /**
+   * Metric names known from the write buffer for this day. They are stable keys only (never values or
+   * timestamps) and are merged into the sidecar so a newly seen metric is persisted immediately instead
+   * of waiting for its first flush / day rollover.
+   */
+  extraMetrics?: readonly string[];
 }
 
 export interface DayMetricsSnapshot {
@@ -152,22 +158,61 @@ export function encodeDayMetricsFile(record: DayMetricsFileRecord): string {
  */
 export function loadDayMetrics(options: DayMetricsLoadOptions): DayMetricsSnapshot {
   const { store, reader, database, dateNumber, persist } = options;
+  const extraMetrics = options.extraMetrics ?? [];
   const dayDirectory = store.dayDirectoryPath(database, dateNumber);
   const files = collectDaySegmentFiles(dayDirectory, dateNumber);
   const fingerprint = computeDayMetricsFingerprint(files);
   const sidecarPath = join(dayDirectory, formatDayMetricsFileName(dateNumber));
 
   if (files.length === 0) {
-    // No segment files: an empty inventory; do not create a sidecar (clean up a stale one when possible).
-    if (persist) removeFileQuietly(sidecarPath);
-    return { dateNumber, metrics: [], fingerprint, rebuilt: false, persisted: false };
+    // A freshly opened day can hold only WAL (no segment yet). An existing sidecar with the empty-file
+    // fingerprint is still valid, and buffered keys are stable metadata: create/update it once instead of
+    // waiting for the first block flush.
+    const existing = options.forceRebuild === true
+      ? null
+      : readValidDayMetricsFile(sidecarPath, dateNumber, fingerprint);
+    if (existing !== null) {
+      const merged = mergeMetricNames(existing, extraMetrics);
+      if (!merged.changed) return { dateNumber, metrics: existing, fingerprint, rebuilt: false, persisted: false };
+      if (persist) {
+        const persisted = writeFileAtomic(
+          sidecarPath,
+          encodeDayMetricsFile({ version: DAY_METRICS_VERSION, day: dateNumber, fingerprint, metrics: merged.metrics }),
+          'day metric sidecar',
+        );
+        return { dateNumber, metrics: merged.metrics, fingerprint, rebuilt: false, persisted };
+      }
+      return { dateNumber, metrics: merged.metrics, fingerprint, rebuilt: false, persisted: false };
+    }
+    if (extraMetrics.length === 0 || !persist) {
+      if (persist) removeFileQuietly(sidecarPath);
+      return { dateNumber, metrics: [], fingerprint, rebuilt: false, persisted: false };
+    }
+    const metrics = [...new Set(extraMetrics)].sort(compareUtf8Bytes);
+    const persisted = writeFileAtomic(
+      sidecarPath,
+      encodeDayMetricsFile({ version: DAY_METRICS_VERSION, day: dateNumber, fingerprint, metrics }),
+      'day metric sidecar',
+    );
+    return { dateNumber, metrics, fingerprint, rebuilt: true, persisted };
   }
 
   const existing = options.forceRebuild === true
     ? null
     : readValidDayMetricsFile(sidecarPath, dateNumber, fingerprint);
   if (existing !== null) {
-    return { dateNumber, metrics: existing, fingerprint, rebuilt: false, persisted: false };
+    const merged = mergeMetricNames(existing, extraMetrics);
+    if (!merged.changed) {
+      return { dateNumber, metrics: existing, fingerprint, rebuilt: false, persisted: false };
+    }
+    const persisted = persist
+      ? writeFileAtomic(
+          sidecarPath,
+          encodeDayMetricsFile({ version: DAY_METRICS_VERSION, day: dateNumber, fingerprint, metrics: merged.metrics }),
+          'day metric sidecar',
+        )
+      : false;
+    return { dateNumber, metrics: merged.metrics, fingerprint, rebuilt: false, persisted };
   }
 
   const names = new Set<string>();
@@ -175,7 +220,7 @@ export function loadDayMetrics(options: DayMetricsLoadOptions): DayMetricsSnapsh
     const segmentNames = reader.metricNamesOfSegmentFile(file.segmentFilePath, file.indexFilePath);
     for (const metricName of segmentNames) names.add(metricName);
   }
-  const metrics = [...names].sort(compareUtf8Bytes);
+  const metrics = mergeMetricNames([...names], extraMetrics).metrics;
   let persisted = false;
   if (persist && metrics.length > 0) {
     const content = encodeDayMetricsFile({
@@ -187,6 +232,22 @@ export function loadDayMetrics(options: DayMetricsLoadOptions): DayMetricsSnapsh
     persisted = writeFileAtomic(sidecarPath, content, 'day metric sidecar');
   }
   return { dateNumber, metrics, fingerprint, rebuilt: true, persisted };
+}
+
+/**
+ * Merge stable metric keys into a base list. Only names are stored — never real-time values, timestamps or
+ * counters — so a write that does not introduce a new key cannot change the persisted metadata body.
+ */
+function mergeMetricNames(base: readonly string[], extra: readonly string[]): { metrics: string[]; changed: boolean } {
+  const names = new Set(base);
+  let changed = false;
+  for (const name of extra) {
+    if (!names.has(name)) {
+      names.add(name);
+      changed = true;
+    }
+  }
+  return { metrics: [...names].sort(compareUtf8Bytes), changed };
 }
 
 /** Whether the day directory contains at least one primary or backfill segment file (false when missing) */

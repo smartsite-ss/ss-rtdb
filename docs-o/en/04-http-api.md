@@ -443,8 +443,9 @@ Archived and retention-deleted days are excluded, and an empty database reports 
 the segments through two levels of rebuildable metadata: per-day `{yyyyMMdd}/{yyyyMMdd}.metrics` sidecars
 (see `spec/format/day-metrics-v1.md`) and the database-level `{database}/metrics.json` (see
 `spec/format/database-metrics-v1.md`). The fast path reads the length of the database file's `metrics` array
-and overlays today's / the active day's names plus buffered metrics; a missing, invalid or stale file is rebuilt
-and cascaded back to disk on demand, and the active day is never persisted.
+and overlays buffered metrics; a missing, invalid or stale file, or the first write of a new metric key,
+triggers one rebuild that cascades the day files (today and the active day included) back to disk. Only stable
+metric keys are persisted — never real-time values or timestamps — so ordinary writes do not touch the files.
 
 `days[].files[].modifiedAt` is the file's modification time (ms epoch); the console renders it as a local
 `YYYY-MM-DD HH:mm:ss` in the file dialog, which tells a long-sealed day directory apart from a segment that is
@@ -881,3 +882,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-17 | §4 query primitives share one validation contract (`db` missing/invalid `E_INVALID_POINT`, `metricName` missing/empty `E_BAD_METRIC_NAME`, unknown database/metric 404); §4.5 states i64 `linear` rounding is half away from zero (`-1.5` → `-2`) and documents the `timestamps`/`mode` error codes; §8 `status.write` gains `backfilled` with its semantics and `rtdb_write_backfilled_total` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 database detail adds `metricCount` (distinct metric names across all existing day directories plus buffered metrics, equal to the `GET /api/v1/metrics/:db` length, backed by rebuildable `{yyyyMMdd}.metrics` sidecars); API-docs / OpenAPI summaries updated and the sidecar contract recorded in `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 `metricCount` now describes the two-level derived metadata: the database-level `{database}/metrics.json` fast path plus the today/active-day and buffered overlay, with a cascaded rebuild on invalidation; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5.1 now states that today / the active day are included in the persisted union; a new metric key triggers one cascaded rebuild while ordinary writes leave the metadata files untouched | Tencent Hunyuan Hy |

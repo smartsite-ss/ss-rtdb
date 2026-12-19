@@ -323,7 +323,7 @@ rtdbctl metadata rebuild plant_a --from 20261201 --to 20261219
 
 离线重建派生指标清单：日级 `{yyyyMMdd}/{yyyyMMdd}.metrics` 侧车与库级 `{database}/metrics.json` 并集。
 `--from` / `--to`（`yyyyMMdd`，含首末）范围内的日强制从段文件重建，范围外的日仅在侧车失效时重建；
-当天与活跃段所在日不落盘但仍计入结果。与 `repair` 一样必须在服务停止后执行。`--json` 输出
+当天与活跃段所在日同样落盘，并合并缓冲中的新 key。与 `repair` 一样必须在服务停止后执行。`--json` 输出
 `database`、`startDay` / `endDay`（数值或 `null`）、`rebuiltDays`（升序）与 `metricCount`。格式契约见
 `spec/format/day-metrics-v1.md` 与 `spec/format/database-metrics-v1.md`，运维背景见 08 §1。
 
@@ -404,3 +404,4 @@ systemctl start ss-rtdb
 | 2026-12-17 | §2.4 `status` 输出新增 `write.backfilled` 与 `disk.*` 行并说明口径；Go `rtdbctl status` 文本输出补齐 `cpu.*` / `memory.*` / `segments.openFiles` / `cache.blocks`，与 Node 输出字段及顺序一致 | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §2 `--restart` 内置安装器：版本校验等待默认值由 30 秒改为 180 秒（`RTDB_WAIT` 可调，覆盖大库启动 30–60 秒场景）；回滚前先停止仍在启动的新实例再切回旧 release，避免旧软链下残留新进程 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §2 命令表与新增 §2.14 登记离线子命令 `metadata rebuild <db> [--from/--to]`（日级 + 库级指标清单、`--json` 载荷、须停服执行）；修正 08 §1 对该小节的交叉引用 | Tencent Hunyuan Hy |
+| 2026-12-19 | §2.14 改为当天与活跃日同样落盘，并合并缓冲中的新 key | Tencent Hunyuan Hy |

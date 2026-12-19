@@ -156,7 +156,7 @@ const stats = await rtdb.stats();            // 运行时指标（见 §7）
 
 `rebuildMetricMetadata(database, { startDay?, endDay? })`（Go 侧为
 `Engine.RebuildMetricMetadata(ctx, database, MetricMetadataRebuildOptions{StartDay, EndDay})`）用于修复手动增删
-日目录或改写侧车造成的两级元数据不一致：范围内所有现存日强制从段文件重建（今天与活动日不落盘），范围外的
+日目录或改写侧车造成的两级元数据不一致：范围内所有现存日强制从段文件重建（今天与活动日同样落盘），范围外的
 日级清单缺失或失效则兜底重建，最后原子写库级清单并清空缓存。返回 `{ database, startDay, endDay,
 rebuiltDays, metricCount }`；日期非法或 `startDay > endDay` 抛 `E_INVALID_RANGE`。契约见
 `spec/format/database-metrics-v1.md` §6.3。
@@ -284,3 +284,4 @@ main()
 | 2026-12-17 | §4 补充 `queryAt` 的 i64 取整口径（四舍五入、半值远离零）与 `timestamps` 上限错误码；§7 `stats().write` 新增 `backfilledPoints` 并说明语义 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 新增 `metricCount(database)`（Go `Engine.MetricCount`）：现存日目录与内存缓冲的指标名去重计数，由可重建的日级 `.metrics` 侧车支撑 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 补充 `rebuildMetricMetadata`（Go `Engine.RebuildMetricMetadata`）范围重建 API 与两级元数据说明；契约见 `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` 改为今天与活动日也落盘；新 key 触发一次派生文件刷新，且只存稳定指标名 | Tencent Hunyuan Hy |

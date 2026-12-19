@@ -464,7 +464,7 @@ function readdirSegmentName(dayDirectory: string): string {
 /* ---------- Engine integration ---------- */
 
 describe('database metrics: engine metricCount and rebuildMetricMetadata', () => {
-  it('cascades day sidecars into metrics.json and keeps today out of the persisted file', async () => {
+  it('cascades day sidecars into metrics.json and persists today when a new key appears', async () => {
     const dataDir = createDataDir();
     await writeClosed(dataDir, 'db', [
       point('m.a', DAY_A),
@@ -488,15 +488,15 @@ describe('database metrics: engine metricCount and rebuildMetricMetadata', () =>
       assert.equal(await engine.metricCount('db'), 4);
       const afterToday = readMetadata(dataDir, 'db');
       assert.ok(afterToday !== null);
-      assert.deepEqual(afterToday.days.map((entry) => entry.day), [DAY_A_NUMBER, DAY_B_NUMBER]);
-      assert.deepEqual(afterToday.metrics, ['m.a', 'm.b', 'm.c']);
-      assert.equal(existsSync(daySidecarPath(dataDir, 'db', todayNumber)), false);
+      assert.deepEqual(afterToday.days.map((entry) => entry.day), [DAY_A_NUMBER, DAY_B_NUMBER, todayNumber]);
+      assert.deepEqual(afterToday.metrics, ['m.a', 'm.b', 'm.c', 'm.today']);
+      assert.deepEqual(readSidecarFile(dataDir, 'db', todayNumber).metrics, ['m.today']);
     } finally {
       await engine.close();
     }
   });
 
-  it('uses the metrics.json fast path without reading day sidecars until metadata is invalidated', async () => {
+  it('refreshes the sidecars when a new key appears and repairs tampered sidecars on a forced rebuild', async () => {
     const dataDir = createDataDir();
     await writeClosed(dataDir, 'db', [point('m.a', DAY_A), point('m.b', DAY_A + 1000)]);
     const engine = await openEngine(dataDir);
@@ -506,10 +506,11 @@ describe('database metrics: engine metricCount and rebuildMetricMetadata', () =>
       assert.deepEqual(original.metrics, ['m.a', 'm.b']);
       tamperSidecarMetrics(dataDir, 'db', DAY_A_NUMBER, ['ghost.metric']);
 
-      // A write to today invalidates the cached count but not the verified metrics.json fast path.
+      // A new key triggers one refresh: the tampered sidecar is still trusted (its fingerprint matches),
+      // and the buffered new key is persisted into today's sidecar immediately.
       await engine.writeBatch('db', [point('m.today', Date.now())]);
-      assert.equal(await engine.metricCount('db'), 3);
-      assert.deepEqual(readMetadata(dataDir, 'db')!.metrics, ['m.a', 'm.b']);
+      assert.equal(await engine.metricCount('db'), 2);
+      assert.deepEqual(readMetadata(dataDir, 'db')!.metrics, ['ghost.metric', 'm.today']);
 
       // A forced range rebuild ignores the tampered sidecar and repairs both files.
       const rangeResult = await engine.rebuildMetricMetadata('db', {
@@ -524,7 +525,7 @@ describe('database metrics: engine metricCount and rebuildMetricMetadata', () =>
         metricCount: 3,
       });
       assert.deepEqual(readSidecarFile(dataDir, 'db', DAY_A_NUMBER).metrics, ['m.a', 'm.b']);
-      assert.deepEqual(readMetadata(dataDir, 'db')!.metrics, ['m.a', 'm.b']);
+      assert.deepEqual(readMetadata(dataDir, 'db')!.metrics, ['m.a', 'm.b', 'm.today']);
 
       const fullResult = await engine.rebuildMetricMetadata('db');
       assert.equal(fullResult.startDay, null);

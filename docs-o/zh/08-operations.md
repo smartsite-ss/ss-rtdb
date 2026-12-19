@@ -16,7 +16,7 @@
         ├── 20261017-000.idx  # 段内索引快照（可由 .seg 重建）
         ├── 20261017-001.seg  # 上一个段达到 storage.segment.maxBytes 后滚动生成
         ├── 20261017-001.idx
-        ├── 20261017.metrics  # 日级指标清单侧车（派生缓存、可重建；仅非活跃日写盘）
+        ├── 20261017.metrics  # 日级指标清单侧车（派生缓存、可重建；新 key 时写盘）
         └── 20261017.wal      # 预写日志（仅当日；刷盘后截断）
 ```
 
@@ -383,3 +383,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-17 | §9 说明 `write.backfilled` / `rtdb_write_backfilled_total` 的回补统计口径与块 / 段标志；明确进程资源指标族在 Node / Go 两侧同口径暴露 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 目录树新增 `{yyyyMMdd}.metrics`（日级指标清单侧车），说明其派生 / 可重建性质、仅非活跃日落盘及在 `metricCount` 中的作用 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 补充库级 `metrics.json` 清单：`metricCount` 快速路径、日级侧车的同操作级联、写失败只告警及 `rtdbctl metadata rebuild` 修复方式（见 03 §2.14） | Tencent Hunyuan Hy |
+| 2026-12-19 | §1 更新侧车落盘规则：当天/活跃日在新 key 出现或文件缺失时写盘；元数据体只含稳定指标名，已知 key 的写入不会重写 | Tencent Hunyuan Hy |

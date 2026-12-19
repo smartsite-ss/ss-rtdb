@@ -416,3 +416,34 @@ describe('day metrics: HTTP database detail', () => {
     }
   });
 });
+
+describe('day metrics: stable metadata body', () => {
+  it('rewrites the sidecar only when a new metric key appears', async () => {
+    const dataDir = createDataDir();
+    const engine = await openEngine(dataDir);
+    try {
+      const timestamp = Date.now();
+      const dayNumber = dateNumberFromTimestamp(timestamp);
+      await engine.writeBatch('db', [point('m.one', timestamp)]);
+      assert.equal(await engine.metricCount('db'), 1);
+      const sidecar = join(dataDir, 'db', formatDateFolderName(dayNumber), formatDayMetricsFileName(dayNumber));
+      assert.ok(existsSync(sidecar));
+      const before = readFileSync(sidecar, 'utf8');
+
+      // More values / timestamps of a known key must not change the metadata body.
+      await engine.writeBatch('db', [point('m.one', timestamp + 1, 2), point('m.one', timestamp + 2, 3)]);
+      assert.equal(await engine.metricCount('db'), 1);
+      assert.equal(readFileSync(sidecar, 'utf8'), before);
+
+      // The first write of a new key persists it into the same sidecar immediately.
+      await engine.writeBatch('db', [point('m.two', timestamp + 3)]);
+      assert.equal(await engine.metricCount('db'), 2);
+      assert.deepEqual((JSON.parse(readFileSync(sidecar, 'utf8')) as { metrics: string[] }).metrics, [
+        'm.one',
+        'm.two',
+      ]);
+    } finally {
+      await engine.close();
+    }
+  });
+});

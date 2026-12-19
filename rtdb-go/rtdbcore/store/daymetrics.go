@@ -74,6 +74,9 @@ type DayMetricsLoadOptions struct {
 	Persist bool
 	// ForceRebuild ignores any existing sidecar and always rebuilds from the segment files.
 	ForceRebuild bool
+	// ExtraMetrics are stable metric keys still held in the write buffer for this day. They are merged
+	// into the sidecar so a newly seen key is persisted immediately, without values or timestamps.
+	ExtraMetrics []string
 }
 
 // DayMetricsSnapshot is the result of LoadDayMetrics.
@@ -193,7 +196,41 @@ func LoadDayMetrics(options DayMetricsLoadOptions) (DayMetricsSnapshot, error) {
 	}
 
 	if len(files) == 0 {
-		if options.Persist {
+		// A freshly opened day can hold only WAL. A sidecar carrying the empty-file fingerprint is still
+		// valid; buffered keys are stable metadata and are merged in before the first block flush.
+		if !options.ForceRebuild {
+			if existing, ok := readValidDayMetricsFile(sidecarPath, options.DateNumber, fingerprint); ok {
+				metrics, changed := mergeDayMetricNames(existing, options.ExtraMetrics)
+				snapshot.Metrics = metrics
+				if !changed {
+					return snapshot, nil
+				}
+				if options.Persist {
+					content := EncodeDayMetricsFile(DayMetricsFileRecord{
+						Version: DayMetricsVersion, Day: options.DateNumber, Fingerprint: fingerprint, Metrics: metrics,
+					})
+					if err := atomicfile.Write(sidecarPath, content, 0o644); err != nil {
+						log.Printf("[ss-rtdb] Failed to write the day metric sidecar %s: %v", sidecarPath, err)
+					} else {
+						snapshot.Persisted = true
+					}
+				}
+				return snapshot, nil
+			}
+		}
+		if len(options.ExtraMetrics) > 0 && options.Persist {
+			metrics, _ := mergeDayMetricNames(nil, options.ExtraMetrics)
+			content := EncodeDayMetricsFile(DayMetricsFileRecord{
+				Version: DayMetricsVersion, Day: options.DateNumber, Fingerprint: fingerprint, Metrics: metrics,
+			})
+			if err := atomicfile.Write(sidecarPath, content, 0o644); err != nil {
+				log.Printf("[ss-rtdb] Failed to write the day metric sidecar %s: %v", sidecarPath, err)
+			} else {
+				snapshot.Metrics = metrics
+				snapshot.Rebuilt = true
+				snapshot.Persisted = true
+			}
+		} else if options.Persist {
 			_ = os.Remove(sidecarPath)
 		}
 		return snapshot, nil
@@ -201,7 +238,21 @@ func LoadDayMetrics(options DayMetricsLoadOptions) (DayMetricsSnapshot, error) {
 
 	if !options.ForceRebuild {
 		if existing, ok := readValidDayMetricsFile(sidecarPath, options.DateNumber, fingerprint); ok {
-			snapshot.Metrics = existing
+			metrics, changed := mergeDayMetricNames(existing, options.ExtraMetrics)
+			snapshot.Metrics = metrics
+			if !changed {
+				return snapshot, nil
+			}
+			if options.Persist {
+				content := EncodeDayMetricsFile(DayMetricsFileRecord{
+					Version: DayMetricsVersion, Day: options.DateNumber, Fingerprint: fingerprint, Metrics: metrics,
+				})
+				if err := atomicfile.Write(sidecarPath, content, 0o644); err != nil {
+					log.Printf("[ss-rtdb] Failed to write the day metric sidecar %s: %v", sidecarPath, err)
+				} else {
+					snapshot.Persisted = true
+				}
+			}
 			return snapshot, nil
 		}
 	}
@@ -216,11 +267,11 @@ func LoadDayMetrics(options DayMetricsLoadOptions) (DayMetricsSnapshot, error) {
 			names[name] = struct{}{}
 		}
 	}
-	metrics := make([]string, 0, len(names))
+	base := make([]string, 0, len(names))
 	for name := range names {
-		metrics = append(metrics, name)
+		base = append(base, name)
 	}
-	sort.Strings(metrics)
+	metrics, _ := mergeDayMetricNames(base, options.ExtraMetrics)
 	snapshot.Metrics = metrics
 	snapshot.Rebuilt = true
 
@@ -360,6 +411,28 @@ func collectDaySegmentFiles(dayDirectory string, dateNumber uint32) ([]daySegmen
 	}
 	sort.Slice(files, func(left, right int) bool { return files[left].name < files[right].name })
 	return files, nil
+}
+
+// mergeDayMetricNames merges stable metric keys into a base list, sorted by UTF-8 byte order. Only names are
+// stored — never real-time values, timestamps or counters — so writes of known keys never change the body.
+func mergeDayMetricNames(base []string, extra []string) ([]string, bool) {
+	names := make(map[string]struct{}, len(base)+len(extra))
+	for _, name := range base {
+		names[name] = struct{}{}
+	}
+	changed := false
+	for _, name := range extra {
+		if _, ok := names[name]; !ok {
+			names[name] = struct{}{}
+			changed = true
+		}
+	}
+	metrics := make([]string, 0, len(names))
+	for name := range names {
+		metrics = append(metrics, name)
+	}
+	sort.Strings(metrics)
+	return metrics, changed
 }
 
 // readValidDayMetricsFile reads and validates a sidecar; ok=false when missing or invalid.

@@ -105,7 +105,7 @@ func databaseMetricsBytes(t *testing.T, dataDir, database string) string {
 	return string(raw)
 }
 
-func TestDatabaseMetricsFileCreatedByMetricCountAndExcludesToday(t *testing.T) {
+func TestDatabaseMetricsFileCreatedByMetricCountAndPersistsToday(t *testing.T) {
 	dataDir := t.TempDir()
 	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
 	dayB := dayA + 24*time.Hour.Milliseconds()
@@ -139,15 +139,12 @@ func TestDatabaseMetricsFileCreatedByMetricCountAndExcludesToday(t *testing.T) {
 		t.Fatalf("metric count after today's write = %d, err = %v, want 4", count, err)
 	}
 	afterToday := requireDatabaseMetricsRecord(t, dataDir, "db")
-	requireDatabaseMetricsDays(t, afterToday, dayANumber, dayBNumber)
-	requireEngineMetricNames(t, afterToday, "m.a", "m.b", "m.c")
-	todaySidecar := filepath.Join(dataDir, "db", fmt.Sprintf("%08d", today), format.FormatDayMetricsFileName(today))
-	if _, err := os.Stat(todaySidecar); !os.IsNotExist(err) {
-		t.Fatalf("today's sidecar must not be persisted: %v", err)
-	}
+	requireDatabaseMetricsDays(t, afterToday, dayANumber, dayBNumber, today)
+	requireEngineMetricNames(t, afterToday, "m.a", "m.b", "m.c", "m.today")
+	requireSidecarNames(t, dataDir, "db", today, "m.today")
 }
 
-func TestMetricCountFastPathUsesDatabaseMetricsUntilInvalidated(t *testing.T) {
+func TestMetricCountRefreshesOnNewKeyAndRepairsOnForcedRebuild(t *testing.T) {
 	dataDir := t.TempDir()
 	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
 	dayANumber := format.DateNumberFromTimestamp(dayA)
@@ -165,14 +162,15 @@ func TestMetricCountFastPathUsesDatabaseMetricsUntilInvalidated(t *testing.T) {
 	fingerprint := daySidecarFingerprint(t, dataDir, "db", dayANumber)
 	tamperEngineDaySidecar(t, dataDir, "db", dayANumber, []string{"ghost.metric"}, fingerprint)
 
-	// A write to today invalidates the cache but not the verified metrics.json fast path.
+	// A new key triggers one refresh: the tampered sidecar is still trusted (its fingerprint matches), and the
+	// buffered key is persisted into today's sidecar immediately.
 	if _, err := engine.WriteBatch(ctx, "db", []types.WritePoint{metricCountPoint("m.today", time.Now().UnixMilli())}); err != nil {
 		t.Fatalf("write today: %v", err)
 	}
-	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 3 {
-		t.Fatalf("fast-path metric count = %d, err = %v, want 3 (not the tampered sidecar's 1)", count, err)
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 2 {
+		t.Fatalf("metric count after a new key = %d, err = %v, want 2 (ghost + m.today)", count, err)
 	}
-	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, dataDir, "db"), "m.a", "m.b")
+	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, dataDir, "db"), "ghost.metric", "m.today")
 
 	// A forced range rebuild ignores the tampered sidecar and repairs both files.
 	rangeResult, err := engine.RebuildMetricMetadata(ctx, "db", rtdbcoreRebuildOptions(dayANumber, dayANumber))
@@ -183,13 +181,19 @@ func TestMetricCountFastPathUsesDatabaseMetricsUntilInvalidated(t *testing.T) {
 		rangeResult.EndDay == nil || *rangeResult.EndDay != dayANumber {
 		t.Fatalf("range result = %+v", rangeResult)
 	}
-	if len(rangeResult.RebuiltDays) != 1 || rangeResult.RebuiltDays[0] != dayANumber || rangeResult.MetricCount != 3 {
-		t.Fatalf("range result = %+v, want rebuilt [day A] and count 3", rangeResult)
+	foundDayAInRange := false
+	for _, day := range rangeResult.RebuiltDays {
+		if day == dayANumber {
+			foundDayAInRange = true
+		}
+	}
+	if !foundDayAInRange || rangeResult.MetricCount != 3 {
+		t.Fatalf("range result = %+v, want day A rebuilt and count 3", rangeResult)
 	}
 	if rebuilt := requireSidecarNames(t, dataDir, "db", dayANumber, "m.a", "m.b"); rebuilt {
 		t.Fatal("repaired day sidecar still needs a rebuild")
 	}
-	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, dataDir, "db"), "m.a", "m.b")
+	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, dataDir, "db"), "m.a", "m.b", "m.today")
 
 	fullResult, err := engine.RebuildMetricMetadata(ctx, "db", MetricMetadataRebuildOptions{})
 	if err != nil {
@@ -238,8 +242,8 @@ func TestMetricCountFallsBackWhenDatabaseMetricsAreStale(t *testing.T) {
 		t.Fatalf("metric count after day removal = %d, err = %v, want 2 (m.a + m.today)", count, err)
 	}
 	record := requireDatabaseMetricsRecord(t, dataDir, "db")
-	requireDatabaseMetricsDays(t, record, dayANumber)
-	requireEngineMetricNames(t, record, "m.a")
+	requireDatabaseMetricsDays(t, record, dayANumber, format.DateNumberFromTimestamp(today))
+	requireEngineMetricNames(t, record, "m.a", "m.today")
 }
 
 func TestRebuildMetricMetadataRangeFallbackAndIdempotency(t *testing.T) {
@@ -458,4 +462,51 @@ func TestDatabaseMetricsRefreshOnRetentionAndRestore(t *testing.T) {
 // rtdbcoreRebuildOptions builds inclusive bounds for the engine API.
 func rtdbcoreRebuildOptions(startDay, endDay uint32) MetricMetadataRebuildOptions {
 	return MetricMetadataRebuildOptions{StartDay: &startDay, EndDay: &endDay}
+}
+
+func TestMetricMetadataBodyChangesOnlyForNewKeys(t *testing.T) {
+	dataDir := t.TempDir()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	ctx := context.Background()
+	timestamp := time.Now().UnixMilli()
+	day := format.DateNumberFromTimestamp(timestamp)
+
+	if _, err := engine.WriteBatch(ctx, "db", []types.WritePoint{metricCountPoint("m.one", timestamp)}); err != nil {
+		t.Fatalf("write m.one: %v", err)
+	}
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 1 {
+		t.Fatalf("metric count = %d, err = %v, want 1", count, err)
+	}
+	sidecar := filepath.Join(dataDir, "db", fmt.Sprintf("%08d", day), format.FormatDayMetricsFileName(day))
+	before, err := os.ReadFile(sidecar)
+	if err != nil {
+		t.Fatalf("read today's sidecar: %v", err)
+	}
+
+	// More values / timestamps of a known key must not change the metadata body.
+	if _, err := engine.WriteBatch(ctx, "db", []types.WritePoint{
+		metricCountPoint("m.one", timestamp+1), metricCountPoint("m.one", timestamp+2),
+	}); err != nil {
+		t.Fatalf("write known key: %v", err)
+	}
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 1 {
+		t.Fatalf("metric count after known-key writes = %d, err = %v, want 1", count, err)
+	}
+	after, err := os.ReadFile(sidecar)
+	if err != nil {
+		t.Fatalf("read sidecar again: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("sidecar changed without a new key: %q -> %q", before, after)
+	}
+
+	// The first write of a new key persists it into the same sidecar immediately.
+	if _, err := engine.WriteBatch(ctx, "db", []types.WritePoint{metricCountPoint("m.two", timestamp+3)}); err != nil {
+		t.Fatalf("write m.two: %v", err)
+	}
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 2 {
+		t.Fatalf("metric count after a new key = %d, err = %v, want 2", count, err)
+	}
+	requireSidecarNames(t, dataDir, "db", day, "m.one", "m.two")
 }

@@ -64,6 +64,8 @@ export interface DatabaseMetricsRefreshOptions {
   excludedDays: ReadonlySet<number>;
   /** Day numbers whose day sidecars must be rebuilt from segments, ignoring existing sidecars */
   forcedDays?: ReadonlySet<number>;
+  /** Newly seen metric keys still held in the write buffer, keyed by data day; merged into that day's sidecar */
+  overlayMetrics?: ReadonlyMap<number, readonly string[]>;
   /** Whether rebuilt day sidecars and `metrics.json` may be persisted (default true) */
   persist?: boolean;
 }
@@ -243,6 +245,9 @@ export function refreshDatabaseMetrics(options: DatabaseMetricsRefreshOptions): 
       dateNumber,
       persist,
       ...(forced ? { forceRebuild: true } : {}),
+      ...(options.overlayMetrics?.get(dateNumber) === undefined
+        ? {}
+        : { extraMetrics: options.overlayMetrics.get(dateNumber) }),
     });
     if (snapshot.rebuilt || forced) rebuiltSet.add(dateNumber);
     if (snapshot.metrics.length > 0) {

@@ -166,7 +166,7 @@ reported as `metricCount` by the HTTP database detail endpoint.
 `rebuildMetricMetadata(database, { startDay?, endDay? })` (Go: `Engine.RebuildMetricMetadata(ctx, database,
 MetricMetadataRebuildOptions{StartDay, EndDay})`) repairs two-level metadata drift caused by manually adding
 or removing day directories or editing a sidecar. Every existing day in the range is force-rebuilt from
-segments (today and the active day are never persisted); missing or invalid sidecars outside the range are
+segments (today and the active day are persisted as well); missing or invalid sidecars outside the range are
 rebuilt as a fallback; the database file is then written atomically and engine caches are cleared. It returns
 `{ database, startDay, endDay, rebuiltDays, metricCount }`; an invalid day or `startDay > endDay` throws
 `E_INVALID_RANGE`. See `spec/format/database-metrics-v1.md` §6.3.
@@ -295,3 +295,4 @@ main()
 | 2026-12-17 | §4 adds the `queryAt` i64 rounding rule (half away from zero) and the `timestamps` cap error code; §7 `stats().write` gains `backfilledPoints` with its semantics | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 adds `metricCount(database)` (Go `Engine.MetricCount`): distinct metric names across existing day directories plus buffered metrics, backed by rebuildable per-day `.metrics` sidecars | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 adds the `rebuildMetricMetadata` (Go `Engine.RebuildMetricMetadata`) range-rebuild API and the two-level metadata description; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` now persist today and the active day; a new metric key refreshes the derived files once, with only stable keys stored | Tencent Hunyuan Hy |

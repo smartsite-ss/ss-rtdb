@@ -65,10 +65,7 @@ import {
 } from './format.ts';
 import type { SegmentBlockIndexEntry } from './format.ts';
 import { DataRootLock } from './lock.ts';
-import {
-  dayDirectoryHasSegmentFiles,
-  readDayMetricsFromSegments,
-} from './day-metrics.ts';
+import { dayDirectoryHasSegmentFiles } from './day-metrics.ts';
 import {
   readValidDatabaseMetricsFile,
   refreshDatabaseMetrics,
@@ -1058,16 +1055,17 @@ export class RtdbEngine {
   }
 
   /**
-   * Distinct metric (tag) count of a database: the union stored in `{database}/metrics.json` (aggregated
-   * from every persisted day sidecar) plus the runtime overlay for today / the active segment's day and
-   * metrics still held in the write buffer. Archived and retention-deleted day directories are absent
-   * and therefore excluded. Result equals `listMetrics(database).length`.
+   * Distinct metric (tag) count of a database: the union stored in `{database}/metrics.json`, which aggregates
+   * every existing day sidecar including today and the active segment's day, plus metric keys still held in
+   * the write buffer. Archived and retention-deleted day directories are absent and therefore excluded.
+   * Result equals `listMetrics(database).length`.
    *
-   * Fast path: validate `metrics.json` (structure / version / sort order / database fingerprint) and
-   * compare its day set with the existing non-empty, non-active/non-today day directories; the union is
-   * used directly without reading day sidecars. Missing / invalid / stale metadata or a not-yet-verified
-   * database triggers a rebuild from the day sidecars (invalid days rebuilt from segments) that cascades
-   * the day files into `metrics.json` in the same operation.
+   * Fast path: validate `metrics.json` (structure / version / sort order / database fingerprint), compare its
+   * day set with every existing non-empty day directory and reuse the union when the writer's metric-key
+   * generation is unchanged. A new key (generation change), a missing / invalid / stale file or a not-yet-
+   * verified database triggers one rebuild that merges the buffered keys into the open day's sidecar and
+   * cascades the day files into `metrics.json`. Only stable keys are persisted — never values or timestamps —
+   * so writes of already-known keys do not touch the metadata files.
    */
   async metricCount(database: string): Promise<number> {
     this.requireOpen();
@@ -1079,7 +1077,7 @@ export class RtdbEngine {
    *
    * Days inside the range are force-rebuilt from segments (any existing day `.metrics` is ignored);
    * days outside the range reuse valid day sidecars and are rebuilt only when missing / invalid. Today
-   * and the active segment's day are never persisted but still reflected in the returned metric count.
+   * and the active segment's day are persisted as well, with buffered metric keys merged in.
    * `metrics.json` is rewritten atomically and engine caches are cleared. Idempotent and crash-safe.
    */
   async rebuildMetricMetadata(
@@ -1095,10 +1093,6 @@ export class RtdbEngine {
         `startDay must not be after endDay: ${startDay} > ${endDay}`,
       );
     }
-    const todayDateNumber = dateNumberFromTimestamp(Date.now());
-    const activeDateNumber = this.store.getActiveSegment(database)?.dateNumber ?? null;
-    const excludedDays = new Set<number>([todayDateNumber]);
-    if (activeDateNumber !== null) excludedDays.add(activeDateNumber);
     const existingDays = this.store.listDayDirectories(database);
     const selectedDays: number[] = [];
     const forcedDays = new Set<number>();
@@ -1106,22 +1100,17 @@ export class RtdbEngine {
       if (startDay !== null && dateNumber < startDay) continue;
       if (endDay !== null && dateNumber > endDay) continue;
       selectedDays.push(dateNumber);
-      if (!excludedDays.has(dateNumber)) forcedDays.add(dateNumber);
+      forcedDays.add(dateNumber);
     }
     const rebuiltSet = new Set<number>();
-    for (const dateNumber of selectedDays) {
-      if (!excludedDays.has(dateNumber)) continue;
-      // Today / active day: rebuild from segments for the result only (never persist a sidecar).
-      if (dayDirectoryHasSegmentFiles(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) {
-        readDayMetricsFromSegments({ store: this.store, reader: this.reader, database, dateNumber });
-      }
-      rebuiltSet.add(dateNumber);
-    }
-    const refresh = this.refreshMetricMetadata(database, excludedDays, forcedDays);
+    const refresh = this.refreshMetricMetadata(
+      database,
+      new Set<number>(),
+      forcedDays,
+      this.overlayMetricsForOpenDays(database),
+    );
     for (const dateNumber of refresh.rebuiltDays) rebuiltSet.add(dateNumber);
-    for (const dateNumber of selectedDays) {
-      if (!excludedDays.has(dateNumber)) rebuiltSet.add(dateNumber);
-    }
+    for (const dateNumber of selectedDays) rebuiltSet.add(dateNumber);
     this.metricCountCache.delete(database);
     this.metricSnapshots.delete(database);
     if (refresh.persisted) this.metricMetadataVerified.add(database);
@@ -2396,11 +2385,11 @@ export class RtdbEngine {
       return cached.names.size;
     }
 
-    const excludedDays = new Set<number>([todayDateNumber]);
-    if (activeDateNumber !== null) excludedDays.add(activeDateNumber);
+    // A generation change means a metric key was seen for the first time: update the derived metadata so the
+    // new key is on disk, but never touch it for ordinary writes of already-known keys.
+    const generationChanged = cached !== undefined && cached.generation !== generation;
     const persistedDateNumbers: number[] = [];
     for (const dateNumber of dateNumbers) {
-      if (excludedDays.has(dateNumber)) continue;
       if (!dayDirectoryHasSegmentFiles(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) continue;
       persistedDateNumbers.push(dateNumber);
     }
@@ -2414,27 +2403,23 @@ export class RtdbEngine {
     const verified = this.metricMetadataVerified.has(database);
 
     let baseMetrics: string[];
-    if (existingRecord !== null && datesMatch && verified) {
+    if (existingRecord !== null && datesMatch && verified && !generationChanged) {
       baseMetrics = existingRecord.metrics;
     } else {
-      const refresh = this.refreshMetricMetadata(database, excludedDays);
+      // Include every existing day (today and the active segment's day included); pass the buffered keys as an
+      // overlay so a new metric is persisted immediately rather than waiting for its first block flush.
+      const refresh = this.refreshMetricMetadata(
+        database,
+        new Set<number>(),
+        undefined,
+        this.overlayMetricsForOpenDays(database),
+      );
       baseMetrics = refresh.record.metrics;
       if (refresh.persisted) this.metricMetadataVerified.add(database);
       else this.metricMetadataVerified.delete(database);
     }
 
     const names = new Set<string>(baseMetrics);
-    for (const dateNumber of dateNumbers) {
-      if (!excludedDays.has(dateNumber)) continue;
-      if (!dayDirectoryHasSegmentFiles(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) continue;
-      const snapshot = readDayMetricsFromSegments({
-        store: this.store,
-        reader: this.reader,
-        database,
-        dateNumber,
-      });
-      for (const metricName of snapshot.metrics) names.add(metricName);
-    }
     if (context !== undefined) {
       for (const metricName of context.writer.bufferedMetricNames()) names.add(metricName);
     }
@@ -2453,6 +2438,7 @@ export class RtdbEngine {
     database: string,
     excludedDays: ReadonlySet<number>,
     forcedDays?: ReadonlySet<number>,
+    overlayMetrics?: ReadonlyMap<number, readonly string[]>,
   ): DatabaseMetricsRefreshResult {
     return refreshDatabaseMetrics({
       store: this.store,
@@ -2460,8 +2446,23 @@ export class RtdbEngine {
       database,
       excludedDays,
       ...(forcedDays === undefined ? {} : { forcedDays }),
+      ...(overlayMetrics === undefined ? {} : { overlayMetrics }),
       persist: true,
     });
+  }
+
+  /** Buffered metric keys of today / the active day, used to persist a newly seen key without waiting for a flush */
+  private overlayMetricsForOpenDays(database: string): Map<number, string[]> {
+    const overlay = new Map<number, string[]>();
+    const context = this.contexts.get(database);
+    if (context === undefined) return overlay;
+    const names = context.writer.bufferedMetricNames();
+    if (names.length === 0) return overlay;
+    const days = new Set<number>([dateNumberFromTimestamp(Date.now())]);
+    const active = this.store.getActiveSegment(database);
+    if (active !== null) days.add(active.dateNumber);
+    for (const day of days) overlay.set(day, names);
+    return overlay;
   }
 
   /**
@@ -2470,11 +2471,12 @@ export class RtdbEngine {
    */
   private tryRefreshDatabaseMetrics(database: string): void {
     try {
-      const todayDateNumber = dateNumberFromTimestamp(Date.now());
-      const excludedDays = new Set<number>([todayDateNumber]);
-      const activeDateNumber = this.store.getActiveSegment(database)?.dateNumber ?? null;
-      if (activeDateNumber !== null) excludedDays.add(activeDateNumber);
-      const refresh = this.refreshMetricMetadata(database, excludedDays);
+      const refresh = this.refreshMetricMetadata(
+        database,
+        new Set<number>(),
+        undefined,
+        this.overlayMetricsForOpenDays(database),
+      );
       this.metricCountCache.delete(database);
       this.metricSnapshots.delete(database);
       if (refresh.persisted) this.metricMetadataVerified.add(database);

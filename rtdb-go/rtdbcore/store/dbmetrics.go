@@ -71,6 +71,8 @@ type DatabaseMetricsRefreshOptions struct {
 	ExcludedDays map[uint32]struct{}
 	// ForcedDays ignore existing sidecars and rebuild from segments.
 	ForcedDays map[uint32]struct{}
+	// OverlayMetrics holds newly seen, still-buffered metric keys per day; merged into that day's sidecar.
+	OverlayMetrics map[uint32][]string
 	// Persist allows writing rebuilt day sidecars and metrics.json.
 	Persist bool
 }
@@ -292,6 +294,7 @@ func RefreshDatabaseMetrics(options DatabaseMetricsRefreshOptions) (DatabaseMetr
 			DateNumber:   dateNumber,
 			Persist:      options.Persist,
 			ForceRebuild: forced,
+			ExtraMetrics: options.OverlayMetrics[dateNumber],
 		})
 		if err != nil {
 			return DatabaseMetricsRefreshResult{}, err

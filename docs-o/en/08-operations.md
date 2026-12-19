@@ -16,7 +16,7 @@
         ├── 20261017-000.idx  # per-segment index snapshot (rebuildable from the .seg)
         ├── 20261017-001.seg  # rolled over when the previous one hit storage.segment.maxBytes
         ├── 20261017-001.idx
-        ├── 20261017.metrics  # day metric inventory sidecar (derived cache, rebuildable; inactive days only)
+        ├── 20261017.metrics  # day metric inventory sidecar (derived cache, rebuildable; written on new keys)
         └── 20261017.wal      # write-ahead log (current day only; truncated after flush)
 ```
 
@@ -33,8 +33,9 @@ Two-level design:
   re-sorted, and day-directory pruning still returns every point (see 11 §5).
 - **Day metric inventory** (`yyyyMMdd.metrics`) = a derived, rebuildable sidecar listing the distinct
   metric names of that day's segments; `GET /api/v1/databases/{db}` reports its union as `metricCount`
-  (see 04 §5.1). It is ignored and rebuilt when missing, stale or corrupt, is never written for the active
-  day, and travels with the day directory through backup, archive and restore. Contract:
+  (see 04 §5.1). It is ignored and rebuilt when missing, stale or corrupt, is written for the active day too
+  when a new key appears or the file is missing, and travels with the day directory through backup, archive
+  and restore. Contract:
   `spec/format/day-metrics-v1.md`.
 - **Database metric inventory** (`metrics.json`) = the union of every persisted day sidecar (day numbers,
   fingerprints and distinct metric names), giving `GET /api/v1/databases/{db}` a fast `metricCount` path
@@ -413,3 +414,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-12-17 | §9 explains the `write.backfilled` / `rtdb_write_backfilled_total` backfill accounting and the block/segment flags; states that the process resource families are exposed identically by both Node and Go | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 directory tree gains `{yyyyMMdd}.metrics` (day metric inventory sidecar) and explains its derived/rebuildable nature, inactive-day-only persistence, and role in `metricCount` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 adds the database-level `metrics.json` inventory: fast-path role for `metricCount`, same-operation cascade from day sidecars, warning-only write failures and `rtdbctl metadata rebuild` repair (see 03 §2.14) | Tencent Hunyuan Hy |
+| 2026-12-19 | §1 updates the sidecar persistence rule: today / active days are written when a new key appears or the file is missing; metadata bodies hold only stable keys, so writes of known keys do not rewrite them | Tencent Hunyuan Hy |

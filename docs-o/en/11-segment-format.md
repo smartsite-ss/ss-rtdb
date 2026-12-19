@@ -23,7 +23,7 @@ look like and how data flows into them".
     └── {yyyyMMdd}/             # one directory per day: retention / backup / quarantine unit
         ├── {yyyyMMdd}-NNN.seg  # capacity segment: physical IO / recovery unit; NNN is a 3-digit zero-padded sequence
         ├── {yyyyMMdd}-NNN.idx  # segment index mirror (a replaceable copy of the index region inside the .seg)
-        ├── {yyyyMMdd}.metrics  # day metric inventory sidecar (derived cache, rebuildable; inactive days only)
+        ├── {yyyyMMdd}.metrics  # day metric inventory sidecar (derived cache, rebuildable; written on new keys)
         └── {yyyyMMdd}.wal      # that day's write-ahead log (JSONL)
 ```
 
@@ -34,7 +34,8 @@ look like and how data flows into them".
   file (§7).
 - `.metrics` is a **derived, rebuildable** day metric inventory (daily distinct metric names, sorted by
   UTF-8 byte order, guarded by a segment fingerprint) backing `GET /api/v1/databases/{db}` `metricCount`;
-  it is written atomically for inactive days only and ignored/rebuilt when missing, stale or corrupt.
+  it is written atomically when a new key appears or the file is missing, and ignored/rebuilt when stale or
+  corrupt; the body holds only stable metric keys, never values or timestamps.
   The `.seg` / `.idx` / WAL formats are unchanged. Full contract: `spec/format/day-metrics-v1.md`.
 - The WAL is split **per day**; a batch crossing midnight leaves a byte range in each day's file (§6).
 
@@ -363,3 +364,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-12-16 | §6.2 refines safe-point stall release: only blocked metrics that are idle (unchanged buffer for 12 sweeps) or stay below `blockMinPoints` for 180 sweeps are force-flushed; still-growing metrics keep accumulating into normal blocks instead of being split into tiny blocks every minute | Tencent Hunyuan Hy |
 | 2026-12-17 | §2.1 / §2.2 `hasBackfillBlock` and `backfill` are no longer reserved: the write path classifies backfill points against the metric session high-water mark and sets the block/segment flag; §5 step 9 defines a backfill point; strictly ascending writes keep the layout unchanged | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 file naming gains `{yyyyMMdd}.metrics` (derived day metric inventory sidecar, inactive days only, rebuildable) and states that `.seg` / `.idx` / WAL layouts are unchanged; contract in `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §1 updates the sidecar rule: written on new keys / missing files (today and active days included), body holds stable keys only; `.seg` / `.idx` / WAL layouts unchanged | Tencent Hunyuan Hy |
