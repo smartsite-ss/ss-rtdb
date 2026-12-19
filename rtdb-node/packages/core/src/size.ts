@@ -20,7 +20,13 @@ import type { Dirent } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { ERROR_CODE, RtdbError } from './errors.ts';
-import { INDEX_EXTENSION, SEGMENT_EXTENSION, WAL_EXTENSION, formatDateFolderName } from './format.ts';
+import {
+  DATABASE_METRICS_FILE_NAME,
+  INDEX_EXTENSION,
+  SEGMENT_EXTENSION,
+  WAL_EXTENSION,
+  formatDateFolderName,
+} from './format.ts';
 import { directoryExists, measureDirectory } from './retention.ts';
 import { SegmentStore } from './segment-store.ts';
 
@@ -34,6 +40,13 @@ export interface DayFileEntry {
    * Modification time (ms epoch). The console lists it next to the size so an operator can tell a long-sealed
    * day from one that is still being appended to.
    */
+  modifiedAt: number;
+}
+
+/** One database-level metadata file at the database root; `name` is the file name */
+export interface MetadataFileEntry {
+  name: string;
+  bytes: number;
   modifiedAt: number;
 }
 
@@ -69,6 +82,8 @@ export interface DatabaseSizeReport {
   retentionDays: number | null;
   /** Per-day detail (`yyyyMMdd` ascending) */
   days: DaySizeEntry[];
+  /** Database-level metadata files at the database root (`metrics.json`, `quality.json`, `retention.json`) */
+  metadataFiles: MetadataFileEntry[];
 }
 
 /* ---------- Measurement ---------- */
@@ -100,6 +115,7 @@ export function measureDatabaseSize(dataDir: string, database: string): Database
       breakdown: measureBreakdown(directory, store.listDayDirectories(database)),
       retentionDays: readDatabaseRetentionDays(dataDir, database),
       days,
+      metadataFiles: measureMetadataFiles(directory),
     };
   } finally {
     store.close();
@@ -130,6 +146,27 @@ function measureDayFiles(dayDirectory: string): DayFileEntry[] {
   };
   collect(dayDirectory, '');
   files.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+  return files;
+}
+
+/**
+ * List database-level metadata files at the database root. Only the three known metadata files are reported:
+ * a stray WAL or a user note is not metadata, and the console needs a stable, understandable set of rows.
+ */
+function measureMetadataFiles(databaseDirectory: string): MetadataFileEntry[] {
+  const names = [DATABASE_METRICS_FILE_NAME, QUALITY_FILE_NAME, RETENTION_FILE_NAME];
+  const files: MetadataFileEntry[] = [];
+  for (const name of names) {
+    const filePath = join(databaseDirectory, name);
+    let stats;
+    try {
+      stats = statSync(filePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    if (stats.isFile()) files.push({ name, bytes: stats.size, modifiedAt: stats.mtimeMs });
+  }
   return files;
 }
 
@@ -180,6 +217,7 @@ export function readDatabaseRetentionDays(dataDir: string, database: string): nu
 }
 
 const RETENTION_FILE_NAME = 'retention.json';
+const QUALITY_FILE_NAME = 'quality.json';
 
 function readRetentionDaysFromDirectory(directory: string): number | null {
   let text: string;

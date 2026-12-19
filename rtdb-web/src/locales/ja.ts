@@ -179,6 +179,7 @@ export const ja: Record<MessageKey, string> = {
   'databases.filesHint': '日付行をクリックするとファイル一覧が開きます。',
   'databases.filesTitle': '{day} のファイル',
   'databases.filesClose': '閉じる',
+  'databases.metadataTitle': 'データベースのメタデータファイル',
   'databases.retentionPlaceholder': '例: 30',
   'databases.apply': '適用',
   'databases.empty':

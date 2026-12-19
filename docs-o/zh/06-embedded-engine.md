@@ -151,8 +151,9 @@ const stats = await rtdb.stats();            // 运行时指标（见 §7）
 `metricCount(database)` 返回库内去重后的指标名数量（所有现存日目录与内存缓冲指标名的并集；Go 侧为
 `Engine.MetricCount(ctx, database)`），不包含已归档与保留策略删除的日目录，空库返回 `0`。值由两级派生元数据
 支撑：日级 `{yyyyMMdd}.metrics` 侧车与库级 `{database}/metrics.json`（契约分别见
-`spec/format/day-metrics-v1.md`、`spec/format/database-metrics-v1.md`）；快速路径直接读库级清单并叠加今天/
-活动日与写缓冲指标名，失效时级联重建。也是 HTTP 数据库详情端点返回的 `metricCount`。
+`spec/format/day-metrics-v1.md`、`spec/format/database-metrics-v1.md`）；两级元数据在 `open()` 期间
+即完成预加载（含 WAL 重放出的稳定指标名与仅有 WAL 的日期），之后快速路径直接读库级清单并叠加
+今天/活动日与写缓冲指标名，失效时级联重建。也是 HTTP 数据库详情端点返回的 `metricCount`。
 
 `rebuildMetricMetadata(database, { startDay?, endDay? })`（Go 侧为
 `Engine.RebuildMetricMetadata(ctx, database, MetricMetadataRebuildOptions{StartDay, EndDay})`）用于修复手动增删
@@ -285,3 +286,4 @@ main()
 | 2026-12-19 | §5 新增 `metricCount(database)`（Go `Engine.MetricCount`）：现存日目录与内存缓冲的指标名去重计数，由可重建的日级 `.metrics` 侧车支撑 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 补充 `rebuildMetricMetadata`（Go `Engine.RebuildMetricMetadata`）范围重建 API 与两级元数据说明；契约见 `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` 改为今天与活动日也落盘；新 key 触发一次派生文件刷新，且只存稳定指标名 | Tencent Hunyuan Hy |
+| 2026-12-19 | §5 说明两级指标元数据在 `open()` 期间预加载（含 WAL 重放稳定指标名与仅有 WAL 的日期），`metricCount` 快速路径随之更新 | DeepSeek-V4.1-Flash |

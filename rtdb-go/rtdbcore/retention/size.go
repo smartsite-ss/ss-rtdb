@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 )
 
 // File extensions of the data files (kept local so this package does not import `store`).
@@ -27,6 +28,13 @@ type DayFileEntry struct {
 	Bytes int64
 	// ModifiedAt is the file's modification time (ms epoch). The console lists it next to the size so an
 	// operator can tell a long-sealed day from one that is still being appended to.
+	ModifiedAt int64
+}
+
+// MetadataFileEntry is one database-level metadata file at the database root. Name is the file name.
+type MetadataFileEntry struct {
+	Name       string
+	Bytes      int64
 	ModifiedAt int64
 }
 
@@ -56,6 +64,8 @@ type DatabaseSizeReport struct {
 	Breakdown     SizeBreakdown
 	RetentionDays *int
 	Days          []DaySizeEntry
+	// MetadataFiles lists the database-level metadata files at the database root.
+	MetadataFiles []MetadataFileEntry
 }
 
 // MeasureDatabaseSize measures one database's on-disk footprint. It takes **no data-root lock**: the
@@ -112,7 +122,38 @@ func MeasureDatabaseSize(dataDir string, database string) (DatabaseSizeReport, e
 	} else if ok {
 		report.RetentionDays = &override
 	}
+	metadataFiles, err := measureMetadataFiles(directory)
+	if err != nil {
+		return DatabaseSizeReport{}, err
+	}
+	report.MetadataFiles = metadataFiles
 	return report, nil
+}
+
+// measureMetadataFiles lists the known database-level metadata files at the database root. A stray WAL or
+// user note is not metadata, so the console gets a stable, understandable set of rows.
+func measureMetadataFiles(databaseDirectory string) ([]MetadataFileEntry, error) {
+	names := []string{format.DatabaseMetricsFileName, QualityFileName, RetentionFileName}
+	files := make([]MetadataFileEntry, 0, len(names))
+	for _, name := range names {
+		info, err := os.Stat(filepath.Join(databaseDirectory, name))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, rtdberrors.Wrap(rtdberrors.CodeIO, err,
+				"retention: stat metadata file %s", filepath.Join(databaseDirectory, name))
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		files = append(files, MetadataFileEntry{
+			Name:       name,
+			Bytes:      info.Size(),
+			ModifiedAt: info.ModTime().UnixMilli(),
+		})
+	}
+	return files, nil
 }
 
 // measureDayFiles lists every regular file below one day directory, sorted by relative name.

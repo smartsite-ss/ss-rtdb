@@ -15,7 +15,9 @@ import (
 
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/recovery"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/wal"
 )
 
 // maxMetricCountAttempts bounds how many times MetricCount retries when writes race with the disk
@@ -127,7 +129,7 @@ func (e *Engine) MetricCount(ctx context.Context, database string) (int, error) 
 					return 0, rtdberrors.Wrap(rtdberrors.CodeInternal, err, "engine: metric count canceled")
 				}
 			}
-			hasSegments, err := store.DayDirectoryHasSegmentFiles(e.dayDirectoryPath(database, dateNumber), dateNumber)
+			hasSegments, err := store.DayDirectoryHasPersistableInventory(e.dayDirectoryPath(database, dateNumber), dateNumber)
 			if err != nil {
 				return 0, err
 			}
@@ -381,7 +383,24 @@ func (e *Engine) tryRefreshDatabaseMetricsLocked(database string) {
 			activeDay = day
 		}
 	}
-	refresh, err := e.refreshMetricMetadataForDatabase(database, nil, nil, overlayMetricNamesForDays(today, activeDay, buffered))
+	e.refreshDatabaseMetricsLocked(database, overlayMetricNamesForDays(today, activeDay, buffered))
+}
+
+// preloadMetricMetadataFromRecovery eagerly loads and merges one database's metric metadata during
+// startup, before the flush loop starts. WAL replay entries are grouped by their target day and
+// merged as stable keys so today's (or any WAL-only day's) sidecar exists before the first query.
+// Fails soft: caches and verification are cleared so the next metric count retries.
+func (e *Engine) preloadMetricMetadataFromRecovery(report recovery.DatabaseReport) {
+	overlay := overlayMetricNamesFromWalEntries(report.ReplayedEntries)
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	e.refreshDatabaseMetricsLocked(report.Database, overlay)
+}
+
+// refreshDatabaseMetricsLocked performs the day -> database metadata refresh and updates the engine
+// verification/cache state. The caller holds writeMu; the disk scan itself is startup-only here.
+func (e *Engine) refreshDatabaseMetricsLocked(database string, overlay map[uint32][]string) {
+	refresh, err := e.refreshMetricMetadataForDatabase(database, nil, nil, overlay)
 	delete(e.metricCounts, database)
 	delete(e.metricSnapshots, database)
 	if err != nil {
@@ -407,6 +426,33 @@ func overlayMetricNamesForDays(today uint32, activeDay uint32, buffered []string
 		overlay[activeDay] = buffered
 	}
 	return overlay
+}
+
+// overlayMetricNamesFromWalEntries groups WAL replay metric keys by their local target day. Only the
+// stable metric name is retained; values, timestamps and quality are metadata-changing inputs and
+// must never be persisted.
+func overlayMetricNamesFromWalEntries(entries []wal.Entry) map[uint32][]string {
+	if len(entries) == 0 {
+		return nil
+	}
+	overlay := make(map[uint32][]string)
+	for _, entry := range entries {
+		day := format.DateNumberFromTimestamp(entry.Timestamp)
+		names := overlay[day]
+		if !containsMetricName(names, entry.MetricName) {
+			overlay[day] = append(names, entry.MetricName)
+		}
+	}
+	return overlay
+}
+
+func containsMetricName(names []string, metricName string) bool {
+	for _, name := range names {
+		if name == metricName {
+			return true
+		}
+	}
+	return false
 }
 
 func equalUint32Slices(left []uint32, right []uint32) bool {

@@ -179,6 +179,7 @@ export const ptBR: Record<MessageKey, string> = {
   'databases.filesHint': 'Clique em uma linha do dia para abrir a lista de arquivos.',
   'databases.filesTitle': 'Arquivos de {day}',
   'databases.filesClose': 'Fechar',
+  'databases.metadataTitle': 'Arquivos de metadados do banco de dados',
   'databases.retentionPlaceholder': 'ex.: 30',
   'databases.apply': 'Aplicar',
   'databases.empty':

@@ -177,11 +177,12 @@
       ],
       "success": {
         "status": 200,
-        "description": "`database`, `directory`, `metricCount`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes|files[].modifiedAt` (`modifiedAt` is the file mtime in ms epoch; `metricCount` is the distinct metric count across all existing day directories plus buffered metrics, equal to the length of `GET /api/v1/metrics/{db}`)."
+        "description": "`database`, `directory`, `metricCount`, `fileCount`, `totalBytes`, `breakdown`, `retentionDays`, `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes|files[].modifiedAt`, `metadataFiles[].name|bytes|modifiedAt` (`modifiedAt` is the file mtime in ms epoch; `metricCount` is the distinct metric count across all existing day directories plus buffered metrics, equal to the length of `GET /api/v1/metrics/{db}`; `metadataFiles` lists the database-level metadata files at the database root: `metrics.json`, `quality.json`, `retention.json`)."
       },
       "notes": [
         "A pure filesystem snapshot: no data-root lock is taken, so it is safe while the instance is writing.",
-        "`metricCount` excludes archived and retention-deleted days, is rebuildable from segments (per-day `{yyyyMMdd}/{yyyyMMdd}.metrics` sidecars are derived caches; see `spec/format/day-metrics-v1.md`), and is `0` for a database without segments."
+        "`metricCount` excludes archived and retention-deleted days, is rebuildable from segments (per-day `{yyyyMMdd}/{yyyyMMdd}.metrics` sidecars are derived caches; see `spec/format/day-metrics-v1.md`), and is `0` for a database without segments.",
+        "`metadataFiles` reports only the known database-root metadata files that exist (`metrics.json`, `quality.json`, `retention.json`); day-directory files stay under `days[].files[]`."
       ]
     },
     {

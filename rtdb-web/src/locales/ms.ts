@@ -175,6 +175,7 @@ export const ms: Record<MessageKey, string> = {
   'databases.filesHint': 'Klik baris hari untuk membuka senarai fail.',
   'databases.filesTitle': 'Fail bagi {day}',
   'databases.filesClose': 'Tutup',
+  'databases.metadataTitle': 'Fail metadata pangkalan data',
   'databases.retentionPlaceholder': 'cth. 30',
   'databases.apply': 'Guna',
   'databases.empty': 'Tiada pangkalan data dilaporkan. Cipta satu dengan menulis sekurang-kurangnya satu titik.',

@@ -29,6 +29,13 @@ interface DayWire {
   files: DayFileWire[];
 }
 
+/** Only the file name and mtime of metadata entries are asserted; bytes are checked separately */
+interface MetadataWire {
+  name: string;
+  bytes: number;
+  modifiedAt: number;
+}
+
 const rootDirectory = mkdtempSync(join(tmpdir(), 'ss-rtdb-day-files-'));
 const DAY_LABEL = '20261212';
 
@@ -115,6 +122,46 @@ describe('database size file details', () => {
       const payload = (await response.json()) as { days: DayWire[] };
       assert.equal(payload.days.length, 1);
       assertDayDetail(payload.days[0]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('core measurement reports database-level metadata files at the database root', () => {
+    const dataDir = nextDataDir('metadata-core');
+    const databaseDirectory = join(dataDir, 'alpha');
+    writeFileSync(join(databaseDirectory, 'metrics.json'), '{}');
+    writeFileSync(join(databaseDirectory, 'quality.json'), '{"store":"good"}');
+    writeFileSync(join(databaseDirectory, 'retention.json'), '{"retentionDays":30}');
+    const report = measureDatabaseSize(dataDir, 'alpha');
+    assert.deepStrictEqual(
+      report.metadataFiles.map((file) => file.name),
+      ['metrics.json', 'quality.json', 'retention.json'],
+    );
+    assert.deepStrictEqual(
+      report.metadataFiles.map((file) => file.bytes),
+      [2, 16, 20],
+    );
+    assert.ok(report.metadataFiles.every((file) => file.modifiedAt > 0));
+  });
+
+  it('HTTP database detail exposes the same metadata file array', async () => {
+    const dataDir = nextDataDir('metadata-http');
+    const databaseDirectory = join(dataDir, 'alpha');
+    writeFileSync(join(databaseDirectory, 'metrics.json'), '{}');
+    writeFileSync(join(databaseDirectory, 'retention.json'), '{"retentionDays":30}');
+    const { server, baseUrl } = await startServer(dataDir);
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/databases/alpha`);
+      assert.equal(response.status, 200);
+      const payload = (await response.json()) as { metadataFiles: MetadataWire[] };
+      assert.deepStrictEqual(
+        payload.metadataFiles.map((file) => file.name),
+        ['metrics.json', 'retention.json'],
+      );
+      // The engine may rebuild `metrics.json` during startup; only require a positive, measured size.
+      assert.ok(payload.metadataFiles.every((file) => file.bytes > 0));
+      assert.ok(payload.metadataFiles.every((file) => file.modifiedAt > 0));
     } finally {
       await server.stop();
     }

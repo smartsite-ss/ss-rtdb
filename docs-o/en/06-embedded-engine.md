@@ -159,9 +159,10 @@ existing day directories plus metrics buffered in memory; Go: `Engine.MetricCoun
 excluding archived and retention-deleted days and returning `0` for an empty database. It is backed by
 two levels of derived metadata: per-day `{yyyyMMdd}.metrics` sidecars and the database-level
 `{database}/metrics.json` (see `spec/format/day-metrics-v1.md` and
-`spec/format/database-metrics-v1.md`). The fast path reads the database file and overlays today's / the
-active day's names plus buffered metrics; invalidation triggers a cascaded rebuild. This is also the value
-reported as `metricCount` by the HTTP database detail endpoint.
+`spec/format/database-metrics-v1.md`). The two metadata levels are preloaded during `open()` (including
+stable metric names replayed from WAL and WAL-only days); afterwards the fast path reads the database
+file and overlays today's / the active day's names plus buffered metrics; invalidation triggers a
+cascaded rebuild. This is also the value reported as `metricCount` by the HTTP database detail endpoint.
 
 `rebuildMetricMetadata(database, { startDay?, endDay? })` (Go: `Engine.RebuildMetricMetadata(ctx, database,
 MetricMetadataRebuildOptions{StartDay, EndDay})`) repairs two-level metadata drift caused by manually adding
@@ -296,3 +297,4 @@ main()
 | 2026-12-19 | §5 adds `metricCount(database)` (Go `Engine.MetricCount`): distinct metric names across existing day directories plus buffered metrics, backed by rebuildable per-day `.metrics` sidecars | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 adds the `rebuildMetricMetadata` (Go `Engine.RebuildMetricMetadata`) range-rebuild API and the two-level metadata description; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` now persist today and the active day; a new metric key refreshes the derived files once, with only stable keys stored | Tencent Hunyuan Hy |
+| 2026-12-19 | §5 documents that the two metadata levels are preloaded during `open()` (including WAL-replayed stable keys and WAL-only days); the `metricCount` fast-path wording follows | DeepSeek-V4.1-Flash |

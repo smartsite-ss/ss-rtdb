@@ -179,6 +179,7 @@ export const tr: Record<MessageKey, string> = {
   'databases.filesHint': 'Dosya listesini açmak için bir gün satırına tıklayın.',
   'databases.filesTitle': '{day} dosyaları',
   'databases.filesClose': 'Kapat',
+  'databases.metadataTitle': 'Veritabanı meta veri dosyaları',
   'databases.retentionPlaceholder': 'ör. 30',
   'databases.apply': 'Uygula',
   'databases.empty':

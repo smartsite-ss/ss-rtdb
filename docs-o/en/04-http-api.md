@@ -431,7 +431,11 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 #       { "name": "20261017-001.idx", "bytes": 120000000, "modifiedAt": 1792251600000 },
 #       { "name": "20261017-001.seg", "bytes": 1812735283, "modifiedAt": 1792251600000 }
 #     ]
-#   }]
+#   }],
+#   "metadataFiles": [
+#     { "name": "metrics.json", "bytes": 2048, "modifiedAt": 1792251600000 },
+#     { "name": "quality.json", "bytes": 18, "modifiedAt": 1792251500000 }
+#   ]
 # }
 ```
 
@@ -450,6 +454,12 @@ metric keys are persisted — never real-time values or timestamps — so ordina
 `days[].files[].modifiedAt` is the file's modification time (ms epoch); the console renders it as a local
 `YYYY-MM-DD HH:mm:ss` in the file dialog, which tells a long-sealed day directory apart from a segment that is
 still being appended to.
+
+`metadataFiles` lists the **existing** database-level metadata files at the database root (`metrics.json` for
+the metric inventory, `quality.json` for the quality-store override and `retention.json` for the retention
+override), each with `name` / `bytes` / `modifiedAt` (ms epoch) — the same shape as `days[].files[]`. It covers
+only those three known metadata files, so a stray WAL or user note at the root is not mixed in; the console
+hides the section when an older server omits the field.
 
 ---
 
@@ -883,3 +893,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 database detail adds `metricCount` (distinct metric names across all existing day directories plus buffered metrics, equal to the `GET /api/v1/metrics/:db` length, backed by rebuildable `{yyyyMMdd}.metrics` sidecars); API-docs / OpenAPI summaries updated and the sidecar contract recorded in `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 `metricCount` now describes the two-level derived metadata: the database-level `{database}/metrics.json` fast path plus the today/active-day and buffered overlay, with a cascaded rebuild on invalidation; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 now states that today / the active day are included in the persisted union; a new metric key triggers one cascaded rebuild while ordinary writes leave the metadata files untouched | Tencent Hunyuan Hy |
+| 2026-12-19 | §5.1 database detail adds `metadataFiles[]` (`name` / `bytes` / `modifiedAt` for the root-level `metrics.json` / `quality.json` / `retention.json`, identical on Node and Go); the example and `spec/api/api-docs.json` summary were updated | Tencent Hunyuan Hy |

@@ -326,6 +326,25 @@ func DayDirectoryHasSegmentFiles(dayDirectory string, dateNumber uint32) (bool, 
 	return false, nil
 }
 
+// DayDirectoryHasPersistableInventory reports whether the day directory can contribute a persisted
+// inventory: it has segment files, or a WAL-only day already carries a sidecar created from buffered /
+// replayed keys.
+func DayDirectoryHasPersistableInventory(dayDirectory string, dateNumber uint32) (bool, error) {
+	hasSegments, err := DayDirectoryHasSegmentFiles(dayDirectory, dateNumber)
+	if err != nil || hasSegments {
+		return hasSegments, err
+	}
+	sidecarPath := filepath.Join(dayDirectory, format.FormatDayMetricsFileName(dateNumber))
+	info, err := os.Stat(sidecarPath)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: inspect the day inventory %s", sidecarPath)
+	}
+	return !info.IsDir(), nil
+}
+
 // ReadDayMetricsFromSegments rebuilds one day's metric inventory from its segment files only: any
 // existing sidecar is ignored and nothing is written.
 func ReadDayMetricsFromSegments(options DayMetricsSegmentReadOptions) (DayMetricsSnapshot, error) {

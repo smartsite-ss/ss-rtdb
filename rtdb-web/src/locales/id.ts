@@ -179,6 +179,7 @@ export const id: Record<MessageKey, string> = {
   'databases.filesHint': 'Klik baris hari untuk membuka daftar berkas.',
   'databases.filesTitle': 'Berkas {day}',
   'databases.filesClose': 'Tutup',
+  'databases.metadataTitle': 'Berkas metadata basis data',
   'databases.retentionPlaceholder': 'mis. 30',
   'databases.apply': 'Terapkan',
   'databases.empty':

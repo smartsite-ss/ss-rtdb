@@ -179,6 +179,7 @@ export const esMX: Record<MessageKey, string> = {
   'databases.filesHint': 'Haga clic en una fila de día para abrir la lista de archivos.',
   'databases.filesTitle': 'Archivos de {day}',
   'databases.filesClose': 'Cerrar',
+  'databases.metadataTitle': 'Archivos de metadatos de la base de datos',
   'databases.retentionPlaceholder': 'p. ej. 30',
   'databases.apply': 'Aplicar',
   'databases.empty':

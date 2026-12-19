@@ -410,7 +410,11 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 #       { "name": "20261017-001.idx", "bytes": 120000000, "modifiedAt": 1792251600000 },
 #       { "name": "20261017-001.seg", "bytes": 1812735283, "modifiedAt": 1792251600000 }
 #     ]
-#   }]
+#   }],
+#   "metadataFiles": [
+#     { "name": "metrics.json", "bytes": 2048, "modifiedAt": 1792251600000 },
+#     { "name": "quality.json", "bytes": 18, "modifiedAt": 1792251500000 }
+#   ]
 # }
 ```
 
@@ -425,6 +429,11 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 
 `days[].files[].modifiedAt` 是文件的修改时间（毫秒 epoch），控制台在文件弹窗里按本地时间
 `YYYY-MM-DD HH:mm:ss` 展示；据此可区分"早已封口的日目录"与"仍在追加的活跃段"。
+
+`metadataFiles` 列出数据库根目录下**已存在的**库级元数据文件（`metrics.json` 库级指标清单、
+`quality.json` 质量落盘覆盖、`retention.json` 保留策略覆盖），每项含 `name` / `bytes` /
+`modifiedAt`（毫秒 epoch），与 `days[].files[]` 的语义一致。它只覆盖这三种已知元数据文件，
+不把根目录里零散的 WAL 或用户文件混入；旧服务端未提供该字段时控制台不显示该分区。
 
 ---
 
@@ -826,3 +835,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 数据库详情新增 `metricCount`（所有现存日目录与内存缓冲的指标名去重计数，等于 `GET /api/v1/metrics/:db` 长度，由可重建的 `{yyyyMMdd}.metrics` 侧车支撑）；API 文档 / OpenAPI 摘要同步，侧车契约见 `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 `metricCount` 说明改为两级派生元数据：库级 `{database}/metrics.json` 快速路径 + 今天/活动日与写缓冲叠加，失效时级联重建；库级契约见 `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5.1 改为今天/活动日也进入持久化并集；新 key 触发一次级联重建，普通写入不改动元数据文件 | Tencent Hunyuan Hy |
+| 2026-12-19 | §5.1 数据库详情新增 `metadataFiles[]`（库根目录 `metrics.json` / `quality.json` / `retention.json` 的 `name` / `bytes` / `modifiedAt`，Node / Go 双侧一致）；示例与 `spec/api/api-docs.json` 摘要同步 | Tencent Hunyuan Hy |

@@ -179,6 +179,7 @@ export const fr: Record<MessageKey, string> = {
   'databases.filesHint': 'Cliquez sur une ligne de jour pour ouvrir la liste des fichiers.',
   'databases.filesTitle': 'Fichiers du {day}',
   'databases.filesClose': 'Fermer',
+  'databases.metadataTitle': 'Fichiers de métadonnées de la base de données',
   'databases.retentionPlaceholder': 'p. ex. 30',
   'databases.apply': 'Appliquer',
   'databases.empty':

@@ -258,6 +258,27 @@ watch(
               <tr v-if="row.report !== null && expanded[row.database] === true" class="detail-row">
                 <td colspan="7">
                   <div class="toolbar-note">{{ breakdownText(row.report) }}</div>
+                  <div v-if="row.report.metadataFiles && row.report.metadataFiles.length > 0">
+                    <div class="toolbar-note">{{ t('databases.metadataTitle') }}</div>
+                    <div class="table-wrap">
+                      <table class="data-table">
+                        <thead>
+                          <tr>
+                            <th>{{ t('databases.column.fileName') }}</th>
+                            <th>{{ t('databases.column.bytes') }}</th>
+                            <th>{{ t('databases.column.modifiedAt') }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="file in row.report.metadataFiles" :key="file.name">
+                            <td class="mono break-all">{{ file.name }}</td>
+                            <td class="mono">{{ formatBytes(file.bytes) }}</td>
+                            <td class="mono time-cell">{{ formatModifiedAt(file.modifiedAt) }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                   <div class="toolbar-note">{{ t('databases.filesHint') }}</div>
                   <div v-if="row.report.days.length > 0" class="table-wrap">
                     <table class="data-table">

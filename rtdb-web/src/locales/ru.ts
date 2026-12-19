@@ -179,6 +179,7 @@ export const ru: Record<MessageKey, string> = {
   'databases.filesHint': 'Нажмите на строку дня, чтобы открыть список файлов.',
   'databases.filesTitle': 'Файлы за {day}',
   'databases.filesClose': 'Закрыть',
+  'databases.metadataTitle': 'Файлы метаданных базы данных',
   'databases.retentionPlaceholder': 'напр. 30',
   'databases.apply': 'Применить',
   'databases.empty':

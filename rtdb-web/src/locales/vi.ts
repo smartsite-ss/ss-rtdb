@@ -179,6 +179,7 @@ export const vi: Record<MessageKey, string> = {
   'databases.filesHint': 'Nhấp vào dòng ngày để mở danh sách tệp.',
   'databases.filesTitle': 'Tệp của {day}',
   'databases.filesClose': 'Đóng',
+  'databases.metadataTitle': 'Tệp siêu dữ liệu cơ sở dữ liệu',
   'databases.retentionPlaceholder': 'ví dụ 30',
   'databases.apply': 'Áp dụng',
   'databases.empty':

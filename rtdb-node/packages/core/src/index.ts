@@ -253,7 +253,13 @@ export type {
 
 /* ---------- On-disk measurement (management API + `rtdbctl size`) ---------- */
 export { measureDatabaseSize, readDatabaseRetentionDays } from './size.ts';
-export type { DatabaseSizeBreakdown, DatabaseSizeReport, DayFileEntry, DaySizeEntry } from './size.ts';
+export type {
+  DatabaseSizeBreakdown,
+  DatabaseSizeReport,
+  DayFileEntry,
+  DaySizeEntry,
+  MetadataFileEntry,
+} from './size.ts';
 
 /* ---------- Day metric inventory sidecar (§`{yyyyMMdd}.metrics`) ---------- */
 export {
@@ -261,6 +267,7 @@ export {
   DAY_METRICS_VERSION,
   compareUtf8Bytes,
   computeDayMetricsFingerprint,
+  dayDirectoryHasPersistableInventory,
   dayDirectoryHasSegmentFiles,
   encodeDayMetricsFile,
   loadDayMetrics,

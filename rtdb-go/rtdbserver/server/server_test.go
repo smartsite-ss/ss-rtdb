@@ -473,6 +473,59 @@ func TestDatabaseDetailMatchesNodeShape(t *testing.T) {
 	}
 }
 
+// TestDatabaseDetailMetadataFiles checks that the detail endpoint reports the database-level metadata
+// files from the database root, mirroring Node's metadataFiles array (name / bytes / modifiedAt).
+func TestDatabaseDetailMetadataFiles(t *testing.T) {
+	server, cfg := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "admin", "admin-password")
+
+	databaseDirectory := filepath.Join(cfg.DataDir, "metadata_db")
+	if err := os.MkdirAll(databaseDirectory, 0o755); err != nil {
+		t.Fatalf("create database directory: %v", err)
+	}
+	files := map[string]string{
+		"metrics.json":   `{"database":"metadata_db"}`,
+		"retention.json": `{"retentionDays":30}`,
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(databaseDirectory, name), []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	status, payload := doJSON(t, "GET", server.URL+"/api/v1/databases/metadata_db", token, "")
+	if status != 200 {
+		t.Fatalf("database detail = %d %v", status, payload)
+	}
+	entries, ok := payload["metadataFiles"].([]any)
+	if !ok || len(entries) != 2 {
+		t.Fatalf("metadataFiles = %v, want two entries", payload["metadataFiles"])
+	}
+	wantBytes := map[string]float64{"metrics.json": 26, "retention.json": 20}
+	for _, item := range entries {
+		file, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("metadata entry is not an object: %v", item)
+		}
+		name, ok := file["name"].(string)
+		if !ok {
+			t.Fatalf("metadata name is not a string: %v", file["name"])
+		}
+		want, exists := wantBytes[name]
+		if !exists || file["bytes"] != want {
+			t.Errorf("metadata %q = %v bytes, want %v", name, file["bytes"], want)
+		}
+		modifiedAt, ok := file["modifiedAt"].(float64)
+		if !ok || modifiedAt <= 0 {
+			t.Errorf("metadata %q modifiedAt = %v, want a positive ms epoch", name, file["modifiedAt"])
+		}
+		delete(wantBytes, name)
+	}
+	if len(wantBytes) != 0 {
+		t.Errorf("missing metadata files: %v", wantBytes)
+	}
+}
+
 // TestDatabaseDetailMetricCount checks that GET /api/v1/databases/:db reports metricCount equal to
 // the distinct metric names served by GET /api/v1/metrics/:db, including duplicate writes and
 // repeated calls (cache hit / valid day sidecar path).

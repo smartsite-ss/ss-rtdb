@@ -176,6 +176,7 @@ export const ar: Record<MessageKey, string> = {
   'databases.filesHint': 'انقر على صف اليوم لفتح قائمة الملفات.',
   'databases.filesTitle': 'ملفات {day}',
   'databases.filesClose': 'إغلاق',
+  'databases.metadataTitle': 'ملفات بيانات تعريف قاعدة البيانات',
   'databases.retentionPlaceholder': 'مثل 30',
   'databases.apply': 'تطبيق',
   'databases.empty': 'لم يُبلَّغ عن أي قاعدة بيانات. أنشئ واحدة بكتابة نقطة واحدة على الأقل.',

@@ -65,7 +65,7 @@ import {
 } from './format.ts';
 import type { SegmentBlockIndexEntry } from './format.ts';
 import { DataRootLock } from './lock.ts';
-import { dayDirectoryHasSegmentFiles } from './day-metrics.ts';
+import { dayDirectoryHasPersistableInventory } from './day-metrics.ts';
 import {
   readValidDatabaseMetricsFile,
   refreshDatabaseMetrics,
@@ -644,6 +644,7 @@ export class RtdbEngine {
       }
       this.loadRetentionOverrides();
       this.loadQualityOverrides();
+      this.preloadMetricMetadata(report.databases);
       this.flushTimer = setInterval(() => this.runFlushTimer(), this.flushIntervalMs);
       this.flushTimer.unref();
       this.retentionTimer = setInterval(() => this.runRetentionTimer(), RETENTION_SWEEP_INTERVAL_MS);
@@ -2390,7 +2391,7 @@ export class RtdbEngine {
     const generationChanged = cached !== undefined && cached.generation !== generation;
     const persistedDateNumbers: number[] = [];
     for (const dateNumber of dateNumbers) {
-      if (!dayDirectoryHasSegmentFiles(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) continue;
+      if (!dayDirectoryHasPersistableInventory(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) continue;
       persistedDateNumbers.push(dateNumber);
     }
 
@@ -2463,6 +2464,38 @@ export class RtdbEngine {
     if (active !== null) days.add(active.dateNumber);
     for (const day of days) overlay.set(day, names);
     return overlay;
+  }
+
+  /**
+   * Load and merge metric metadata during startup, before timers start. Every database discovered by
+   * recovery is refreshed once; WAL replay entries are grouped by their target day and merged as stable
+   * keys so today's sidecar is created/updated before the first query. Derived metadata failure is
+   * warning-only: it marks the database unverified and the next `metricCount` retries.
+   */
+  private preloadMetricMetadata(reports: readonly DatabaseRecoveryReport[]): void {
+    for (const report of reports) {
+      const overlay = new Map<number, string[]>();
+      for (const entry of report.replayedEntries) {
+        const day = dateNumberFromTimestamp(entry.timestamp);
+        const names = overlay.get(day);
+        if (names === undefined) overlay.set(day, [entry.metricName]);
+        else if (!names.includes(entry.metricName)) names.push(entry.metricName);
+      }
+      try {
+        const refresh = this.refreshMetricMetadata(report.database, new Set<number>(), undefined, overlay);
+        this.metricCountCache.delete(report.database);
+        this.metricSnapshots.delete(report.database);
+        if (refresh.persisted) this.metricMetadataVerified.add(report.database);
+        else this.metricMetadataVerified.delete(report.database);
+      } catch (error) {
+        console.warn(
+          `[ss-rtdb] Failed to preload the metric metadata for database ${report.database}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        this.metricCountCache.delete(report.database);
+        this.metricSnapshots.delete(report.database);
+        this.metricMetadataVerified.delete(report.database);
+      }
+    }
   }
 
   /**

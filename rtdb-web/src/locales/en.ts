@@ -173,6 +173,7 @@ export const en = {
   'databases.filesHint': 'Click a day row to open its file list.',
   'databases.filesTitle': 'Files of {day}',
   'databases.filesClose': 'Close',
+  'databases.metadataTitle': 'Database metadata files',
   'databases.retentionPlaceholder': 'e.g. 30',
   'databases.apply': 'Apply',
   'databases.empty': 'No database reported. Create one by writing at least one point.',

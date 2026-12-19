@@ -35,11 +35,13 @@ Two-level design:
   metric names of that day's segments; `GET /api/v1/databases/{db}` reports its union as `metricCount`
   (see 04 §5.1). It is ignored and rebuilt when missing, stale or corrupt, is written for the active day too
   when a new key appears or the file is missing, and travels with the day directory through backup, archive
-  and restore. Contract:
+  and restore. `open()` preloads and merges the inventories for every recovered database, including a
+  WAL-only day. Contract:
   `spec/format/day-metrics-v1.md`.
 - **Database metric inventory** (`metrics.json`) = the union of every persisted day sidecar (day numbers,
   fingerprints and distinct metric names), giving `GET /api/v1/databases/{db}` a fast `metricCount` path
-  (see 04 §5.1). Day sidecar writes, cleanup and day-directory deletion cascade into it within the same
+  (see 04 §5.1). `open()` preloads the union in the same startup pass; later day sidecar writes, cleanup
+  and day-directory deletion cascade into it within the same
   engine operation (day files first, then the database file); a write failure only logs a warning and marks
   it for rebuild. If manual day-directory edits or sidecar changes desynchronise the two levels, repair them
   with `rtdbctl metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` (see 03 §2.14). Contract:
@@ -415,3 +417,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-12-19 | §1 directory tree gains `{yyyyMMdd}.metrics` (day metric inventory sidecar) and explains its derived/rebuildable nature, inactive-day-only persistence, and role in `metricCount` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 adds the database-level `metrics.json` inventory: fast-path role for `metricCount`, same-operation cascade from day sidecars, warning-only write failures and `rtdbctl metadata rebuild` repair (see 03 §2.14) | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 updates the sidecar persistence rule: today / active days are written when a new key appears or the file is missing; metadata bodies hold only stable keys, so writes of known keys do not rewrite them | Tencent Hunyuan Hy |
+| 2026-12-19 | §1 two-level metadata is now strictly preloaded during `open()`: WAL replay entries are grouped by local target day and merged as stable-key overlays into both metadata levels (including WAL-only days); failures degrade to a warning and are retried by `metricCount` | DeepSeek-V4.1-Flash |

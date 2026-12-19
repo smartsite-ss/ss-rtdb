@@ -211,6 +211,8 @@ func (e *Engine) restore() error {
 			e.closeDatabases()
 			return err
 		}
+		// Eagerly load/merge this database's metric metadata before releasing the WAL replay slice.
+		e.preloadMetricMetadataFromRecovery(*databaseReport)
 		// Release this database's WAL slice before replaying the next database; otherwise every
 		// database's full WAL stays reachable until Open returns.
 		databaseReport.ReplayedEntries = nil

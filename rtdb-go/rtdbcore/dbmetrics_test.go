@@ -17,6 +17,7 @@ import (
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/wal"
 )
 
 // Engine-level coverage of the second-level derived metadata (`{database}/metrics.json`): metricCount
@@ -103,6 +104,53 @@ func databaseMetricsBytes(t *testing.T, dataDir, database string) string {
 		t.Fatalf("read metrics.json for %s: %v", database, err)
 	}
 	return string(raw)
+}
+
+func TestOpenPreloadsMetricMetadata(t *testing.T) {
+	dataDir := t.TempDir()
+	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	dayANumber := format.DateNumberFromTimestamp(dayA)
+	writeClosedDayMetrics(t, dataDir, "db", []types.WritePoint{
+		metricCountPoint("m.a", dayA),
+		metricCountPoint("m.b", dayA+1000),
+	})
+	if err := os.RemoveAll(filepath.Join(dataDir, "db", fmt.Sprintf("%08d", dayANumber), format.FormatDayMetricsFileName(dayANumber))); err != nil {
+		t.Fatalf("remove day sidecar: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(dataDir, "db", format.DatabaseMetricsFileName)); err != nil {
+		t.Fatalf("remove metrics.json: %v", err)
+	}
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	record := requireDatabaseMetricsRecord(t, dataDir, "db")
+	requireDatabaseMetricsDays(t, record, dayANumber)
+	requireEngineMetricNames(t, record, "m.a", "m.b")
+	requireSidecarNames(t, dataDir, "db", dayANumber, "m.a", "m.b")
+}
+
+func TestOpenPreloadsWALOnlyDaySidecar(t *testing.T) {
+	dataDir := t.TempDir()
+	today := time.Now().UnixMilli()
+	todayNumber := format.DateNumberFromTimestamp(today)
+	log, err := wal.Open(wal.Options{DataDir: dataDir, Database: "db"})
+	if err != nil {
+		t.Fatalf("open WAL: %v", err)
+	}
+	if _, err := log.Append([]wal.Point{{MetricName: "wal.today", Timestamp: today, Value: 1.0}}); err != nil {
+		_ = log.Close()
+		t.Fatalf("append WAL point: %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatalf("close WAL: %v", err)
+	}
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	record := requireDatabaseMetricsRecord(t, dataDir, "db")
+	requireDatabaseMetricsDays(t, record, todayNumber)
+	requireEngineMetricNames(t, record, "wal.today")
+	requireSidecarNames(t, dataDir, "db", todayNumber, "wal.today")
 }
 
 func TestDatabaseMetricsFileCreatedByMetricCountAndPersistsToday(t *testing.T) {

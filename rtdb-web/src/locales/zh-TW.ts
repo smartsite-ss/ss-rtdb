@@ -176,6 +176,7 @@ export const zhTW: Record<MessageKey, string> = {
   'databases.filesHint': '點擊日期列查看該日的檔案清單。',
   'databases.filesTitle': '{day} 的檔案',
   'databases.filesClose': '關閉',
+  'databases.metadataTitle': '資料庫中繼資料檔案',
   'databases.retentionPlaceholder': '例如 30',
   'databases.apply': '套用',
   'databases.empty': '未回報任何資料庫。寫入至少一個資料點即可建立。',

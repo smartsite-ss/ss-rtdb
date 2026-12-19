@@ -269,6 +269,11 @@ export interface RtdbDatabaseReport {
   retentionDays: number | null;
   /** Per-day detail, `yyyyMMdd` ascending */
   days: RtdbDatabaseDaySize[];
+  /**
+   * Database-level metadata files at the database root (`metrics.json`, `quality.json`, `retention.json`).
+   * Absent on older servers, so the console treats it as an empty list.
+   */
+  metadataFiles?: RtdbDatabaseDayFile[];
 }
 
 /** Error raised for a non-2xx REST response; `status` / `code` mirror the §3.3 error table */

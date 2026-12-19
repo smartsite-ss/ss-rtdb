@@ -269,6 +269,20 @@ export function dayDirectoryHasSegmentFiles(dayDirectory: string, dateNumber: nu
   return false;
 }
 
+/**
+ * Whether the day directory can contribute a persisted inventory: it has segment files, or a WAL-only
+ * day already carries a sidecar created from buffered/replayed keys.
+ */
+export function dayDirectoryHasPersistableInventory(dayDirectory: string, dateNumber: number): boolean {
+  if (dayDirectoryHasSegmentFiles(dayDirectory, dateNumber)) return true;
+  try {
+    return statSync(join(dayDirectory, formatDayMetricsFileName(dateNumber))).isFile();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw toIoError(`Failed to inspect the day inventory ${dayDirectory}`, error);
+  }
+}
+
 export interface DayMetricsSegmentReadOptions {
   store: SegmentStore;
   reader: SegmentReader;

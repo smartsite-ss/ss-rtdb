@@ -52,6 +52,7 @@ import {
 } from '../packages/core/src/format.ts';
 import { SegmentReader } from '../packages/core/src/segment-reader.ts';
 import { SegmentStore } from '../packages/core/src/segment-store.ts';
+import { WriteAheadLog } from '../packages/core/src/wal.ts';
 import type { EngineOptions, WritePoint } from '../packages/core/src/types.ts';
 
 const rootDirectory = mkdtempSync(join(tmpdir(), 'ss-rtdb-database-metrics-'));
@@ -464,6 +465,48 @@ function readdirSegmentName(dayDirectory: string): string {
 /* ---------- Engine integration ---------- */
 
 describe('database metrics: engine metricCount and rebuildMetricMetadata', () => {
+  it('preloads metric metadata during open without waiting for metricCount', async () => {
+    const dataDir = createDataDir();
+    await writeClosed(dataDir, 'db', [point('m.a', DAY_A), point('m.b', DAY_A + 1000)]);
+    rmSync(daySidecarPath(dataDir, 'db', DAY_A_NUMBER), { force: true });
+    rmSync(metadataFilePath(dataDir, 'db'), { force: true });
+
+    const engine = await openEngine(dataDir);
+    try {
+      const record = readMetadata(dataDir, 'db');
+      assert.ok(record !== null, 'open() must preload metrics.json');
+      assert.deepEqual(record.days.map((entry) => entry.day), [DAY_A_NUMBER]);
+      assert.deepEqual(record.metrics, ['m.a', 'm.b']);
+      assert.deepEqual(readSidecarFile(dataDir, 'db', DAY_A_NUMBER).metrics, ['m.a', 'm.b']);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it('preloads a WAL-only day sidecar by merging replayed stable keys', async () => {
+    const dataDir = createDataDir();
+    const todayTimestamp = Date.now();
+    const todayNumber = dateNumberFromTimestamp(todayTimestamp);
+    const store = new SegmentStore({ dataDir });
+    const wal = new WriteAheadLog({ store, database: 'db' });
+    try {
+      wal.append([point('wal.today', todayTimestamp)]);
+    } finally {
+      wal.close();
+    }
+
+    const engine = await openEngine(dataDir);
+    try {
+      const record = readMetadata(dataDir, 'db');
+      assert.ok(record !== null, 'open() must preload metrics.json for a WAL-only day');
+      assert.deepEqual(record.days.map((entry) => entry.day), [todayNumber]);
+      assert.deepEqual(record.metrics, ['wal.today']);
+      assert.deepEqual(readSidecarFile(dataDir, 'db', todayNumber).metrics, ['wal.today']);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it('cascades day sidecars into metrics.json and persists today when a new key appears', async () => {
     const dataDir = createDataDir();
     await writeClosed(dataDir, 'db', [

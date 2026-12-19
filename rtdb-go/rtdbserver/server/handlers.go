@@ -882,14 +882,15 @@ func parseDayNumber(text string) (uint32, bool) {
 // walBytes|otherBytes` and `days[].dateNumber|dayLabel|fileCount|totalBytes|files[].name|files[].bytes|
 // files[].modifiedAt`, so a nested array of `{kind,bytes}` pairs would render as `undefined`.
 type databaseDetailPayload struct {
-	Database      string             `json:"database"`
-	Directory     string             `json:"directory"`
-	MetricCount   int                `json:"metricCount"`
-	FileCount     int                `json:"fileCount"`
-	TotalBytes    int64              `json:"totalBytes"`
-	Breakdown     databaseBreakdown  `json:"breakdown"`
-	RetentionDays *int               `json:"retentionDays"`
-	Days          []databaseDayEntry `json:"days"`
+	Database      string              `json:"database"`
+	Directory     string              `json:"directory"`
+	MetricCount   int                 `json:"metricCount"`
+	FileCount     int                 `json:"fileCount"`
+	TotalBytes    int64               `json:"totalBytes"`
+	Breakdown     databaseBreakdown   `json:"breakdown"`
+	RetentionDays *int                `json:"retentionDays"`
+	Days          []databaseDayEntry  `json:"days"`
+	MetadataFiles []databaseFileEntry `json:"metadataFiles"`
 }
 
 // databaseBreakdown splits the footprint by file role (`.seg` / `.idx` / `.wal` / everything else).
@@ -946,6 +947,14 @@ func (s *Server) databaseDetail(ctx context.Context, database string) (databaseD
 			Files:      files,
 		})
 	}
+	metadataFiles := make([]databaseFileEntry, 0, len(report.MetadataFiles))
+	for _, file := range report.MetadataFiles {
+		metadataFiles = append(metadataFiles, databaseFileEntry{
+			Name:       file.Name,
+			Bytes:      file.Bytes,
+			ModifiedAt: file.ModifiedAt,
+		})
+	}
 	return databaseDetailPayload{
 		Database:    report.Database,
 		Directory:   s.reportedDatabaseDirectory(report.Directory, database),
@@ -960,6 +969,7 @@ func (s *Server) databaseDetail(ctx context.Context, database string) (databaseD
 		},
 		RetentionDays: report.RetentionDays,
 		Days:          days,
+		MetadataFiles: metadataFiles,
 	}, nil
 }
 
