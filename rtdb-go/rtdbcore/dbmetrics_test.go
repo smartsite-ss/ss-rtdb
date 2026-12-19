@@ -558,3 +558,57 @@ func TestMetricMetadataBodyChangesOnlyForNewKeys(t *testing.T) {
 	}
 	requireSidecarNames(t, dataDir, "db", day, "m.one", "m.two")
 }
+
+func TestListAndUpdateMetricMetadata(t *testing.T) {
+	dataDir := t.TempDir()
+	ctx := context.Background()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(ctx) }()
+
+	timestamp := time.Date(2026, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	if _, err := engine.WriteBatch(ctx, "alpha", []types.WritePoint{
+		metricCountPoint("m.a", timestamp), metricCountPoint("m.a", timestamp+1000),
+	}); err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+
+	initial, err := engine.ListMetricMetadata(ctx, "alpha")
+	if err != nil {
+		t.Fatalf("list metadata: %v", err)
+	}
+	if len(initial) != 1 || initial[0].Name != "m.a" || initial[0].ValueType != int(types.TypeFloat64) ||
+		initial[0].Label != "" || initial[0].Unit != "" || len(initial[0].Tags) != 0 {
+		t.Fatalf("initial metadata = %+v", initial)
+	}
+	if _, err := engine.UpdateMetricMetadata(ctx, "alpha", []store.DatabaseMetricInfo{
+		{Name: "missing", Label: "x"},
+	}); err == nil {
+		t.Fatal("updating an unknown metric must fail")
+	}
+	updated, err := engine.UpdateMetricMetadata(ctx, "alpha", []store.DatabaseMetricInfo{
+		{Name: "m.a", Label: "Active power", Unit: "kW", Tags: map[string]string{"zone": "A", "site": "plant"}},
+	})
+	if err != nil {
+		t.Fatalf("update metadata: %v", err)
+	}
+	if len(updated) != 1 || updated[0].ValueType != int(types.TypeFloat64) ||
+		updated[0].Label != "Active power" || updated[0].Unit != "kW" ||
+		updated[0].Tags["site"] != "plant" || updated[0].Tags["zone"] != "A" {
+		t.Fatalf("updated metadata = %+v", updated)
+	}
+
+	// Reopen to prove metrics.json, not process memory, is the source of display data.
+	if err := engine.Close(ctx); err != nil {
+		t.Fatalf("close engine: %v", err)
+	}
+	reopened := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = reopened.Close(ctx) }()
+	restored, err := reopened.ListMetricMetadata(ctx, "alpha")
+	if err != nil {
+		t.Fatalf("list metadata after reopen: %v", err)
+	}
+	if len(restored) != 1 || restored[0].Label != "Active power" || restored[0].Unit != "kW" ||
+		restored[0].Tags["site"] != "plant" {
+		t.Fatalf("restored metadata = %+v", restored)
+	}
+}

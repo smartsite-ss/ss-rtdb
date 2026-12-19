@@ -469,7 +469,7 @@ function checkDatabaseMetrics(): number {
         if (record.fingerprint !== golden.fingerprint) {
           fail(`database metrics fixture: Node fingerprint = ${record.fingerprint}, want ${golden.fingerprint}`);
         }
-        if (computeDatabaseMetricsFingerprint(record.days) !== record.fingerprint) {
+        if (computeDatabaseMetricsFingerprint(record.days, record.metricInfo) !== record.fingerprint) {
           fail('database metrics fixture: Node recomputed fingerprint differs from the document');
         }
         if (encodeDatabaseMetricsFile(record) !== golden.fileJson) {

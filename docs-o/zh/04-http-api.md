@@ -382,7 +382,31 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/metrics/plan
 `valueType` 是指标首次写入锁定的值类型标记（与写入/查询的 `vt` 一致：`1=f64 2=i64 3=bool 4=string`），
 取自该指标第一个块的块头；库里尚无已落段块且本会话未写过该指标时为 `null`。
 
-### 5.1 数据库详情
+### 5.1 指标元数据
+
+`GET /api/v1/metrics/:db/metadata` 返回 `{database}/metrics.json` 中保存的逐指标展示元数据：
+`name`、`valueType`、`label`、`unit` 与扁平 `tags` 映射。`valueType` 始终由段文件或写缓冲探测得出，
+调用方不能修改。
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/metrics/plant_a/metadata
+# {"metrics":[{"name":"station01.powerMeter.kwh","valueType":1,"label":"主表","unit":"kWh","tags":{"area":"plant"}}]}
+```
+
+`PUT /api/v1/metrics/:db/metadata` 将调用方提供的 `label` / `unit` / `tags` 合并进同一文件；仅这三个字段可写，
+未知指标名返回 `404 E_METRIC_NOT_FOUND`。GET 需要 `query` 权限，PUT 需要 `write` 权限。控制台的指标清单表格
+以 **Label** / **Unit** / **Tags** 三列和 **Edit** 弹窗展示这些字段。
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"metrics":[{"name":"station01.powerMeter.kwh","label":"主表","unit":"kWh","tags":{"area":"plant"}}]}' \
+  http://127.0.0.1:6180/api/v1/metrics/plant_a/metadata
+```
+
+磁盘格式见 `spec/format/database-metrics-v1.md`（含 `metricInfo` 数组的 version 2 文档）；Node 与 Go 写出的文件
+逐字节一致。
+
+### 5.2 数据库详情
 
 `GET /api/v1/databases/:db` 返回单个数据库的磁盘占用，以及 `PUT /api/v1/retention/:db` 写入的库级保留策略
 （`null` 表示未设置、沿用全局默认）。该接口是纯文件系统统计：**不获取数据根锁**，服务写入期间也可安全调用，
@@ -843,3 +867,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 改为今天/活动日也进入持久化并集；新 key 触发一次级联重建，普通写入不改动元数据文件 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 数据库详情新增 `metadataFiles[]`（库根目录 `metrics.json` / `quality.json` / `retention.json` 的 `name` / `bytes` / `modifiedAt`，Node / Go 双侧一致）；示例与 `spec/api/api-docs.json` 摘要同步 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 新增 `GET /api/v1/databases/:db/metadata/:file` 附件下载端点（白名单三文件、`query` 权限、404/400 语义）；端点目录与 `spec/api/api-docs.json` 同步 | Tencent Hunyuan Hy |
+| 2026-12-19 | §5.1 新增逐指标元数据 API（`GET` / `PUT /api/v1/metrics/:db/metadata`）：`metrics.json` v2 新增 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签，纳入指纹）；Node / Go 双端同步，API 契约端点 39 → 41，`spec/format/database-metrics-v1.md` 升级至 v2.0 | Tencent Hunyuan Hy |

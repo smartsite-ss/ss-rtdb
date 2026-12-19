@@ -35,6 +35,7 @@ import {
   DATABASE_METRICS_VERSION,
   buildDatabaseMetricsRecord,
   computeDatabaseMetricsFingerprint,
+  encodeDatabaseMetricInfo,
   encodeDatabaseMetricsFile,
   readValidDatabaseMetricsFile,
   refreshDatabaseMetrics,
@@ -214,7 +215,7 @@ describe('database metrics: file format, fingerprint and validation', () => {
     ]);
 
     assert.equal(record.version, DATABASE_METRICS_VERSION);
-    assert.equal(record.version, 1);
+    assert.equal(record.version, 2);
     assert.equal(record.database, 'db');
     assert.deepEqual(record.days, [
       { day: 20261204, fingerprint: fingerprintEarly },
@@ -228,25 +229,27 @@ describe('database metrics: file format, fingerprint and validation', () => {
 
     const expectedFingerprint = createHash('sha256')
       .update(`20261204\0${fingerprintEarly}\n20261205\0${fingerprintLate}\n`, 'utf8')
+      .update(encodeDatabaseMetricInfo(record.metricInfo), 'utf8')
       .digest('hex');
-    assert.equal(computeDatabaseMetricsFingerprint(record.days), expectedFingerprint);
+    assert.equal(computeDatabaseMetricsFingerprint(record.days, record.metricInfo), expectedFingerprint);
     assert.equal(record.fingerprint, expectedFingerprint);
 
     const encoded = encodeDatabaseMetricsFile(record);
     assert.equal(
       encoded,
       JSON.stringify({
-        version: 1,
+        version: DATABASE_METRICS_VERSION,
         database: 'db',
         days: [
           { day: 20261204, fingerprint: fingerprintEarly },
           { day: 20261205, fingerprint: fingerprintLate },
         ],
         metrics: expectedMetrics,
+        metricInfo: record.metricInfo,
         fingerprint: expectedFingerprint,
       }),
     );
-    assert.ok(encoded.startsWith('{"version":1,"database":"db","days":[{"day":20261204,"fingerprint":"'));
+    assert.ok(encoded.startsWith(`{"version":${DATABASE_METRICS_VERSION},"database":"db","days":[{"day":20261204,"fingerprint":"`));
     assert.ok(!encoded.includes('\n'));
 
     const parsed: unknown = JSON.parse(encoded);
@@ -270,8 +273,8 @@ describe('database metrics: file format, fingerprint and validation', () => {
       ['string', 'metrics'],
       ['number', 42],
       ['missing version', (() => { const item = clone(); delete item.version; return item; })()],
-      ['unsupported version', (() => { const item = clone(); item.version = 2; return item; })()],
-      ['string version', (() => { const item = clone(); item.version = '1'; return item; })()],
+      ['unsupported version', (() => { const item = clone(); item.version = DATABASE_METRICS_VERSION + 1; return item; })()],
+      ['string version', (() => { const item = clone(); item.version = String(DATABASE_METRICS_VERSION); return item; })()],
       ['database mismatch', (() => { const item = clone(); item.database = 'other'; return item; })()],
       ['non-string database', (() => { const item = clone(); item.database = 7; return item; })()],
       ['missing days', (() => { const item = clone(); delete item.days; return item; })()],
@@ -369,7 +372,7 @@ describe('database metrics: refresh, cascade and idempotency', () => {
     assert.equal(first.persisted, true);
     assert.deepEqual(first.record.days.map((entry) => entry.day), [DAY_A_NUMBER, DAY_B_NUMBER]);
     assert.deepEqual(first.record.metrics, ['m.a', 'm.b', 'm.c']);
-    assert.equal(first.record.fingerprint, computeDatabaseMetricsFingerprint(first.record.days));
+    assert.equal(first.record.fingerprint, computeDatabaseMetricsFingerprint(first.record.days, first.record.metricInfo));
     const filePath = metadataFilePath(dataDir, 'db');
     assert.equal(readFileSync(filePath, 'utf8'), encodeDatabaseMetricsFile(first.record));
     assert.deepEqual(readMetadata(dataDir, 'db'), first.record);

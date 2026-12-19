@@ -37,7 +37,8 @@
   预加载并集；日级清单写回、清理或日目录删除时
   在同一引擎操作内级联更新（先日级、后库级），写失败只告警并标记待重建；手动增删日目录或改写侧车造成
   两级不一致时，用 `rtdbctl metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` 按时间段修复
-  （见 03 §2.14）。契约见 `spec/format/database-metrics-v1.md`。
+  （见 03 §2.14）。v2 起库级清单还含逐指标展示元数据 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签），
+  由 `GET` / `PUT /api/v1/metrics/{db}/metadata` 读写（见 04 §5.1）；契约见 `spec/format/database-metrics-v1.md`。
 
 ### 1.1 段文件的生成与滚动规则
 
@@ -387,3 +388,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-19 | §1 补充库级 `metrics.json` 清单：`metricCount` 快速路径、日级侧车的同操作级联、写失败只告警及 `rtdbctl metadata rebuild` 修复方式（见 03 §2.14） | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 更新侧车落盘规则：当天/活跃日在新 key 出现或文件缺失时写盘；元数据体只含稳定指标名，已知 key 的写入不会重写 | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 两级指标元数据改为 `open()` 启动严格预加载：WAL 重放条目按本地目标日分组、仅取稳定指标名合并为覆盖层刷新两级元数据（含仅有 WAL 的日期），失败降级为告警并由 `metricCount` 重试 | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §1 补充 v2 库级清单的逐指标 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签）与 `GET`/`PUT /api/v1/metrics/{db}/metadata` 读写端点（见 04 §5.1）；契约指针指向 `spec/format/database-metrics-v1.md` v2.0 | Tencent Hunyuan Hy |

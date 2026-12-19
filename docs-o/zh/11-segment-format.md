@@ -19,6 +19,7 @@ CRC 作用域、写入十步链路、WAL 行格式与安全点、启动恢复，
 └── {database}/                 # 一库一目录（目录级隔离）
     ├── retention.json          # 库级保留天数覆盖（可选，优先于全局 retentionDays）
     ├── quality.json            # 库级质量落盘覆盖（可选，如 {"store":"good"}，优先于全局 quality.store）
+    ├── metrics.json            # 库级指标元数据（派生缓存、可重建；v2 含逐指标 metricInfo，见 §1.1）
     └── {yyyyMMdd}/             # 一天一个目录：保留 / 备份 / 损坏隔离的单位
         ├── {yyyyMMdd}-NNN.seg  # 容量段：物理 IO / 恢复单位；NNN 为 3 位零填充序号
         ├── {yyyyMMdd}-NNN.idx  # 段索引镜像（.seg 内索引区的可替换副本）
@@ -35,6 +36,19 @@ CRC 作用域、写入十步链路、WAL 行格式与安全点、启动恢复，
   失效或损坏时忽略并重建。清单体只含稳定的指标名，不含实时值与时间戳。`.seg` / `.idx` / WAL 格式不变。
   完整契约见 `spec/format/day-metrics-v1.md`。
 - WAL 按**天**分文件；跨日的写批次会在两个日文件里各留一段范围（§6）。
+
+### 1.1 库级指标元数据 `metrics.json`（v2）
+
+`{database}/metrics.json` 是全部日级 `.metrics` 的二级派生缓存，同样可删除、可重建，`.seg` / `.idx` / WAL 布局不受影响。v2 文件在一行紧凑 JSON 中固定字段顺序 `version` / `database` / `days` / `metrics` / `metricInfo` / `fingerprint`：
+
+```json
+{"version":2,"database":"db","days":[{"day":20261205,"fingerprint":"<day fp>"}],"metrics":["a"],"metricInfo":[{"name":"a","valueType":1,"label":"","unit":"","tags":{}}],"fingerprint":"<64hex>"}
+```
+
+- `metrics` 是 UTF-8 字节序升序去重的指标名并集，供 `metricCount` 快速路径；`metricInfo` 与它同集合、同顺序，保存逐指标展示数据：`name`、`valueType`（首次写入锁定，`1`=f64 / `2`=i64 / `3`=bool / `4`=string，未探测为 `null`）、`label` / `unit`（调用方设置，默认 `""`）与扁平 `tags`（键按 UTF-8 字节序）。写缓冲中尚未落段的指标也进入 `metricInfo`，其 `valueType` 由块头 / 写缓冲探测。
+- 库级指纹在日条目基础上再哈希 `metricInfo` 的规范 JSON（字段顺序与 `tags` 排序固定），因此展示数据变化也可被检出；`version` ≠ `2`、`metricInfo` 与 `metrics` 集合不符、`valueType` 非法或指纹重算不等都按无效处理并重建。Go 侧用 `json.RawMessage` 承载 `valueType` 以正确区分 `null` 与缺字段。
+- 读写端点 `GET` / `PUT /api/v1/metrics/{db}/metadata`（`query` / `write` 权限）分别读取与合并 `label` / `unit` / `tags`；`valueType` 由引擎探测、不可写。Web 指标清单的 Label / Unit / Tags 列与编辑弹窗消费该端点。
+- 完整契约（字段表、指纹算法、校验与双端黄金样本）见 `spec/format/database-metrics-v1.md`（v2.0）。
 
 ---
 
@@ -306,6 +320,7 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | codec 注册与自动选择 | `rtdb-node/packages/core/src/encoder/registry.ts`（及 `encoder/*-codec.ts`） |
 | WAL：行格式 / 批次 / 安全点 / 截断 | `rtdb-node/packages/core/src/wal.ts` |
 | 写入编排、批次账本、恢复重放（64K 点分批） | `rtdb-node/packages/core/src/engine.ts`；`rtdb-go/rtdbcore/engine.go` |
+| 库级指标元数据 v2（`metricInfo` / 指纹 / 校验） | `rtdb-node/packages/core/src/{database-metrics,engine}.ts`；`rtdb-go/rtdbcore/store/dbmetrics.go`、`rtdbcore/daymetrics.go`；契约 `spec/format/database-metrics-v1.md` |
 
 ---
 
@@ -324,3 +339,4 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 2026-12-17 | §2.1 / §2.2 的 `hasBackfillBlock` 与 `backfill` 位由「格式预留」改为实装：写路径按指标会话高水位线判定回补点并在块头 / 段头置位；§5 第 9 步补回补点定义；纯升序写入布局不变 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 文件命名新增 `{yyyyMMdd}.metrics`（派生日级指标清单侧车，仅非活跃日落盘、可重建），并注明 `.seg` / `.idx` / WAL 布局不变；契约见 `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 更新侧车规则：新 key / 文件缺失时写盘（含当天与活跃日），清单体只含稳定指标名；`.seg` / `.idx` / WAL 布局不变 | Tencent Hunyuan Hy |
+| 2026-12-19 | §1 目录树新增库级 `metrics.json`；新增 §1.1 定义 v2 格式（`metricInfo` 逐指标展示数据、指纹与校验、`GET`/`PUT` 端点），§9 补实现索引与契约指针 | Tencent Hunyuan Hy |

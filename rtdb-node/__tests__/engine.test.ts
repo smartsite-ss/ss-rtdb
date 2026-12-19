@@ -1053,6 +1053,39 @@ describe('引擎: 管理 API', () => {
   });
 });
 
+describe('engine: per-metric metadata', () => {
+  it('probes value types and persists operator label, unit and tags', async () => {
+    const dataDir = createDataDir();
+    let engine = await openEngine(dataDir);
+    try {
+      await engine.writeBatch('alpha', pointsFrom('m.a', [1, 2], DAY_BASE));
+      const initial = engine.listMetricMetadata('alpha');
+      assert.deepStrictEqual(initial, [
+        { name: 'm.a', valueType: ValueType.Float64, label: '', unit: '', tags: {} },
+      ]);
+      assert.throws(
+        () => engine.updateMetricMetadata('alpha', [{ name: 'missing', label: 'x' }]),
+        (error: unknown) => expectRtdbCode(error, ERROR_CODE.MetricNotFound),
+      );
+      const updated = engine.updateMetricMetadata('alpha', [
+        { name: 'm.a', label: 'Active power', unit: 'kW', tags: { zone: 'A', site: 'plant' } },
+      ]);
+      assert.deepStrictEqual(updated, [
+        {
+          name: 'm.a', valueType: ValueType.Float64, label: 'Active power', unit: 'kW',
+          tags: { site: 'plant', zone: 'A' },
+        },
+      ]);
+      // Reopen to prove metrics.json, not process memory, is the source of display data.
+      await engine.close();
+      engine = await openEngine(dataDir);
+      assert.deepStrictEqual(engine.listMetricMetadata('alpha'), updated);
+    } finally {
+      await engine.close();
+    }
+  });
+});
+
 /* ---------- 插值取值 queryAt（插值功能详细设计 M2.1） ---------- */
 
 describe('引擎: queryAt 插值取值', () => {

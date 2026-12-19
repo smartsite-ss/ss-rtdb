@@ -385,7 +385,7 @@ function runDatabaseMetricsDecodeCase(fixtureRelative: string): void {
     assert.deepEqual(record!.days, data.expectedDays, 'expected day entries');
     assert.deepEqual(record!.metrics, data.expectedMetrics, 'expected metric union');
     assert.equal(record!.fingerprint, data.expectedFingerprint, 'expected database fingerprint');
-    assert.equal(computeDatabaseMetricsFingerprint(record!.days), record!.fingerprint, 'recomputed fingerprint');
+    assert.equal(computeDatabaseMetricsFingerprint(record!.days, record!.metricInfo), record!.fingerprint, 'recomputed fingerprint');
     assert.equal(encodeDatabaseMetricsFile(record!), data.fileJson, 'canonical encoding of the fixture');
 
     // Deleting only metrics.json must rebuild identical bytes from the valid day sidecars.

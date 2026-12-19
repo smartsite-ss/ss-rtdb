@@ -402,7 +402,32 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/metrics/plan
 of writes/queries: `1=f64 2=i64 3=bool 4=string`), read from the metric's first block header; it is
 `null` while the database has no committed block for the metric and it has not been written this session.
 
-### 5.1 Database detail
+### 5.1 Metric metadata
+
+`GET /api/v1/metrics/:db/metadata` returns the per-metric display metadata stored in
+`{database}/metrics.json`: `name`, `valueType`, `label`, `unit` and a flat `tags` map. `valueType` is
+always probed from segments / the write buffer and cannot be changed by callers.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/metrics/plant_a/metadata
+# {"metrics":[{"name":"station01.powerMeter.kwh","valueType":1,"label":"Main meter","unit":"kWh","tags":{"area":"plant"}}]}
+```
+
+`PUT /api/v1/metrics/:db/metadata` merges operator-supplied `label` / `unit` / `tags` into the same file;
+only those three fields are writable and an unknown metric name returns `404 E_METRIC_NOT_FOUND`. The
+`query` scope is required for GET and `write` for PUT. The console's metric inventory table exposes these
+fields as **Label**, **Unit** and **Tags** columns with an **Edit** dialog.
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"metrics":[{"name":"station01.powerMeter.kwh","label":"Main meter","unit":"kWh","tags":{"area":"plant"}}]}' \
+  http://127.0.0.1:6180/api/v1/metrics/plant_a/metadata
+```
+
+The on-disk format is documented in `spec/format/database-metrics-v1.md` (version 2 document with a
+`metricInfo` array); Node and Go write byte-identical files.
+
+### 5.2 Database detail
 
 `GET /api/v1/databases/:db` returns the on-disk footprint of one database plus the retention override that
 `PUT /api/v1/retention/:db` writes (`null` = the global default applies). It is a pure filesystem
@@ -902,3 +927,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 now states that today / the active day are included in the persisted union; a new metric key triggers one cascaded rebuild while ordinary writes leave the metadata files untouched | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 database detail adds `metadataFiles[]` (`name` / `bytes` / `modifiedAt` for the root-level `metrics.json` / `quality.json` / `retention.json`, identical on Node and Go); the example and `spec/api/api-docs.json` summary were updated | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 adds the `GET /api/v1/databases/:db/metadata/:file` attachment-download endpoint (three-file whitelist, `query` scope, 404/400 semantics); the endpoint catalogue and `spec/api/api-docs.json` were updated | Tencent Hunyuan Hy |
+| 2026-12-19 | §5.1 adds the per-metric metadata API (`GET` / `PUT /api/v1/metrics/:db/metadata`): `metrics.json` v2 adds `metricInfo` (name / probed valueType / label / unit / tags, fingerprint-bound); Node / Go dual-runtime sync, API contract endpoints 39 → 41, `spec/format/database-metrics-v1.md` upgraded to v2.0 | Tencent Hunyuan Hy |

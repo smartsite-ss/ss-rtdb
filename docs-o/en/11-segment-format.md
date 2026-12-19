@@ -20,6 +20,7 @@ look like and how data flows into them".
 └── {database}/                 # one directory per database (directory-level isolation)
     ├── retention.json          # per-database retention override (optional; beats the global retentionDays)
     ├── quality.json            # per-database quality store override (optional, e.g. {"store":"good"}; beats quality.store)
+    ├── metrics.json            # database metric metadata (derived cache, rebuildable; v2 carries per-metric metricInfo, see §1.1)
     └── {yyyyMMdd}/             # one directory per day: retention / backup / quarantine unit
         ├── {yyyyMMdd}-NNN.seg  # capacity segment: physical IO / recovery unit; NNN is a 3-digit zero-padded sequence
         ├── {yyyyMMdd}-NNN.idx  # segment index mirror (a replaceable copy of the index region inside the .seg)
@@ -38,6 +39,33 @@ look like and how data flows into them".
   corrupt; the body holds only stable metric keys, never values or timestamps.
   The `.seg` / `.idx` / WAL formats are unchanged. Full contract: `spec/format/day-metrics-v1.md`.
 - The WAL is split **per day**; a batch crossing midnight leaves a byte range in each day's file (§6).
+
+### 1.1 Database metric metadata `metrics.json` (v2)
+
+`{database}/metrics.json` is a second-level derived cache over all day-level `.metrics`; it is equally
+deletable and rebuildable, and leaves `.seg` / `.idx` / WAL layouts untouched. A v2 file is one line of
+compact JSON with a fixed field order `version` / `database` / `days` / `metrics` / `metricInfo` / `fingerprint`:
+
+```json
+{"version":2,"database":"db","days":[{"day":20261205,"fingerprint":"<day fp>"}],"metrics":["a"],"metricInfo":[{"name":"a","valueType":1,"label":"","unit":"","tags":{}}],"fingerprint":"<64hex>"}
+```
+
+- `metrics` is the UTF-8-byte-sorted, deduplicated metric-name union backing the `metricCount` fast path;
+  `metricInfo` covers the same set in the same order and carries per-metric display data: `name`,
+  `valueType` (locked on first write, `1`=f64 / `2`=i64 / `3`=bool / `4`=string, `null` when unknown),
+  `label` / `unit` (operator-supplied, default `""`) and flat `tags` (keys sorted by UTF-8 bytes).
+  Metrics still held in the write buffer also enter `metricInfo`, with their type probed from block
+  headers / the buffer.
+- The database fingerprint additionally hashes the canonical `metricInfo` JSON after the day entries
+  (fixed field order and tag-key order), so display-data changes are detectable too; a `version` other
+  than `2`, a `metricInfo`/`metrics` set mismatch, an invalid `valueType` or a fingerprint mismatch all
+  mark the file invalid and trigger a rebuild. The Go reader uses `json.RawMessage` for `valueType` to
+  distinguish `null` from a missing field.
+- The read/write endpoints `GET` / `PUT /api/v1/metrics/{db}/metadata` (`query` / `write` scope) read and
+  merge `label` / `unit` / `tags`; `valueType` is engine-probed and read-only. The Web metric inventory's
+  Label / Unit / Tags columns and edit dialog consume this endpoint.
+- The full contract (field table, fingerprint algorithm, validation and both golden samples) is in
+  `spec/format/database-metrics-v1.md` (v2.0).
 
 ---
 
@@ -347,6 +375,7 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | Codec registry and automatic selection | `rtdb-node/packages/core/src/encoder/registry.ts` (plus `encoder/*-codec.ts`) |
 | WAL: line format / batches / safe point / truncation | `rtdb-node/packages/core/src/wal.ts` |
 | Write orchestration, batch ledger, recovery replay (64K-point chunks) | `rtdb-node/packages/core/src/engine.ts`; `rtdb-go/rtdbcore/engine.go` |
+| Database metric metadata v2 (`metricInfo` / fingerprint / validation) | `rtdb-node/packages/core/src/{database-metrics,engine}.ts`; `rtdb-go/rtdbcore/store/dbmetrics.go`, `rtdbcore/daymetrics.go`; contract `spec/format/database-metrics-v1.md` |
 
 ---
 
@@ -365,3 +394,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-12-17 | §2.1 / §2.2 `hasBackfillBlock` and `backfill` are no longer reserved: the write path classifies backfill points against the metric session high-water mark and sets the block/segment flag; §5 step 9 defines a backfill point; strictly ascending writes keep the layout unchanged | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 file naming gains `{yyyyMMdd}.metrics` (derived day metric inventory sidecar, inactive days only, rebuildable) and states that `.seg` / `.idx` / WAL layouts are unchanged; contract in `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 updates the sidecar rule: written on new keys / missing files (today and active days included), body holds stable keys only; `.seg` / `.idx` / WAL layouts unchanged | Tencent Hunyuan Hy |
+| 2026-12-19 | §1 directory tree gains the database-level `metrics.json`; new §1.1 defines the v2 format (`metricInfo` display data, fingerprint and validation, `GET`/`PUT` endpoints); §9 gains the implementation index and contract pointer | Tencent Hunyuan Hy |

@@ -59,10 +59,6 @@ func (e *Engine) ListMetricMetadata(ctx context.Context, database string) ([]sto
 	if err != nil {
 		return nil, err
 	}
-	valueTypes := make(map[string]int, len(summaries))
-	for _, summary := range summaries {
-		valueTypes[summary.Metric] = int(summary.ValueType)
-	}
 	previous := []store.DatabaseMetricInfo(nil)
 	if existing, ok := store.ReadValidDatabaseMetricsFile(filepath.Join(e.dataDir, database), database); ok {
 		previous = existing.MetricInfo
@@ -84,20 +80,40 @@ func (e *Engine) ListMetricMetadata(ctx context.Context, database string) ([]sto
 		}
 		updated = append(updated, entry)
 	}
-	refresh, err := e.refreshMetricMetadataForDatabase(database, nil, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	if refresh.Persisted {
+	e.persistMetricMetadata(database, updated)
+	return updated, nil
+}
+
+// persistMetricMetadata writes metrics.json from the authoritative inventory (segments + write buffer)
+// supplied by the caller. BuildDatabaseMetricsRecord only unions day snapshots, so buffered metric
+// keys would be dropped; refreshed day entries remain the fingerprint input.
+func (e *Engine) persistMetricMetadata(database string, info []store.DatabaseMetricInfo) {
+	refresh, refreshErr := e.refreshMetricMetadataForDatabase(database, nil, nil, nil)
+	if refreshErr == nil && refresh.Persisted {
 		e.metricMetadataVerified[database] = true
 	}
-	delete(e.metricCounts, database)
-	// Re-encode with the refreshed value types and preserved display data.
-	record := store.BuildDatabaseMetricsRecord(database, daySnapshotsForInfo(e, database), updated, valueTypes)
-	if refresh.Persisted && (len(record.Days) > 0 || len(updated) > 0) {
-		store.WriteDatabaseMetricsFile(filepath.Join(e.dataDir, database, format.DatabaseMetricsFileName), record)
+	days := daySnapshotsForInfo(e, database)
+	recordDays := make([]store.DatabaseMetricsDayEntry, 0, len(days))
+	for _, snapshot := range days {
+		recordDays = append(recordDays, store.DatabaseMetricsDayEntry{Day: snapshot.Day, Fingerprint: snapshot.Fingerprint})
 	}
-	return record.MetricInfo, nil
+	sort.Slice(recordDays, func(i, j int) bool { return recordDays[i].Day < recordDays[j].Day })
+	ordered := append([]store.DatabaseMetricInfo(nil), info...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Name < ordered[j].Name })
+	names := make([]string, 0, len(ordered))
+	for _, entry := range ordered {
+		names = append(names, entry.Name)
+	}
+	record := store.DatabaseMetricsFileRecord{
+		Version:     store.DatabaseMetricsVersion,
+		Database:    database,
+		Days:        recordDays,
+		Metrics:     names,
+		MetricInfo:  ordered,
+		Fingerprint: store.ComputeDatabaseMetricsFingerprint(recordDays, ordered),
+	}
+	store.WriteDatabaseMetricsFile(filepath.Join(e.dataDir, database, format.DatabaseMetricsFileName), record)
+	delete(e.metricCounts, database)
 }
 
 // UpdateMetricMetadata merges operator-supplied display metadata (label / unit / tags) into
@@ -133,15 +149,12 @@ func (e *Engine) UpdateMetricMetadata(
 		}
 		byName[update.Name] = entry
 	}
-	valueTypes := make(map[string]int, len(current))
-	for _, entry := range current {
-		valueTypes[entry.Name] = entry.ValueType
+	ordered := make([]store.DatabaseMetricInfo, 0, len(byName))
+	for _, entry := range byName {
+		ordered = append(ordered, entry)
 	}
-	record := store.BuildDatabaseMetricsRecord(database, daySnapshotsForInfo(e, database), current, valueTypes)
-	store.WriteDatabaseMetricsFile(filepath.Join(e.dataDir, database, format.DatabaseMetricsFileName), record)
-	delete(e.metricCounts, database)
-	e.metricMetadataVerified[database] = true
-	return record.MetricInfo, nil
+	e.persistMetricMetadata(database, ordered)
+	return ordered, nil
 }
 
 func daySnapshotsForInfo(e *Engine, database string) []store.DatabaseMetricsDaySnapshot {
@@ -149,10 +162,26 @@ func daySnapshotsForInfo(e *Engine, database string) []store.DatabaseMetricsDayS
 	if err != nil {
 		return nil
 	}
+	// Buffered metric keys are stable inventory data; merge them into the open days so a
+	// freshly written metric is visible before its first block is flushed. This mirrors
+	// Node's overlayMetricsForOpenDays path in listMetricMetadata / updateMetricMetadata.
+	today := format.DateNumberFromTimestamp(time.Now().UnixMilli())
+	activeDay := uint32(0)
+	var buffered []string
+	if context, ok := e.existingDatabase(database); ok {
+		buffered = context.writer.bufferedMetricNames()
+		if day := context.writer.appender.ActiveDay(); day != 0 {
+			activeDay = day
+		}
+	}
 	snapshots := make([]store.DatabaseMetricsDaySnapshot, 0, len(days))
 	for _, day := range days {
+		var extra []string
+		if len(buffered) > 0 && (day == today || day == activeDay) {
+			extra = buffered
+		}
 		loaded, err := store.LoadDayMetrics(store.DayMetricsLoadOptions{
-			DataDir: e.dataDir, Database: database, DateNumber: day, Persist: false,
+			DataDir: e.dataDir, Database: database, DateNumber: day, Persist: false, ExtraMetrics: extra,
 		})
 		if err != nil || len(loaded.Metrics) == 0 {
 			continue

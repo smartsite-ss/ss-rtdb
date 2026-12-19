@@ -57,6 +57,7 @@ import {
 } from './quality.ts';
 import type { QualityOnReject, QualitySeverity, QualityStorePolicy } from './quality.ts';
 import {
+  DATABASE_METRICS_FILE_NAME,
   dateNumberFromTimestamp,
   formatDateFolderName,
   nextDayTimestampFromDateNumber,
@@ -67,10 +68,14 @@ import type { SegmentBlockIndexEntry } from './format.ts';
 import { DataRootLock } from './lock.ts';
 import { dayDirectoryHasPersistableInventory } from './day-metrics.ts';
 import {
+  DATABASE_METRICS_VERSION,
+  computeDatabaseMetricsFingerprint,
+  normalizeDatabaseMetricInfo,
   readValidDatabaseMetricsFile,
   refreshDatabaseMetrics,
+  writeDatabaseMetricsFile,
 } from './database-metrics.ts';
-import type { DatabaseMetricInfo, DatabaseMetricsRefreshResult } from './database-metrics.ts';
+import type { DatabaseMetricInfo, DatabaseMetricsFileRecord, DatabaseMetricsRefreshResult } from './database-metrics.ts';
 import { BufferPool } from './pool.ts';
 import { recoverDataRoot } from './recovery.ts';
 import type { DatabaseRecoveryReport } from './recovery.ts';
@@ -1062,30 +1067,41 @@ export class RtdbEngine {
   listMetricMetadata(database: string): DatabaseMetricInfo[] {
     this.requireOpen();
     const summaries = this.listMetricsSync(database);
-    const valueTypes = new Map<string, number | null>(
-      summaries.map((summary) => [summary.metricName, summary.valueType]),
-    );
     const directory = this.store.databaseDirectoryPath(database);
     const previous = readValidDatabaseMetricsFile(directory, database)?.metricInfo ?? [];
     const updated = summaries.map((summary) => {
       const prior = previous.find((entry) => entry.name === summary.metricName);
-      return {
-        name: summary.metricName,
-        valueType: summary.valueType,
-        label: prior?.label ?? '',
-        unit: prior?.unit ?? '',
-        tags: { ...(prior?.tags ?? {}) },
-      };
+      return normalizeDatabaseMetricInfo(
+        summary.metricName, summary.valueType, prior?.label ?? '', prior?.unit ?? '', prior?.tags ?? {},
+      );
     });
-    const record = refreshDatabaseMetrics({
+    return this.persistMetricMetadata(database, updated);
+  }
+
+  /**
+   * Persist the authoritative metric inventory (segments + write buffer) into `metrics.json`.
+   * `refreshDatabaseMetrics` only unions day snapshots, so buffered keys are supplied explicitly by
+   * the caller from `listMetricsSync`; the day entries it refreshes remain the fingerprint input.
+   */
+  private persistMetricMetadata(database: string, info: readonly DatabaseMetricInfo[]): DatabaseMetricInfo[] {
+    const days = refreshDatabaseMetrics({
       store: this.store,
       reader: this.reader,
       database,
       excludedDays: new Set<number>(),
-      previousMetricInfo: updated,
-      valueTypes,
       persist: true,
-    }).record;
+    }).record.days;
+    const metricInfo = [...info];
+    const record: DatabaseMetricsFileRecord = {
+      version: DATABASE_METRICS_VERSION,
+      database,
+      days,
+      metrics: metricInfo.map((entry) => entry.name),
+      metricInfo,
+      fingerprint: computeDatabaseMetricsFingerprint(days, metricInfo),
+    };
+    const directory = this.store.databaseDirectoryPath(database);
+    if (existsSync(directory)) writeDatabaseMetricsFile(join(directory, DATABASE_METRICS_FILE_NAME), record);
     this.metricCountCache.delete(database);
     return record.metricInfo;
   }
@@ -1114,19 +1130,9 @@ export class RtdbEngine {
       if (update.unit !== undefined) entry.unit = update.unit;
       if (update.tags !== undefined) entry.tags = { ...update.tags };
     }
-    const valueTypes = new Map<string, number | null>(current.map((entry) => [entry.name, entry.valueType]));
-    const record = refreshDatabaseMetrics({
-      store: this.store,
-      reader: this.reader,
-      database,
-      excludedDays: new Set<number>(),
-      previousMetricInfo: [...byName.values()],
-      valueTypes,
-      persist: true,
-    }).record;
-    this.metricCountCache.delete(database);
+    const result = this.persistMetricMetadata(database, [...byName.values()]);
     this.metricMetadataVerified.add(database);
-    return record.metricInfo;
+    return result;
   }
 
   /**

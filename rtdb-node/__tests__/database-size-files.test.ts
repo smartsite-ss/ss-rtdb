@@ -11,6 +11,7 @@ import { after, describe, it } from 'node:test';
 
 import { runCli } from '../packages/cli/src/index.ts';
 import type { CliIo } from '../packages/cli/src/index.ts';
+import { DATABASE_METRICS_VERSION } from '../packages/core/src/database-metrics.ts';
 import { measureDatabaseSize } from '../packages/core/src/size.ts';
 import { loadServerConfig } from '../packages/server/src/config.ts';
 import { Logger } from '../packages/server/src/logger.ts';
@@ -178,10 +179,13 @@ describe('database size file details', () => {
       assert.equal(response.headers.get('content-disposition'), 'attachment; filename="metrics.json"');
       assert.equal(response.headers.get('cache-control'), 'no-store');
       // Startup preload may rebuild the inventory; the download must still return valid JSON for this database.
-      const downloaded = JSON.parse(await response.text()) as { database: string; version: number; metrics: string[] };
+      const downloaded = JSON.parse(await response.text()) as {
+        database: string; version: number; metrics: string[]; metricInfo: unknown[];
+      };
       assert.equal(downloaded.database, 'alpha');
-      assert.equal(downloaded.version, 1);
+      assert.equal(downloaded.version, DATABASE_METRICS_VERSION);
       assert.deepStrictEqual(downloaded.metrics, []);
+      assert.deepStrictEqual(downloaded.metricInfo, []);
 
       const unsupported = await fetch(`${baseUrl}/api/v1/databases/alpha/metadata/retention.notes.txt`);
       assert.equal(unsupported.status, 400);

@@ -44,8 +44,10 @@ Two-level design:
   and day-directory deletion cascade into it within the same
   engine operation (day files first, then the database file); a write failure only logs a warning and marks
   it for rebuild. If manual day-directory edits or sidecar changes desynchronise the two levels, repair them
-  with `rtdbctl metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` (see 03 §2.14). Contract:
-  `spec/format/database-metrics-v1.md`.
+  with `rtdbctl metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` (see 03 §2.14). Since v2 the
+  database inventory also carries per-metric display data in `metricInfo` (name / probed value type /
+  label / unit / tags), read and written through `GET` / `PUT /api/v1/metrics/{db}/metadata` (see 04 §5.1).
+  Contract: `spec/format/database-metrics-v1.md`.
 
 ### 1.1 Segment creation and rolling rules
 
@@ -418,3 +420,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-12-19 | §1 adds the database-level `metrics.json` inventory: fast-path role for `metricCount`, same-operation cascade from day sidecars, warning-only write failures and `rtdbctl metadata rebuild` repair (see 03 §2.14) | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 updates the sidecar persistence rule: today / active days are written when a new key appears or the file is missing; metadata bodies hold only stable keys, so writes of known keys do not rewrite them | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 two-level metadata is now strictly preloaded during `open()`: WAL replay entries are grouped by local target day and merged as stable-key overlays into both metadata levels (including WAL-only days); failures degrade to a warning and are retried by `metricCount` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §1 adds the v2 per-metric `metricInfo` (name / probed value type / label / unit / tags) and the `GET` / `PUT /api/v1/metrics/{db}/metadata` endpoints (see 04 §5.1); contract pointer updated to `spec/format/database-metrics-v1.md` v2.0 | Tencent Hunyuan Hy |

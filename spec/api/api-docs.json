@@ -240,6 +240,85 @@
       ]
     },
     {
+      "group": "catalog",
+      "method": "GET",
+      "path": "/api/v1/metrics/{db}/metadata",
+      "summary": "List the per-metric display metadata (name, locked value type, label, unit and tags) stored in metrics.json.",
+      "scope": "query",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+        }
+      ],
+      "success": {
+        "status": 200,
+        "description": "`{\"metrics\":[{\"name\":\"…\",\"valueType\":1,\"label\":\"…\",\"unit\":\"…\",\"tags\":{\"key\":\"value\"}}]}`."
+      },
+      "notes": [
+        "`valueType` is probed from segments / the write buffer and cannot be changed by callers; `null` until a block is committed.",
+        "`label`, `unit` and `tags` are operator-supplied display data persisted in `{database}/metrics.json` and shared by Node and Go."
+      ]
+    },
+    {
+      "group": "catalog",
+      "method": "PUT",
+      "path": "/api/v1/metrics/{db}/metadata",
+      "summary": "Merge operator-supplied display metadata (label, unit and tags) into metrics.json.",
+      "scope": "write",
+      "parameters": [
+        {
+          "name": "db",
+          "in": "path",
+          "type": "string",
+          "required": true,
+          "description": "Database name: `^[a-zA-Z][a-zA-Z0-9_]{0,62}$`."
+        }
+      ],
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "metrics[].name",
+            "type": "string",
+            "required": true,
+            "description": "Existing metric name; an unknown name is rejected with `404 E_METRIC_NOT_FOUND`."
+          },
+          {
+            "name": "metrics[].label",
+            "type": "string",
+            "required": false,
+            "description": "Operator-supplied display name."
+          },
+          {
+            "name": "metrics[].unit",
+            "type": "string",
+            "required": false,
+            "description": "Display unit, e.g. `kWh`."
+          },
+          {
+            "name": "metrics[].tags",
+            "type": "object",
+            "required": false,
+            "description": "Flat string-to-string tag map."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"metrics\":[…]}` with the merged metadata after the update."
+      },
+      "notes": [
+        "Requires the `write` scope; only `label`, `unit` and `tags` are writable — the probed `valueType` is never overwritten.",
+        "The whole update is validated before any change is persisted; a non-object `tags` value or non-string tag value is rejected with `400 E_INVALID_POINT`."
+      ]
+    },
+    {
       "group": "write",
       "method": "POST",
       "path": "/api/v1/write",
