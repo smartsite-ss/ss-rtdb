@@ -120,12 +120,14 @@ Commands:
   restore <db> --archive <yyyyMMdd>
                               Offline: restore one archived day
   archive <db> [<yyyyMMdd>]   Offline: list archives or pack one day
+  metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]
+                              Offline: rebuild derived day/database metric metadata
   user add <name> --password <pw> [--role <role>] [--disabled]
   user list | user remove <name> | user passwd <name> --password <pw>
   token issue <user> [--role <role>] [--label <text>] [--ttl <ms>]
   token list | token revoke <tokenId>
 
 Exit codes: 0 success, 1 runtime failure, 2 usage error.
-Offline commands (size/repair/restore/archive/retention read) require the server to be stopped: they
-fail with E_DB_LOCKED while a running instance holds the data root lock.
+Offline commands (size/repair/restore/archive/metadata rebuild/retention read) require the server to
+be stopped: they fail with E_DB_LOCKED while a running instance holds the data root lock.
 `

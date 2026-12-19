@@ -161,6 +161,7 @@ export const tr: Record<MessageKey, string> = {
   'databases.column.database': 'Veritabanı',
   'databases.column.location': 'Konum',
   'databases.column.size': 'Boyut',
+  'databases.column.metricCount': 'Etiket sayısı',
   'databases.column.status': 'Durum',
   'databases.column.retention': 'Saklama günleri (yalnızca yazma)',
   'databases.column.day': 'Gün',

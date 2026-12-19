@@ -161,6 +161,7 @@ export const esMX: Record<MessageKey, string> = {
   'databases.column.database': 'Base de datos',
   'databases.column.location': 'Ubicación',
   'databases.column.size': 'Tamaño',
+  'databases.column.metricCount': 'Número de etiquetas',
   'databases.column.status': 'Estado',
   'databases.column.retention': 'Días de retención (solo escritura)',
   'databases.column.day': 'Día',

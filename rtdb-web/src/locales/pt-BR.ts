@@ -161,6 +161,7 @@ export const ptBR: Record<MessageKey, string> = {
   'databases.column.database': 'Banco de dados',
   'databases.column.location': 'Local',
   'databases.column.size': 'Tamanho',
+  'databases.column.metricCount': 'Contagem de tags',
   'databases.column.status': 'Status',
   'databases.column.retention': 'Dias de retenção (somente gravação)',
   'databases.column.day': 'Dia',

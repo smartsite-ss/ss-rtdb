@@ -137,6 +137,7 @@ rtdbctl <command> [arguments] [options]
 | `retention <db> [days]` | HTTP `PUT` / local read | Print (no `days`) or set the retention policy |
 | `size <db> [--by-day]` | offline | On-disk size of a database |
 | `repair <db> [<yyyyMMdd>]` | offline | Rebuild indexes, truncate corrupt block tails |
+| `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | offline | Rebuild the day and database metric inventories (derived caches) |
 | `restore <db> <dir>` | offline | Restore a database from `<dir>/<db>` |
 | `restore <db> --archive <yyyyMMdd>` | offline | Restore one archived day |
 | `archive <db> [<yyyyMMdd>]` | offline | Archive a day (no date = list archives) |
@@ -324,6 +325,21 @@ The plaintext token is **shown exactly once** at issue time (`token: …`); only
 no expiry when `--ttl` is omitted. `token list` shows the state column: `active` / `revoked` /
 `expired`.
 
+### 2.14 `metadata rebuild`
+
+```bash
+rtdbctl metadata rebuild plant_a
+rtdbctl metadata rebuild plant_a --from 20261201 --to 20261219
+```
+
+Offline maintenance of the derived metric inventories: the per-day `{yyyyMMdd}/{yyyyMMdd}.metrics`
+sidecars and the database-level `{database}/metrics.json` union. Days inside the optional inclusive
+`yyyyMMdd` range are force-rebuilt from the segment files; days outside it are reused when their sidecar
+is still valid. Today and the active segment's day are never persisted but still counted. Like `repair`,
+this command must run with the server stopped. `--json` reports `database`, `startDay` / `endDay` (numbers
+or `null`), `rebuiltDays` (ascending) and `metricCount`. Formats: `spec/format/day-metrics-v1.md` and
+`spec/format/database-metrics-v1.md`; operational context: 08 §1.
+
 ### Release upload with a private deploy config
 
 `bin\upload-rtdb.bat` builds the package and uploads the zip plus its `.sha256` over SCP. Besides CLI
@@ -407,3 +423,4 @@ systemctl start ss-rtdb
 | 2026-12-14 | §2 documents the two `--restart` modes: the built-in installer `bin/lib/remote-install.sh` (stop → swap release → sync console → flip symlink → start → version check, with rollback and in-place overwrite for the same tag) and the `RTDB_DEPLOY_RESTART_CMD` override; adds `--install-root` / `RTDB_DEPLOY_INSTALL_ROOT` | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §2.4 `status` output adds `write.backfilled` and the `disk.*` lines with their definitions; the Go `rtdbctl status` text output now includes `cpu.*` / `memory.*` / `segments.openFiles` / `cache.blocks`, matching the Node output fields and order | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §2 `--restart` built-in installer: the version-check wait defaults to 180 s instead of 30 s (`RTDB_WAIT` overrides; large data roots take 30–60 s to start); rollback now stops a still-starting new instance before restoring the previous release, so no new process lingers under the old symlink | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §2 adds the offline `metadata rebuild <db> [--from/--to]` subcommand to the command table and §2.14 (day + database metric inventories, `--json` payload, server-stopped requirement); 08 §1 now cross-references §2.14 | Tencent Hunyuan Hy |

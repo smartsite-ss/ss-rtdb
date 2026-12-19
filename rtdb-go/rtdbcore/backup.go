@@ -194,6 +194,20 @@ func (e *Engine) sweepDatabase(ctx context.Context, database string) (RetentionS
 		result.DeletedBytes += deletedBytes
 		result.DeletedDateNumbers = append(result.DeletedDateNumbers, dateNumber)
 	}
+	if len(result.DeletedDateNumbers) > 0 {
+		e.writeMu.Lock()
+		if context, ok := e.existingDatabase(database); ok {
+			if err := context.reloadMetricSummaries(e.dataDir); err != nil {
+				e.writeMu.Unlock()
+				return result, err
+			}
+		}
+		e.invalidateReadState(database)
+		// Cascade: remove the deleted days from metrics.json and recompute the union from the
+		// remaining valid day sidecars.
+		e.tryRefreshDatabaseMetricsLocked(database)
+		e.writeMu.Unlock()
+	}
 	return result, nil
 }
 
@@ -394,6 +408,9 @@ func (e *Engine) Restore(ctx context.Context, targetDir string, database string)
 		}
 	}
 	e.invalidateReadState(database)
+	// The restored directory set may differ from the backup's metrics.json (merge) or its day
+	// fingerprints may have changed during recovery: rebuild the database-level metadata eagerly.
+	e.tryRefreshDatabaseMetricsLocked(database)
 
 	result := RestoreResult{
 		Database:        database,

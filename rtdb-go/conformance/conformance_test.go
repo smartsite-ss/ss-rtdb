@@ -20,9 +20,12 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/wal"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
@@ -81,6 +84,10 @@ func TestConformanceCatalog(t *testing.T) {
 				runTokensJSONCase(t, fixturePath)
 			case "lock-json":
 				runLockJSONCase(t, fixturePath)
+			case "day-metrics-decode":
+				runDayMetricsDecodeCase(t, fixturePath)
+			case "database-metrics-decode":
+				runDatabaseMetricsDecodeCase(t, fixturePath)
 			default:
 				t.Fatalf("unsupported conformance kind: %s", entry.Kind)
 			}
@@ -451,5 +458,333 @@ func runLockJSONCase(t *testing.T, fixturePath string) {
 	// Error-code contract: the lock conflict code is stable across runtimes.
 	if rtdberrors.CodeDatabaseLocked != "E_DB_LOCKED" {
 		t.Fatalf("lock conflict code = %s, want E_DB_LOCKED", rtdberrors.CodeDatabaseLocked)
+	}
+}
+
+/* ---------- day-metrics-decode ---------- */
+
+type dayMetricsFixture struct {
+	FileName            string   `json:"fileName"`
+	Database            string   `json:"database"`
+	Date                uint32   `json:"date"`
+	ExpectedMetrics     []string `json:"expectedMetrics"`
+	ExpectedFingerprint string   `json:"expectedFingerprint"`
+	FileJson            string   `json:"fileJson"`
+	FileHex             string   `json:"fileHex"`
+	Segments            []struct {
+		FileName string `json:"fileName"`
+		MTimeMs  int64  `json:"mtimeMs"`
+		FileHex  string `json:"fileHex"`
+		IndexHex string `json:"indexHex"`
+	} `json:"segments"`
+}
+
+// runDayMetricsDecodeCase consumes the Node-written day metric sidecar as-is, re-encodes it, then
+// removes it and rebuilds from the fixture segments; both paths must reproduce the fixture bytes.
+func runDayMetricsDecodeCase(t *testing.T, fixturePath string) {
+	t.Helper()
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fixture dayMetricsFixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	dataDir := t.TempDir()
+	dayDirectory := filepath.Join(dataDir, fixture.Database, fmt.Sprintf("%08d", fixture.Date))
+	if err := os.MkdirAll(dayDirectory, 0o755); err != nil {
+		t.Fatalf("create day directory: %v", err)
+	}
+	for _, segment := range fixture.Segments {
+		segmentBytes, err := hex.DecodeString(segment.FileHex)
+		if err != nil {
+			t.Fatalf("decode %s fileHex: %v", segment.FileName, err)
+		}
+		indexBytes, err := hex.DecodeString(segment.IndexHex)
+		if err != nil {
+			t.Fatalf("decode %s indexHex: %v", segment.FileName, err)
+		}
+		segmentPath := filepath.Join(dayDirectory, segment.FileName)
+		if err := os.WriteFile(segmentPath, segmentBytes, 0o644); err != nil {
+			t.Fatalf("write %s: %v", segment.FileName, err)
+		}
+		indexPath := filepath.Join(dayDirectory, strings.TrimSuffix(segment.FileName, ".seg")+".idx")
+		if err := os.WriteFile(indexPath, indexBytes, 0o644); err != nil {
+			t.Fatalf("write %s index: %v", segment.FileName, err)
+		}
+		when := time.UnixMilli(segment.MTimeMs)
+		if err := os.Chtimes(segmentPath, when, when); err != nil {
+			t.Fatalf("set mtime of %s: %v", segment.FileName, err)
+		}
+	}
+	sidecarPath := filepath.Join(dayDirectory, fixture.FileName)
+	sidecarBytes, err := hex.DecodeString(fixture.FileHex)
+	if err != nil {
+		t.Fatalf("decode sidecar fileHex: %v", err)
+	}
+	if err := os.WriteFile(sidecarPath, sidecarBytes, 0o644); err != nil {
+		t.Fatalf("write sidecar: %v", err)
+	}
+
+	options := store.DayMetricsLoadOptions{
+		DataDir:    dataDir,
+		Database:   fixture.Database,
+		DateNumber: fixture.Date,
+		Persist:    false,
+	}
+	reused, err := store.LoadDayMetrics(options)
+	if err != nil {
+		t.Fatalf("load valid sidecar: %v", err)
+	}
+	if reused.Rebuilt || reused.Persisted {
+		t.Fatalf("reused rebuilt/persisted = %v/%v, want false/false", reused.Rebuilt, reused.Persisted)
+	}
+	if reused.Fingerprint != fixture.ExpectedFingerprint {
+		t.Fatalf("reused fingerprint = %s, want %s", reused.Fingerprint, fixture.ExpectedFingerprint)
+	}
+	assertStringSlicesEqual(t, "reused metrics", reused.Metrics, fixture.ExpectedMetrics)
+	encoded := string(store.EncodeDayMetricsFile(store.DayMetricsFileRecord{
+		Version:     store.DayMetricsVersion,
+		Day:         fixture.Date,
+		Fingerprint: reused.Fingerprint,
+		Metrics:     reused.Metrics,
+	}))
+	if encoded != fixture.FileJson {
+		t.Fatalf("canonical encoding of the fixture sidecar = %s, want %s", encoded, fixture.FileJson)
+	}
+
+	if err := os.Remove(sidecarPath); err != nil {
+		t.Fatalf("remove sidecar: %v", err)
+	}
+	options.Persist = true
+	rebuilt, err := store.LoadDayMetrics(options)
+	if err != nil {
+		t.Fatalf("rebuild sidecar: %v", err)
+	}
+	if !rebuilt.Rebuilt || !rebuilt.Persisted {
+		t.Fatalf("rebuilt rebuilt/persisted = %v/%v, want true/true", rebuilt.Rebuilt, rebuilt.Persisted)
+	}
+	if rebuilt.Fingerprint != fixture.ExpectedFingerprint {
+		t.Fatalf("rebuilt fingerprint = %s, want %s", rebuilt.Fingerprint, fixture.ExpectedFingerprint)
+	}
+	assertStringSlicesEqual(t, "rebuilt metrics", rebuilt.Metrics, fixture.ExpectedMetrics)
+	written, err := os.ReadFile(sidecarPath)
+	if err != nil {
+		t.Fatalf("read rebuilt sidecar: %v", err)
+	}
+	if string(written) != fixture.FileJson {
+		t.Fatalf("rebuilt sidecar bytes = %s, want %s", written, fixture.FileJson)
+	}
+}
+
+/* ---------- database-metrics-decode ---------- */
+
+type databaseMetricsFixture struct {
+	FileName string `json:"fileName"`
+	Database string `json:"database"`
+	Days     []struct {
+		DateNumber      uint32   `json:"dateNumber"`
+		SidecarFileName string   `json:"sidecarFileName"`
+		SidecarJSON     string   `json:"sidecarJson"`
+		SidecarHex      string   `json:"sidecarHex"`
+		Fingerprint     string   `json:"fingerprint"`
+		Metrics         []string `json:"metrics"`
+		Segments        []struct {
+			FileName  string `json:"fileName"`
+			FileBytes int64  `json:"fileBytes"`
+			MTimeMs   int64  `json:"mtimeMs"`
+			FileHex   string `json:"fileHex"`
+			IndexHex  string `json:"indexHex"`
+		} `json:"segments"`
+	} `json:"days"`
+	ExpectedDays []struct {
+		Day         uint32 `json:"day"`
+		Fingerprint string `json:"fingerprint"`
+	} `json:"expectedDays"`
+	ExpectedMetrics     []string `json:"expectedMetrics"`
+	ExpectedFingerprint string   `json:"expectedFingerprint"`
+	FileBytes           int      `json:"fileBytes"`
+	FileJSON            string   `json:"fileJson"`
+	FileHex             string   `json:"fileHex"`
+}
+
+// runDatabaseMetricsDecodeCase consumes the Node-written database-level document as-is, re-encodes
+// it, then rebuilds it first from the day sidecars and then from the segments alone.
+func runDatabaseMetricsDecodeCase(t *testing.T, fixturePath string) {
+	t.Helper()
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fixture databaseMetricsFixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	metricsBytes, err := hex.DecodeString(fixture.FileHex)
+	if err != nil {
+		t.Fatalf("decode fileHex: %v", err)
+	}
+	if len(metricsBytes) != fixture.FileBytes {
+		t.Fatalf("fileHex has %d bytes, want %d", len(metricsBytes), fixture.FileBytes)
+	}
+	if string(metricsBytes) != fixture.FileJSON {
+		t.Fatal("fileHex does not decode to fileJson")
+	}
+	if fixture.FileName != format.DatabaseMetricsFileName {
+		t.Fatalf("fixture fileName = %s, want %s", fixture.FileName, format.DatabaseMetricsFileName)
+	}
+
+	dataDir := t.TempDir()
+	dayDirectoryOf := func(day uint32) string {
+		return filepath.Join(dataDir, fixture.Database, fmt.Sprintf("%08d", day))
+	}
+	for _, day := range fixture.Days {
+		dayDirectory := dayDirectoryOf(day.DateNumber)
+		if err := os.MkdirAll(dayDirectory, 0o755); err != nil {
+			t.Fatalf("create day directory %d: %v", day.DateNumber, err)
+		}
+		for _, segment := range day.Segments {
+			segmentBytes, err := hex.DecodeString(segment.FileHex)
+			if err != nil {
+				t.Fatalf("decode %s fileHex: %v", segment.FileName, err)
+			}
+			if int64(len(segmentBytes)) != segment.FileBytes {
+				t.Fatalf("%s has %d bytes, want %d", segment.FileName, len(segmentBytes), segment.FileBytes)
+			}
+			indexBytes, err := hex.DecodeString(segment.IndexHex)
+			if err != nil {
+				t.Fatalf("decode %s indexHex: %v", segment.FileName, err)
+			}
+			segmentPath := filepath.Join(dayDirectory, segment.FileName)
+			if err := os.WriteFile(segmentPath, segmentBytes, 0o644); err != nil {
+				t.Fatalf("write %s: %v", segment.FileName, err)
+			}
+			indexPath := filepath.Join(dayDirectory, strings.TrimSuffix(segment.FileName, ".seg")+".idx")
+			if err := os.WriteFile(indexPath, indexBytes, 0o644); err != nil {
+				t.Fatalf("write %s index: %v", segment.FileName, err)
+			}
+			when := time.UnixMilli(segment.MTimeMs)
+			if err := os.Chtimes(segmentPath, when, when); err != nil {
+				t.Fatalf("set mtime of %s: %v", segment.FileName, err)
+			}
+		}
+		sidecarBytes, err := hex.DecodeString(day.SidecarHex)
+		if err != nil {
+			t.Fatalf("decode sidecar %d: %v", day.DateNumber, err)
+		}
+		if string(sidecarBytes) != day.SidecarJSON {
+			t.Fatalf("sidecar %d hex does not decode to sidecarJson", day.DateNumber)
+		}
+		if err := os.WriteFile(filepath.Join(dayDirectory, day.SidecarFileName), sidecarBytes, 0o644); err != nil {
+			t.Fatalf("write sidecar %d: %v", day.DateNumber, err)
+		}
+	}
+
+	databaseDirectory := filepath.Join(dataDir, fixture.Database)
+	metricsPath := filepath.Join(databaseDirectory, format.DatabaseMetricsFileName)
+	if err := os.WriteFile(metricsPath, metricsBytes, 0o644); err != nil {
+		t.Fatalf("write metrics.json: %v", err)
+	}
+
+	record, ok := store.ReadValidDatabaseMetricsFile(databaseDirectory, fixture.Database)
+	if !ok {
+		t.Fatal("Go rejected the Node-written metrics.json")
+	}
+	if len(record.Days) != len(fixture.ExpectedDays) {
+		t.Fatalf("record days = %v, want %v", record.Days, fixture.ExpectedDays)
+	}
+	for index, want := range fixture.ExpectedDays {
+		if record.Days[index].Day != want.Day || record.Days[index].Fingerprint != want.Fingerprint {
+			t.Fatalf("record days[%d] = %+v, want %+v", index, record.Days[index], want)
+		}
+	}
+	assertStringSlicesEqual(t, "record metrics", record.Metrics, fixture.ExpectedMetrics)
+	if record.Fingerprint != fixture.ExpectedFingerprint {
+		t.Fatalf("record fingerprint = %s, want %s", record.Fingerprint, fixture.ExpectedFingerprint)
+	}
+	if store.ComputeDatabaseMetricsFingerprint(record.Days) != record.Fingerprint {
+		t.Fatal("recomputed database fingerprint differs from the document")
+	}
+	if string(store.EncodeDatabaseMetricsFile(record)) != fixture.FileJSON {
+		t.Fatal("canonical encoding of the fixture metrics.json differs")
+	}
+
+	// Deleting only metrics.json must rebuild identical bytes from the Go-written day sidecars.
+	if err := os.Remove(metricsPath); err != nil {
+		t.Fatalf("remove metrics.json: %v", err)
+	}
+	fromSidecars, err := store.RefreshDatabaseMetrics(store.DatabaseMetricsRefreshOptions{
+		DataDir: dataDir, Database: fixture.Database, Persist: true,
+	})
+	if err != nil {
+		t.Fatalf("refresh from sidecars: %v", err)
+	}
+	if len(fromSidecars.RebuiltDays) != 0 {
+		t.Fatalf("valid sidecars were rebuilt: %v", fromSidecars.RebuiltDays)
+	}
+	rebuilt, err := os.ReadFile(metricsPath)
+	if err != nil {
+		t.Fatalf("read rebuilt metrics.json: %v", err)
+	}
+	if string(rebuilt) != fixture.FileJSON {
+		t.Fatal("rebuilding from day sidecars produced different bytes")
+	}
+
+	// Deleting the sidecars too must reconstruct both files from the segments alone.
+	for _, day := range fixture.Days {
+		if err := os.Remove(filepath.Join(dayDirectoryOf(day.DateNumber), day.SidecarFileName)); err != nil {
+			t.Fatalf("remove sidecar %d: %v", day.DateNumber, err)
+		}
+	}
+	if err := os.Remove(metricsPath); err != nil {
+		t.Fatalf("remove metrics.json again: %v", err)
+	}
+	fromSegments, err := store.RefreshDatabaseMetrics(store.DatabaseMetricsRefreshOptions{
+		DataDir: dataDir, Database: fixture.Database, Persist: true,
+	})
+	if err != nil {
+		t.Fatalf("refresh from segments: %v", err)
+	}
+	expectedDays := make([]uint32, 0, len(fixture.Days))
+	for _, day := range fixture.Days {
+		expectedDays = append(expectedDays, day.DateNumber)
+	}
+	sort.Slice(expectedDays, func(left, right int) bool { return expectedDays[left] < expectedDays[right] })
+	if len(fromSegments.RebuiltDays) != len(expectedDays) {
+		t.Fatalf("rebuilt days = %v, want %v", fromSegments.RebuiltDays, expectedDays)
+	}
+	for index := range expectedDays {
+		if fromSegments.RebuiltDays[index] != expectedDays[index] {
+			t.Fatalf("rebuilt days = %v, want %v", fromSegments.RebuiltDays, expectedDays)
+		}
+	}
+	rebuilt, err = os.ReadFile(metricsPath)
+	if err != nil {
+		t.Fatalf("read rebuilt metrics.json: %v", err)
+	}
+	if string(rebuilt) != fixture.FileJSON {
+		t.Fatal("rebuilding from segments produced different bytes")
+	}
+	for _, day := range fixture.Days {
+		actual, err := os.ReadFile(filepath.Join(dayDirectoryOf(day.DateNumber), day.SidecarFileName))
+		if err != nil {
+			t.Fatalf("read rebuilt sidecar %d: %v", day.DateNumber, err)
+		}
+		if string(actual) != day.SidecarJSON {
+			t.Fatalf("rebuilt sidecar of day %d differs", day.DateNumber)
+		}
+	}
+}
+
+func assertStringSlicesEqual(t *testing.T, label string, actual []string, expected []string) {
+	t.Helper()
+	if len(actual) != len(expected) {
+		t.Fatalf("%s = %v, want %v", label, actual, expected)
+	}
+	for index := range expected {
+		if actual[index] != expected[index] {
+			t.Fatalf("%s[%d] = %q, want %q", label, index, actual[index], expected[index])
+		}
 	}
 }

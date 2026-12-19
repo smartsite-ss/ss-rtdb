@@ -161,6 +161,7 @@ export const id: Record<MessageKey, string> = {
   'databases.column.database': 'Basis data',
   'databases.column.location': 'Lokasi',
   'databases.column.size': 'Ukuran',
+  'databases.column.metricCount': 'Jumlah tag',
   'databases.column.status': 'Status',
   'databases.column.retention': 'Hari retensi (khusus tulis)',
   'databases.column.day': 'Hari',

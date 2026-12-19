@@ -120,6 +120,7 @@ npm run bench
 | B5 endpoint diff | Per-endpoint latency breakdown |
 | B6 full load | Extrapolated behaviour at full load |
 | B7 span scaling | Cross-span query performance: 1/5/10/20/30/50/100-day cold/warm latency and heap growth for range / count-exact / avg / queryAt |
+| B8 metric count | Day metric inventory (`metricCount`) cold rebuild from `.idx` + sidecar write vs sidecar read vs cached union hit across multi-month × multi-metric × multi-block days |
 | POWER-LOSS | Random power-loss injection (child process) — must end with zero corruption |
 
 Scale is controlled with `RTDB_BENCH_SCALE` (e.g. `RTDB_BENCH_SCALE=small npm run bench`) to keep CI
@@ -212,3 +213,4 @@ Apache License 2.0. Contributions are accepted under the same license; keep the 
 | 2026-10-18 | §4 benchmark table adds B7 (cross-span query performance matrix, 1/5/10/20/30/50/100 days) | GLM-5.3-Flash |
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: `client-python` / `client-smart-site` / `conf` now live in the repository-level `demo/` while `client-node` stays at `rtdb-node/packages/client-node`; §1 directory tree and the license-header self-check path updated | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §4 benchmark table adds B8 (day metric inventory `metricCount`: cold rebuild vs sidecar read vs cache hit) | DeepSeek-V4.1-Flash |

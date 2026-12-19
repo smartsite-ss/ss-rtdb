@@ -29,6 +29,14 @@ export function formatNumber(value: number): string {
 }
 
 /**
+ * Display form of a database's distinct metric count. Servers older than the metric metadata feature
+ * omit the field, so an absent value renders as an em dash instead of a misleading zero.
+ */
+export function formatMetricCount(count: number | undefined): string {
+  return count === undefined || !Number.isFinite(count) ? '—' : formatNumber(count);
+}
+
+/**
  * Display form of a stored point value: numbers are grouped, booleans render as `true` / `false`, everything
  * else (`string` values, `i64` decimal strings) is kept verbatim, and `null` becomes an em dash.
  */

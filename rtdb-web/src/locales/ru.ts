@@ -161,6 +161,7 @@ export const ru: Record<MessageKey, string> = {
   'databases.column.database': 'База данных',
   'databases.column.location': 'Расположение',
   'databases.column.size': 'Размер',
+  'databases.column.metricCount': 'Число тегов',
   'databases.column.status': 'Состояние',
   'databases.column.retention': 'Дней хранения (только запись)',
   'databases.column.day': 'День',

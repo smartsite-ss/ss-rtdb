@@ -14,6 +14,7 @@
  *   - `restore`: `RtdbEngine.open()` + `RtdbEngine.restore()` (that database's startup recovery is rerun)
  *   - `archive`: `DataRootLock` + `archiveDayDirectory` (whole day packed to `{dataDir}/archive/{db}/yyyyMMdd.tar.gz`)
  *   - `restore --archive`: `DataRootLock` + `extractTarGzipArchive` + `recoverDataRoot` (byte-exact day restoration)
+ *   - `metadata rebuild`: `RtdbEngine.open()` + `RtdbEngine.rebuildMetricMetadata()` (day + database metadata)
  *
  * Constraint: every offline command needs exclusive access to the data root — the server holds the data root
  * lock while running, so these commands fail with `E_DB_LOCKED` in that case (an intentional safety gate).
@@ -203,6 +204,51 @@ export async function restoreDatabase(
       totalBytes: result.totalBytes,
       mode: result.mode ?? 'replace',
       days: result.days ?? [],
+    };
+  } finally {
+    await engine.close();
+  }
+}
+
+/* ---------- metadata (offline) ---------- */
+
+/** Result of rebuilding of the derived metric metadata (day `.metrics` + database `metrics.json`) */
+export interface MetricMetadataRebuildSummary {
+  database: string;
+  startDay: number | null;
+  endDay: number | null;
+  rebuiltDays: number[];
+  metricCount: number;
+}
+
+/**
+ * Rebuild the derived metric metadata of a database offline (day sidecars + `metrics.json`), optionally
+ * limited to an inclusive day range. Opens the engine for the duration, which acquires the data root
+ * lock and reruns the database's startup recovery.
+ */
+export async function rebuildDatabaseMetricMetadata(
+  dataDir: string,
+  database: string,
+  startDay: number | null,
+  endDay: number | null,
+): Promise<MetricMetadataRebuildSummary> {
+  const databaseDirectory = join(resolve(dataDir), database);
+  if (!directoryExists(databaseDirectory)) {
+    throw new RtdbError(ERROR_CODE.DatabaseNotFound, `Database does not exist: ${databaseDirectory}`);
+  }
+  const engine = new RtdbEngine({ dataDir });
+  await engine.open();
+  try {
+    const result = await engine.rebuildMetricMetadata(database, {
+      ...(startDay === null ? {} : { startDay }),
+      ...(endDay === null ? {} : { endDay }),
+    });
+    return {
+      database: result.database,
+      startDay: result.startDay,
+      endDay: result.endDay,
+      rebuiltDays: result.rebuiltDays,
+      metricCount: result.metricCount,
     };
   } finally {
     await engine.close();

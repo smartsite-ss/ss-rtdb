@@ -212,6 +212,17 @@ func BlockCRC(buf []byte, header *BlockHeader) uint32 {
 	return crc32.ChecksumIEEE(buf[start : start+header.DataLength()])
 }
 
+// FooterCRC computes the CRC-32 stored in a segment footer for the given 32-byte segment header and
+// absolute index offset.
+func FooterCRC(headerBytes []byte, indexOffset int64) (uint32, error) {
+	if len(headerBytes) != SegmentHeaderSize {
+		return 0, fmt.Errorf("format: footer CRC needs a %d-byte header, got %d", SegmentHeaderSize, len(headerBytes))
+	}
+	var offsetBytes [8]byte
+	binary.LittleEndian.PutUint64(offsetBytes[:], uint64(indexOffset))
+	return crc32.Update(crc32.ChecksumIEEE(headerBytes), crc32.IEEETable, offsetBytes[:]), nil
+}
+
 // ParseFooter decodes the footer at offset and verifies its CRC over the header bytes.
 func ParseFooter(buf []byte, offset int, headerBytes []byte) (Footer, error) {
 	if offset < 0 || offset+SegmentFooterSize > len(buf) {
@@ -220,12 +231,10 @@ func ParseFooter(buf []byte, offset int, headerBytes []byte) (Footer, error) {
 	indexOffset := int64(binary.LittleEndian.Uint64(buf[offset:]))
 	actual := binary.LittleEndian.Uint32(buf[offset+8:])
 
-	if len(headerBytes) != SegmentHeaderSize {
-		return Footer{}, fmt.Errorf("format: footer CRC needs a %d-byte header, got %d", SegmentHeaderSize, len(headerBytes))
+	expected, err := FooterCRC(headerBytes, indexOffset)
+	if err != nil {
+		return Footer{}, err
 	}
-	var offsetBytes [8]byte
-	binary.LittleEndian.PutUint64(offsetBytes[:], uint64(indexOffset))
-	expected := crc32.Update(crc32.ChecksumIEEE(headerBytes), crc32.IEEETable, offsetBytes[:])
 	if expected != actual {
 		return Footer{}, fmt.Errorf("format: footer CRC mismatch (expected %d, actual %d)", expected, actual)
 	}
@@ -233,6 +242,29 @@ func ParseFooter(buf []byte, offset int, headerBytes []byte) (Footer, error) {
 		return Footer{}, fmt.Errorf("format: footer indexOffset does not match the layout (expected %d, actual %d)", offset+SegmentFooterSize, indexOffset)
 	}
 	return Footer{IndexOffset: indexOffset, CRC32: actual}, nil
+}
+
+// ParseIndexMetricNames decodes only the metric names of an index region (in index order) without
+// materializing block entries. Validation mirrors ParseIndexRegion.
+func ParseIndexMetricNames(buf []byte, indexOffset int, endOffset int) ([]string, error) {
+	if indexOffset < 0 || endOffset > len(buf) || indexOffset > endOffset {
+		return nil, fmt.Errorf("format: index region is out of range (start=%d, end=%d, length=%d)", indexOffset, endOffset, len(buf))
+	}
+	names := make([]string, 0, 16)
+	cursor := indexOffset
+	for cursor < endOffset {
+		if cursor+2 > endOffset {
+			return nil, fmt.Errorf("format: trailing partial index entry at offset %d", cursor)
+		}
+		metricLength := int(binary.LittleEndian.Uint16(buf[cursor:]))
+		entryLength := IndexEntryFixedSize + metricLength
+		if metricLength < 1 || cursor+entryLength > endOffset {
+			return nil, fmt.Errorf("format: index entry is out of range (offset=%d, metricLength=%d)", cursor, metricLength)
+		}
+		names = append(names, string(buf[cursor+2:cursor+2+metricLength]))
+		cursor += entryLength
+	}
+	return names, nil
 }
 
 // ParseIndexRegion decodes entries in [indexOffset, endOffset).

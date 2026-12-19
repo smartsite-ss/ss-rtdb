@@ -1,6 +1,6 @@
 # 黄金样本（`spec/fixtures`）
 
-> 版本 v1.0 · 2026-12-05 · 生成器：`rtdb-node/scripts/gen-spec-fixtures.ts`（`npm run spec:fixtures`）
+> 版本 v1.2 · 2026-12-19 · 生成器：`rtdb-node/scripts/gen-spec-fixtures.ts`（`npm run spec:fixtures`）
 >
 > 这里存放**文本形式**的跨运行时样本：载荷用十六进制，期望值用 JSON。任何实现（Go / Java / Python）
 > 不需要运行 Node 就能验证自己的编码器、解码器与文件读取器。所有样本由固定输入 + 固定时钟生成，
@@ -15,7 +15,7 @@
 | `codec/*.json` | 单个编码器的输入、载荷 `payloadHex`、期望解码值 |
 | `segment/basic.json` | 一个完整封口段（5 个块）+ 同内容 `.idx` 镜像 + 期望查询结果 |
 | `wal/basic.json` | 一个 WAL 文件（5 行）+ 期望解析结果 |
-| `files/*.json` | `rtdb-users.json`、`rtdb-tokens.json`、`lock` 三个文档样本 |
+| `files/*.json` | `rtdb-users.json`、`rtdb-tokens.json`、`lock` 三个文档样本 + 日级指标清单 `day-metrics.json` + 库级指标清单 `database-metrics.json` |
 
 ## 2. `codec/*.json`
 
@@ -90,6 +90,73 @@ Footer + 段内索引区 + `.idx` 镜像三者一致。
 `files/users.json` 的 salt 固定为 `00112233445566778899aabbccddeeff`，因此哈希串可以逐字符对拍；
 校验算法为 RFC 7914 scrypt（N=16384, r=8, p=1, keyLen=64）。
 
+### 5.1 `files/day-metrics.json`
+
+日级指标清单侧车 `{yyyyMMdd}/{yyyyMMdd}.metrics` 的跨运行时样本（契约见 `spec/format/day-metrics-v1.md`）。
+
+```json
+{
+  "formatVersion": 1,
+  "fileName": "20261205.metrics",
+  "database": "fixture_db",
+  "date": 20261205,
+  "segments": [
+    { "fileName": "20261205-001.seg", "fileBytes": 776, "mtimeMs": 1796428801000,
+      "fileHex": "535352…", "indexBytes": 288, "indexHex": "…" }
+  ],
+  "expectedMetrics": ["a<b&c", "alpha", "quote\"back\\slash", "…"],
+  "expectedFingerprint": "0bd8…",
+  "fileBytes": 301,
+  "fileHex": "7b227665…",
+  "fileJson": "{\"version\":1,\"day\":20261205,…}"
+}
+```
+
+消费方式（推荐）：
+
+1. 建 `{tmp}/{database}/20261205/`，把 `segments[]` 各自写成 `fileName`（`fileHex`）与同名 `.idx`（`indexHex`），
+   并把文件 mtime 设为对应 `mtimeMs`（只到整秒以避免文件系统精度差异）；
+2. 校验侧车：`fileHex` 写入 `20261205.metrics` 后可解析、`expectedFingerprint` 与段集合对账一致、
+   `expectedMetrics` 去重且按 UTF-8 字节序升序；
+3. 用同一段集合重建侧车，重建结果必须与 `fileHex` 逐字节一致（紧凑 JSON、无尾随换行）。
+
+覆盖点：多个主段（`-001` / `-002`）+ 保留回填段 `20261205.bfill.seg`；排序按 UTF-8 字节序而非 UTF-16
+（中文、U+FFFD、emoji 与 ASCII 混排）；指标名含 `<`、`&`、引号与反斜杠，验证 JSON 转义。
+
+### 5.2 `files/database-metrics.json`
+
+库级指标清单 `{database}/metrics.json` 的跨运行时样本（契约见 `spec/format/database-metrics-v1.md`）。
+
+```json
+{
+  "formatVersion": 1,
+  "fileName": "metrics.json",
+  "database": "fixture_db",
+  "days": [
+    { "dateNumber": 20261204, "sidecarFileName": "20261204.metrics", "sidecarJson": "...", "sidecarHex": "...",
+      "fingerprint": "…", "metrics": ["alpha", "station01.backfill"],
+      "segments": [ { "fileName": "20261204-001.seg", "fileBytes": 288, "mtimeMs": 1796427939000,
+                      "fileHex": "…", "indexHex": "…" } ] }
+  ],
+  "expectedDays": [{"day": 20261204, "fingerprint": "…"}],
+  "expectedMetrics": ["alpha", "a<b&c", "…"],
+  "expectedFingerprint": "…",
+  "fileBytes": 419,
+  "fileHex": "…",
+  "fileJson": "{\"version\":1,\"database\":\"fixture_db\",…}"
+}
+```
+
+消费方式（推荐）：
+
+1. 每个 `days[]` 建 `{tmp}/{database}/{yyyyMMdd}/`，把 `segments[]` 各自写成 `fileName`（`fileHex`）与同名 `.idx`
+   （`indexHex`），设置 mtime，并把 `sidecarJson` 写成 `sidecarFileName`；
+2. 把 `fileHex` 写成 `{database}/metrics.json`，验证字段顺序、`expectedDays` / `expectedMetrics` /
+   `expectedFingerprint`（SHA-256(`decimal(day)\0dayFingerprint\n`)）与 `fileJson` 重编码一致；
+3. 删除 `metrics.json` 后从日级侧车重建，再删除全部侧车从段文件重建，两次都必须与 `fileHex` 逐字节一致。
+
+覆盖点：两日的共享指标（并集去重）、UTF-8 字节序与 JSON 转义、库级指纹、级联重建的两条路径。
+
 ## 6. 重新生成
 
 ```bash
@@ -106,3 +173,5 @@ npm run spec:fixtures
 | 版本 | 日期 | 更新内容 | 模型 |
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-05 | 首版：7 个编码器样本、1 个封口段（5 块，含质量数组与接收时间窗）、1 个 WAL、3 个认证/锁文件样本；给出各家族的字段说明、消费方式、zlib 仅解码约定与重生成自检要求 | DeepSeek-V4.1-Flash |
+| v1.1 | 2026-12-19 | 新增 `files/day-metrics.json`（日级指标清单侧车样本：主段 + 回填段、指纹、UTF-8 字节序与 JSON 转义覆盖）与 §5.1 消费方式；目录表同步 | DeepSeek-V4.1-Flash |
+| v1.2 | 2026-12-19 | 新增 `files/database-metrics.json`（库级指标清单样本：两日并集去重、库级指纹、日级侧车与段文件两条重建路径）与 §5.2 消费方式；目录表同步 | DeepSeek-V4.1-Flash |

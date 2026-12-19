@@ -161,6 +161,7 @@ export const ja: Record<MessageKey, string> = {
   'databases.column.database': 'データベース',
   'databases.column.location': '場所',
   'databases.column.size': 'サイズ',
+  'databases.column.metricCount': 'タグ数',
   'databases.column.status': 'ステータス',
   'databases.column.retention': '保持日数（書き込み専用）',
   'databases.column.day': '日',

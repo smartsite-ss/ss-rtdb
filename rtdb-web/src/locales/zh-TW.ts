@@ -158,6 +158,7 @@ export const zhTW: Record<MessageKey, string> = {
   'databases.column.database': '資料庫',
   'databases.column.location': '位置',
   'databases.column.size': '大小',
+  'databases.column.metricCount': '標籤個數',
   'databases.column.status': '狀態',
   'databases.column.retention': '保留天數（僅寫入）',
   'databases.column.day': '日期',

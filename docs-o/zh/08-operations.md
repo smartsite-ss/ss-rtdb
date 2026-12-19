@@ -10,11 +10,13 @@
 ├── archive/                  # 冷归档：{db}/yyyyMMdd.tar.gz
 └── {database}/
     ├── retention.json        # 按库保留策略覆盖值（可选）
+    ├── metrics.json          # 库级指标清单（派生缓存、可重建；聚合日级清单）
     └── 20261017/             # 日目录 —— 保留 / 备份 / 故障隔离的单位
         ├── 20261017-000.seg  # 按容量滚动的段文件（已封存的段只读且不可变）
         ├── 20261017-000.idx  # 段内索引快照（可由 .seg 重建）
         ├── 20261017-001.seg  # 上一个段达到 storage.segment.maxBytes 后滚动生成
         ├── 20261017-001.idx
+        ├── 20261017.metrics  # 日级指标清单侧车（派生缓存、可重建；仅非活跃日写盘）
         └── 20261017.wal      # 预写日志（仅当日；刷盘后截断）
 ```
 
@@ -26,6 +28,14 @@
   因此一个块永不跨段。三位零填充保证字典序等于时间序，日期前缀则保证文件离开目录后仍可辨认。
 - **乱序回补** = 晚到的历史数据按数据日单独成块，写入对应日目录下的新容量段；已封口段
   不重写、不重排，查询按日目录剪枝后仍能读到全部数据（见 11 §5）。
+- **日级指标清单**（`yyyyMMdd.metrics`）= 该日段文件去重后的指标名派生侧车，可重建；
+  缺失、失效或损坏时忽略并重建，活跃日从不写盘，随日目录一起参与备份、归档与还原。
+  契约见 `spec/format/day-metrics-v1.md`。
+- **库级指标清单**（`metrics.json`）= 全部已落盘日级清单的日期 / 指纹与指标名并集，支撑
+  `GET /api/v1/databases/{db}` 的 `metricCount` 快速路径（见 04 §5.1）。日级清单写回、清理或日目录删除时
+  在同一引擎操作内级联更新（先日级、后库级），写失败只告警并标记待重建；手动增删日目录或改写侧车造成
+  两级不一致时，用 `rtdbctl metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` 按时间段修复
+  （见 03 §2.14）。契约见 `spec/format/database-metrics-v1.md`。
 
 ### 1.1 段文件的生成与滚动规则
 
@@ -371,3 +381,5 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-15 | §9 告警表新增 `disk.usedPercent` / `disk.state`；新增 §9.1「磁盘告警与监控基线」：`monitor` 阈值（默认 70% / 80%）、`wal.outstandingBatches` 回落基线、`segments.bytesToday` 写入量基线与线上 2026-12-15 快照、Prometheus 告警规则示例 | DeepSeek-V4.1-Flash |
 | 2026-12-16 | §9 / §10 更新 WAL 积压判定：停更指标连续 12 次兜底 sweep 后强制解卡，仍在增长但长期达不到 `blockMinPoints` 的指标最多保留 180 次 sweep；两条告警说明与 11 §6.2 同步 | Tencent Hunyuan Hy |
 | 2026-12-17 | §9 说明 `write.backfilled` / `rtdb_write_backfilled_total` 的回补统计口径与块 / 段标志；明确进程资源指标族在 Node / Go 两侧同口径暴露 | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §1 目录树新增 `{yyyyMMdd}.metrics`（日级指标清单侧车），说明其派生 / 可重建性质、仅非活跃日落盘及在 `metricCount` 中的作用 | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §1 补充库级 `metrics.json` 清单：`metricCount` 快速路径、日级侧车的同操作级联、写失败只告警及 `rtdbctl metadata rebuild` 修复方式（见 03 §2.14） | Tencent Hunyuan Hy |

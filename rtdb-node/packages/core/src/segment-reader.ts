@@ -40,6 +40,7 @@ import {
   SEGMENT_FOOTER_SIZE,
   SEGMENT_HEADER_SIZE,
   blockDataCrc32Full,
+  collectIndexMetricNames,
   footerCrc32,
   nextDayTimestampFromDateNumber,
   parseIndexRegion,
@@ -55,6 +56,9 @@ import type { SegmentStore } from './segment-store.ts';
 
 /** Cap of the per-segment metric-name cache (an entry is a name set, not a block index; ~KB per segment) */
 const SEGMENT_METRIC_NAME_CACHE_LIMIT = 512;
+
+/** Shared empty name set returned for missing/unreadable segment files (never mutated) */
+const EMPTY_METRIC_NAMES: ReadonlySet<string> = new Set<string>();
 
 /**
  * Cap of cached block-index entries across all segments (about 120B per entry, so the cache tops out in the
@@ -295,12 +299,76 @@ export class SegmentReader {
     const names = new Set<string>();
     const entries = this.loadIndexEntries(descriptor.database, descriptor.dateNumber, descriptor.sequence);
     for (const entry of entries) names.add(entry.metricName);
+    this.storeMetricNameSet(cacheKey, names);
+    return names;
+  }
+
+  /**
+   * Metric names covered by one segment file, for the day metric inventory.
+   *
+   * Sealed segments parse the `.idx` mirror (when consistent with the Footer layout) and collect only the
+   * metric names; missing/corrupt mirrors and unsealed segments fall back to the tolerant block-header scan.
+   * Unlike `loadIndexEntries`, no block-index entries are materialized and no value types are probed.
+   * Corrupt segment files contribute no names here (the regular query path still surfaces the corruption).
+   */
+  metricNamesOfSegmentFile(segmentFilePath: string, indexFilePath: string): ReadonlySet<string> {
+    const bytes = this.store.segmentFileBytes(segmentFilePath);
+    if (bytes === null) return EMPTY_METRIC_NAMES;
+    const cacheKey = `${indexFilePath}|${bytes}`;
+    const cached = this.metricNamesBySegment.get(cacheKey);
+    if (cached !== undefined) return cached;
+
+    const names = new Set<string>();
+    if (bytes >= SEGMENT_HEADER_SIZE) {
+      try {
+        requireSegmentHeader(this.store, segmentFilePath);
+        let blockRegionEnd = bytes;
+        let fromMirror = false;
+        const indexBytes = this.store.segmentFileBytes(indexFilePath);
+        if (indexBytes !== null && bytes >= SEGMENT_HEADER_SIZE + SEGMENT_FOOTER_SIZE + indexBytes) {
+          const footerStart = bytes - indexBytes - SEGMENT_FOOTER_SIZE;
+          if (this.footerMatches(segmentFilePath, footerStart)) {
+            blockRegionEnd = footerStart;
+            const mirrorBytes = readFileBytesIfExists(indexFilePath);
+            if (mirrorBytes !== null && bytes - footerStart === SEGMENT_FOOTER_SIZE + mirrorBytes.length) {
+              try {
+                for (const name of collectIndexMetricNames(mirrorBytes, 0, mirrorBytes.length)) names.add(name);
+                fromMirror = true;
+              } catch (error) {
+                if (!isRtdbError(error)) throw error;
+              }
+            }
+          }
+        }
+        if (!fromMirror) {
+          const descriptor: SegmentFileDescriptor = {
+            database: '',
+            dateNumber: 0,
+            sequence: 0,
+            segmentFilePath,
+            indexFilePath,
+            bytes,
+            blockRegionEnd,
+            sealed: false,
+          };
+          const scanned = this.scanBlockHeaders(descriptor, SEGMENT_HEADER_SIZE);
+          for (const header of scanned.headers) names.add(header.metricName);
+        }
+      } catch (error) {
+        if (!isRtdbError(error)) throw error;
+      }
+    }
+    this.storeMetricNameSet(cacheKey, names);
+    return names;
+  }
+
+  /** Insert a per-segment metric-name set into the bounded cache (insertion-order eviction) */
+  private storeMetricNameSet(cacheKey: string, names: ReadonlySet<string>): void {
     if (this.metricNamesBySegment.size >= SEGMENT_METRIC_NAME_CACHE_LIMIT) {
       const oldest = this.metricNamesBySegment.keys().next();
       if (!oldest.done) this.metricNamesBySegment.delete(oldest.value);
     }
     this.metricNamesBySegment.set(cacheKey, names);
-    return names;
   }
 
   /**

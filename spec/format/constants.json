@@ -128,7 +128,14 @@
     "tokensFileName": "rtdb-tokens.json",
     "archiveDirectoryName": "archive",
     "archiveEntryPattern": "{yyyyMMdd}.tar.gz",
-    "compatFileName": "compat.json"
+    "compatFileName": "compat.json",
+    "dayMetricsExtension": ".metrics",
+    "dayMetricsFileNamePattern": "^\\d{8}\\.metrics$",
+    "dayMetricsVersion": 1,
+    "dayMetricsMaxBytes": 67108864,
+    "databaseMetricsFileName": "metrics.json",
+    "databaseMetricsVersion": 1,
+    "databaseMetricsMaxBytes": 67108864
   },
   "auth": {
     "tokenHexLength": 64,

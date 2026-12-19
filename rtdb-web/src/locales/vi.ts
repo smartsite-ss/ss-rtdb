@@ -161,6 +161,7 @@ export const vi: Record<MessageKey, string> = {
   'databases.column.database': 'Cơ sở dữ liệu',
   'databases.column.location': 'Vị trí',
   'databases.column.size': 'Kích thước',
+  'databases.column.metricCount': 'Số thẻ',
   'databases.column.status': 'Trạng thái',
   'databases.column.retention': 'Số ngày lưu giữ (chỉ ghi)',
   'databases.column.day': 'Ngày',

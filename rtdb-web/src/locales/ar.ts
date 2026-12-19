@@ -158,6 +158,7 @@ export const ar: Record<MessageKey, string> = {
   'databases.column.database': 'قاعدة البيانات',
   'databases.column.location': 'الموقع',
   'databases.column.size': 'الحجم',
+  'databases.column.metricCount': 'عدد العلامات',
   'databases.column.status': 'الحالة',
   'databases.column.retention': 'أيام الاحتفاظ (كتابة فقط)',
   'databases.column.day': 'اليوم',

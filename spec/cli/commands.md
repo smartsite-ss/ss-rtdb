@@ -1,6 +1,6 @@
 # `rtdbctl` 命令契约（`cliVersion` = 1）
 
-> 版本 v1.0 · 2026-12-05 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现）
+> 版本 v1.2 · 2026-12-19 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现）
 >
 > 本文件定义 `rtdbctl` 的**外部可观察行为**：语法、参数、传输方式、退出码、`--json` 载荷结构。
 > 两个实现必须逐项一致；文本排版的空格与列宽不属于契约，`--json` 的键名与类型属于契约。
@@ -61,6 +61,7 @@ rtdbctl <command> [arguments] [options]
 | `retention`（写） | `retention <db> <days>` | `PUT /api/v1/retention/{db}` | write | 否 |
 | `size` | `size <db> [--by-day]` | 直接统计数据根 | — | **是** |
 | `repair` | `repair <db> [<yyyyMMdd>]` | 直接读写数据根 | — | **是** |
+| `metadata rebuild` | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 直接读写数据根；重建日级 `.metrics` 与库级 `metrics.json` | — | **是** |
 | `user add` | `user add <name> --password <pw> [--role <role>] [--disabled]` | `POST /api/v1/admin/users` | admin | 否 |
 | `user list` | `user list [--json]` | `GET /api/v1/admin/users` | admin | 否 |
 | `user remove` | `user remove <name>` | `DELETE /api/v1/admin/users/{name}` | admin | 否 |
@@ -73,12 +74,13 @@ rtdbctl <command> [arguments] [options]
 
 ### 4.1 离线命令的锁约束
 
-`size`、`repair`、`restore`、`archive`、`retention <db>`（不带天数）直接打开数据根，必须**在服务停止后**执行：
+`size`、`repair`、`restore`、`archive`、`metadata rebuild`、`retention <db>`（不带天数）直接打开数据根，必须**在服务停止后**执行：
 数据根被运行中的实例持有时，返回 `E_DB_LOCKED`（退出码 `1`）。这类命令不得绕过锁写入。
 
 ### 4.2 日期与路径
 
-- 日期一律 `yyyyMMdd`（本地时区），`backup --from/--to` 含两端；非法日期是用法错误（退出码 `2`）。
+- 日期一律 `yyyyMMdd`（本地时区），`backup --from/--to` 与 `metadata rebuild --from/--to` 含两端；非法日期、
+  `metadata rebuild` 的 `startDay > endDay` 都是用法错误（退出码 `2`）。
 - 备份落地目录固定为 `{dir}/{db}`；`restore` 从同一形状读取。
 - 归档目录固定为 `{dataDir}/archive/{db}/yyyyMMdd.tar.gz`。
 
@@ -99,6 +101,7 @@ rtdbctl <command> [arguments] [options]
 | `retention`（写） | `{"database","retentionDays","ok":true}` |
 | `size` | 不带 `--by-day`：`{"database","directory","fileCount","totalBytes","retentionDays"}`；带 `--by-day` 时追加 `"breakdown":{"segmentBytes","indexBytes","walBytes","otherBytes"}` 与 `"days":[{"dateNumber","dayLabel","fileCount","totalBytes","files":[{"name","bytes"}]}]`（`files` 中的 `name` 为相对日目录的路径，按名称排序） |
 | `repair` | `{"database","dateNumber","segmentCount","truncatedSegmentCount","truncatedBytes","rebuiltIndexCount","rebuiltSegmentIndexes","replayedEntryCount","discardedWalTailBytes"}`，`dateNumber` 为 `null` 表示整库 |
+| `metadata rebuild` | `{"database","startDay","endDay","rebuiltDays","metricCount"}`，`startDay` / `endDay` 为 `null` 或 `yyyyMMdd` 数值，`rebuiltDays` 为升序数值数组 |
 | `user add` / `user passwd` | `{"username","role","enabled","createdAt","updatedAt"}`（不含口令或哈希） |
 | `user list` | `{"users":[ …同上… ]}` |
 | `user remove` | `{"user","ok":true}` |
@@ -130,3 +133,4 @@ rtdbctl <command> [arguments] [options]
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-05 | 首版：11 个子命令的语法、全局选项、配置/凭据解析顺序、退出码（0/1/2）、传输方式与所需 scope、离线命令的锁约束、`--json` 顶层结构（含 `status` 与 HTTP 响应同构）、文本输出与错误渲染约定 | DeepSeek-V4.1-Flash |
 | v1.1 | 2026-12-05 | 修正 `user passwd` 的传输方法笔误：`PATCH` → `PUT`（与 `spec/http/openapi.yaml` 及 Node/Go 两端服务端、SDK 实现一致） | GLM-5.3-Flash |
+| v1.2 | 2026-12-19 | 新增离线子命令 `metadata rebuild <db> [--from/--to]`：命令表、离线锁约束、日期取值规则与 `--json` 载荷（`database/startDay/endDay/rebuiltDays/metricCount`）登记 | DeepSeek-V4.1-Flash |

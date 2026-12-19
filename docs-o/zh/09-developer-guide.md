@@ -122,6 +122,7 @@ npm run bench
 | B5 endpoint diff | 各端点延迟分解 |
 | B6 full load | 满负载下的外推行为 |
 | B7 span scaling | 跨时间跨度查询性能：1/5/10/20/30/50/100 天的 range / count-exact / avg / queryAt 冷热延迟与堆增量 |
+| B8 metric count | 日级指标清单（`metricCount`）：多个月 × 多指标 × 多块场景下从 `.idx` 冷重建并写侧车 vs 读侧车 vs 命中缓存 |
 | POWER-LOSS | 随机掉电注入（子进程）—— 必须零损坏结束 |
 
 规模由 `RTDB_BENCH_SCALE` 控制（例如 `RTDB_BENCH_SCALE=small npm run bench`），以便 CI 跑得更短。
@@ -212,3 +213,4 @@ Apache License 2.0。贡献按同一许可证接受；请保持文件头完整�
 | 2026-10-18 | §4 基准表新增 B7（跨时间跨度查询性能矩阵，1/5/10/20/30/50/100 天） | GLM-5.3-Flash |
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：`client-python` / `client-smart-site` / `conf` 迁至仓库根 `demo/`，`client-node` 留在 `rtdb-node/packages/client-node`；§1 目录树与文件头自检路径同步 | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §4 基准表新增 B8（日级指标清单 `metricCount`：冷重建 vs 读侧车 vs 命中缓存） | DeepSeek-V4.1-Flash |

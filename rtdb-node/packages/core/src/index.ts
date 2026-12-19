@@ -72,6 +72,8 @@ export {
   BACKFILL_MARKER,
   BLOCK_FLAG,
   BLOCK_HEADER_FIXED_SIZE,
+  DATABASE_METRICS_FILE_NAME,
+  DAY_METRICS_EXTENSION,
   FORMAT_VERSION,
   INDEX_ENTRY_FIXED_SIZE,
   INDEX_EXTENSION,
@@ -84,6 +86,7 @@ export {
   SEGMENT_SEQUENCE_DIGITS,
   WAL_EXTENSION,
   blockDataCrc32,
+  collectIndexMetricNames,
   crc32,
   createSegmentHeader,
   dateNumberFromTimestamp,
@@ -95,6 +98,7 @@ export {
   footerCrc32,
   formatBackfillSegmentFileName,
   formatDateFolderName,
+  formatDayMetricsFileName,
   formatSegmentFileName,
   formatWalFileName,
   indexEntryLength,
@@ -241,6 +245,8 @@ export type {
   DatabaseMetricStats,
   DatabaseRuntimeStats,
   EngineStats,
+  MetricMetadataRebuildOptions,
+  MetricMetadataRebuildResult,
   MetricSummary,
   RestoreResult,
 } from './engine.ts';
@@ -248,6 +254,46 @@ export type {
 /* ---------- On-disk measurement (management API + `rtdbctl size`) ---------- */
 export { measureDatabaseSize, readDatabaseRetentionDays } from './size.ts';
 export type { DatabaseSizeBreakdown, DatabaseSizeReport, DayFileEntry, DaySizeEntry } from './size.ts';
+
+/* ---------- Day metric inventory sidecar (§`{yyyyMMdd}.metrics`) ---------- */
+export {
+  DAY_METRICS_MAX_BYTES,
+  DAY_METRICS_VERSION,
+  compareUtf8Bytes,
+  computeDayMetricsFingerprint,
+  dayDirectoryHasSegmentFiles,
+  encodeDayMetricsFile,
+  loadDayMetrics,
+  readDayMetricsFromSegments,
+  writeFileAtomic,
+} from './day-metrics.ts';
+export type {
+  DayMetricsFileRecord,
+  DayMetricsLoadOptions,
+  DayMetricsSegmentEntry,
+  DayMetricsSegmentReadOptions,
+  DayMetricsSnapshot,
+} from './day-metrics.ts';
+
+/* ---------- Database-level metric metadata (§`{database}/metrics.json`) ---------- */
+export {
+  DATABASE_METRICS_MAX_BYTES,
+  DATABASE_METRICS_VERSION,
+  buildDatabaseMetricsRecord,
+  computeDatabaseMetricsFingerprint,
+  databaseMetricsFilePath,
+  encodeDatabaseMetricsFile,
+  readValidDatabaseMetricsFile,
+  refreshDatabaseMetrics,
+  validateDatabaseMetricsRecord,
+  writeDatabaseMetricsFile,
+} from './database-metrics.ts';
+export type {
+  DatabaseMetricsDayEntry,
+  DatabaseMetricsFileRecord,
+  DatabaseMetricsRefreshOptions,
+  DatabaseMetricsRefreshResult,
+} from './database-metrics.ts';
 
 /* ---------- Retention and operations (§2.9) ---------- */
 export {

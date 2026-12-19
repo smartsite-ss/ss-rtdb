@@ -156,6 +156,7 @@ export const zh: Record<MessageKey, string> = {
   'databases.column.database': '数据库',
   'databases.column.location': '位置',
   'databases.column.size': '大小',
+  'databases.column.metricCount': '标签个数',
   'databases.column.status': '状态',
   'databases.column.retention': '保留天数（只写）',
   'databases.column.day': '日期',

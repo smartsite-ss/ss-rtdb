@@ -16,7 +16,7 @@
  *   - `segment/basic.json`  a sealed segment (5 blocks: f64 + received window, bool, f64 + quality,
  *                           i64, string) with the matching `.idx` mirror and expected query output
  *   - `wal/basic.json`  a WAL file written by the real `WriteAheadLog` plus its parsed entries
- *   - `files/*.json`    user store, token store and lock file documents
+ *   - `files/*.json`    user store, token store, lock file, day metric inventory and database metric documents
  *
  * Every sample is verified before it is written: payloads are decoded again, the segment is opened
  * through `SegmentReader.iterateMetricPoints`, and the WAL is parsed by `readWalFileEntries`.
@@ -24,12 +24,19 @@
  * Usage (from `rtdb-node/`): `node scripts/gen-spec-fixtures.ts`
  */
 
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
+import {
+  buildDatabaseMetricsRecord,
+  computeDatabaseMetricsFingerprint,
+  encodeDatabaseMetricsFile,
+  readValidDatabaseMetricsFile,
+  refreshDatabaseMetrics,
+} from '../packages/core/src/database-metrics.ts';
 import {
   BLOCK_FLAG,
   SEGMENT_HEADER_FLAG,
@@ -38,8 +45,17 @@ import {
   encodeIndexRegion,
   encodeSegmentFooter,
   encodeSegmentHeader,
+  DATABASE_METRICS_FILE_NAME,
+  formatDayMetricsFileName,
+  indexFileNameOfSegmentFileName,
 } from '../packages/core/src/format.ts';
 import type { SegmentBlockIndexEntry } from '../packages/core/src/format.ts';
+import {
+  compareUtf8Bytes,
+  computeDayMetricsFingerprint,
+  encodeDayMetricsFile,
+  loadDayMetrics,
+} from '../packages/core/src/day-metrics.ts';
 import {
   decodeValues,
   encodeValues,
@@ -351,7 +367,11 @@ function segmentSamples(): BlockSample[] {
   ];
 }
 
-function buildSegmentFile(samples: readonly BlockSample[]): {
+function buildSegmentFile(
+  samples: readonly BlockSample[],
+  dateNumber = DATE_NUMBER,
+  createdAt = CREATED_AT,
+): {
   fileBytes: Uint8Array;
   indexBytes: Uint8Array;
   entries: SegmentBlockIndexEntry[];
@@ -369,8 +389,8 @@ function buildSegmentFile(samples: readonly BlockSample[]): {
   const headerBytes = encodeSegmentHeader({
     version: 1,
     flags: headerFlags,
-    date: DATE_NUMBER,
-    createdAt: CREATED_AT,
+    date: dateNumber,
+    createdAt,
   });
 
   const entries: SegmentBlockIndexEntry[] = blocks.map((block, index) => {
@@ -628,6 +648,304 @@ function writeFileFixtures(): void {
   });
 }
 
+/* ---------- Day metric inventory sample ---------- */
+
+/** Metric names chosen to exercise UTF-8 byte ordering (byte mode vs UTF-16) and JSON escaping */
+function dayMetricsTrickySamples(): BlockSample[] {
+  const metricNames = ['alpha', 'zeta', '中文.指标', 'quote"back\\slash', 'a<b&c', '\ufffd', '😀'];
+  return metricNames.map((metricName, index) => {
+    const timestamps = [CREATED_AT + index * 1_000, CREATED_AT + index * 1_000 + 500];
+    const values = new Float64Array([index + 0.5, index + 1.5]);
+    return {
+      metricName,
+      valueType: ValueType.Float64,
+      timestamps,
+      values,
+      jsonValues: Array.from(values),
+    };
+  });
+}
+
+function dayMetricsBackfillSamples(): BlockSample[] {
+  const timestamps = [CREATED_AT + 600_000, CREATED_AT + 660_000];
+  const values = new Float64Array([4.5, 5.5]);
+  return [
+    {
+      metricName: 'station01.backfill',
+      valueType: ValueType.Float64,
+      timestamps,
+      values,
+      jsonValues: Array.from(values),
+    },
+  ];
+}
+
+function writeDayMetricsFixture(): void {
+  const primarySamples = segmentSamples();
+  const primary = buildSegmentFile(primarySamples);
+  const trickySamples = dayMetricsTrickySamples();
+  const tricky = buildSegmentFile(trickySamples);
+  const backfillSamples = dayMetricsBackfillSamples();
+  const backfill = buildSegmentFile(backfillSamples);
+
+  // Whole-second mtimes keep the fingerprint deterministic across filesystems (NTFS/Unix ms precision).
+  const segments = [
+    { fileName: '20261205-001.seg', mtimeMs: CREATED_AT + 1_000, built: primary },
+    { fileName: '20261205-002.seg', mtimeMs: CREATED_AT + 2_000, built: tricky },
+    { fileName: '20261205.bfill.seg', mtimeMs: CREATED_AT + 3_000, built: backfill },
+  ];
+  const allSamples = [...primarySamples, ...trickySamples, ...backfillSamples];
+  const names = new Set<string>();
+  for (const sample of allSamples) names.add(sample.metricName);
+  const expectedMetrics = [...names].sort(compareUtf8Bytes);
+  const expectedFingerprint = computeDayMetricsFingerprint(
+    segments.map((segment) => ({
+      name: segment.fileName,
+      size: segment.built.fileBytes.length,
+      mtimeMs: segment.mtimeMs,
+    })),
+  );
+  const fileJson = encodeDayMetricsFile({
+    version: 1,
+    day: DATE_NUMBER,
+    fingerprint: expectedFingerprint,
+    metrics: expectedMetrics,
+  });
+  const fileBytes = Buffer.from(fileJson, 'utf8');
+
+  // Self-check: write the real day directory, consume the sidecar as-is, then delete it and rebuild.
+  const root = mkdtempSync(join(tmpdir(), 'rtdb-day-metrics-fixture-'));
+  try {
+    const store = new SegmentStore({ dataDir: root });
+    store.ensureDayDirectory(DATABASE, DATE_NUMBER);
+    const dayDirectory = store.dayDirectoryPath(DATABASE, DATE_NUMBER);
+    for (const segment of segments) {
+      const segmentPath = join(dayDirectory, segment.fileName);
+      const indexPath = join(dayDirectory, indexFileNameOfSegmentFileName(segment.fileName));
+      writeFileSync(segmentPath, segment.built.fileBytes);
+      writeFileSync(indexPath, segment.built.indexBytes);
+      const when = new Date(segment.mtimeMs);
+      utimesSync(segmentPath, when, when);
+    }
+    const reader = new SegmentReader({ store });
+    const sidecarPath = join(dayDirectory, formatDayMetricsFileName(DATE_NUMBER));
+    writeFileSync(sidecarPath, fileBytes);
+    const reused = loadDayMetrics({
+      store,
+      reader,
+      database: DATABASE,
+      dateNumber: DATE_NUMBER,
+      persist: false,
+    });
+    assertEqual(reused.rebuilt, false, 'day metrics reused rebuilt');
+    assertEqual(reused.persisted, false, 'day metrics reused persisted');
+    assertEqual(reused.fingerprint, expectedFingerprint, 'day metrics reused fingerprint');
+    assertEqual(reused.metrics, expectedMetrics, 'day metrics reused metrics');
+
+    rmSync(sidecarPath);
+    const rebuilt = loadDayMetrics({
+      store,
+      reader,
+      database: DATABASE,
+      dateNumber: DATE_NUMBER,
+      persist: true,
+    });
+    assertEqual(rebuilt.rebuilt, true, 'day metrics rebuilt rebuilt');
+    assertEqual(rebuilt.persisted, true, 'day metrics rebuilt persisted');
+    assertEqual(rebuilt.metrics, expectedMetrics, 'day metrics rebuilt metrics');
+    assertEqual(readFileSync(sidecarPath, 'utf8'), fileJson, 'day metrics written bytes');
+    store.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  writeJson('files/day-metrics.json', {
+    formatVersion: 1,
+    fileName: formatDayMetricsFileName(DATE_NUMBER),
+    database: DATABASE,
+    date: DATE_NUMBER,
+    segments: segments.map((segment) => ({
+      fileName: segment.fileName,
+      fileBytes: segment.built.fileBytes.length,
+      mtimeMs: segment.mtimeMs,
+      fileHex: toHex(segment.built.fileBytes),
+      indexBytes: segment.built.indexBytes.length,
+      indexHex: toHex(segment.built.indexBytes),
+    })),
+    expectedMetrics,
+    expectedFingerprint,
+    fileBytes: fileBytes.length,
+    fileHex: toHex(fileBytes),
+    fileJson,
+    notes: [
+      'Day metric inventory sidecar {yyyyMMdd}/{yyyyMMdd}.metrics (spec/format/day-metrics-v1.md): compact UTF-8 JSON, no trailing newline.',
+      'Fingerprint covers the primary segments plus the reserved backfill segment, sorted by file name, as SHA-256 over name\\0size\\0mtimeMs\\n.',
+      'expectedMetrics is deduplicated and sorted by UTF-8 byte order (not UTF-16); the tricky names exercise escaping and byte sorting.',
+      'A consumer must set each segment mtime to mtimeMs, write fileHex as the segment, indexHex as its .idx mirror, and place fileHex as the sidecar.',
+    ],
+  });
+}
+
+/* ---------- Database-level metric metadata sample ---------- */
+
+/** A second day whose metric names overlap with the tricky day to exercise union deduplication */
+function databaseMetricsEarlySamples(): BlockSample[] {
+  const base = CREATED_AT - 86_400_000;
+  return ['alpha', 'station01.backfill'].map((metricName, index) => {
+    const timestamps = [base + index * 1_000, base + index * 1_000 + 500];
+    const values = new Float64Array([index + 0.5, index + 1.5]);
+    return {
+      metricName,
+      valueType: ValueType.Float64,
+      timestamps,
+      values,
+      jsonValues: Array.from(values),
+    };
+  });
+}
+
+function writeDatabaseMetricsFixture(): void {
+  const earlyDate = DATE_NUMBER - 1;
+  const earlyBase = CREATED_AT - 86_400_000;
+  const lateSamples = dayMetricsTrickySamples();
+  const earlySamples = databaseMetricsEarlySamples();
+  const lateSegment = {
+    dateNumber: DATE_NUMBER,
+    fileName: `${DATE_NUMBER}-001.seg`,
+    mtimeMs: CREATED_AT + 1_000,
+    built: buildSegmentFile(lateSamples),
+  };
+  const earlySegment = {
+    dateNumber: earlyDate,
+    fileName: `${earlyDate}-001.seg`,
+    mtimeMs: earlyBase + 1_000,
+    built: buildSegmentFile(earlySamples, earlyDate, earlyBase),
+  };
+
+  const days = [
+    {
+      dateNumber: earlyDate,
+      fileName: formatDayMetricsFileName(earlyDate),
+      segments: [earlySegment],
+      samples: earlySamples,
+    },
+    {
+      dateNumber: DATE_NUMBER,
+      fileName: formatDayMetricsFileName(DATE_NUMBER),
+      segments: [lateSegment],
+      samples: lateSamples,
+    },
+  ].map((day) => {
+    const fingerprint = computeDayMetricsFingerprint(
+      day.segments.map((segment) => ({
+        name: segment.fileName,
+        size: segment.built.fileBytes.length,
+        mtimeMs: segment.mtimeMs,
+      })),
+    );
+    const metrics = [...new Set(day.samples.map((sample) => sample.metricName))].sort(compareUtf8Bytes);
+    const sidecarJson = encodeDayMetricsFile({
+      version: 1,
+      day: day.dateNumber,
+      fingerprint,
+      metrics,
+    });
+    return { ...day, fingerprint, metrics, sidecarJson };
+  });
+
+  const record = buildDatabaseMetricsRecord(
+    DATABASE,
+    days.map((day) => ({ day: day.dateNumber, fingerprint: day.fingerprint, metrics: day.metrics })),
+  );
+  const fileJson = encodeDatabaseMetricsFile(record);
+  const fileBytes = Buffer.from(fileJson, 'utf8');
+
+  // Self-check: the Go/Java consumer writes the fixture segments + sidecars, then rebuilds metrics.json.
+  const root = mkdtempSync(join(tmpdir(), 'rtdb-database-metrics-fixture-'));
+  try {
+    const store = new SegmentStore({ dataDir: root });
+    for (const day of days) {
+      store.ensureDayDirectory(DATABASE, day.dateNumber);
+      const dayDirectory = store.dayDirectoryPath(DATABASE, day.dateNumber);
+      for (const segment of day.segments) {
+        const segmentPath = join(dayDirectory, segment.fileName);
+        const indexPath = join(dayDirectory, indexFileNameOfSegmentFileName(segment.fileName));
+        writeFileSync(segmentPath, segment.built.fileBytes);
+        writeFileSync(indexPath, segment.built.indexBytes);
+        const when = new Date(segment.mtimeMs);
+        utimesSync(segmentPath, when, when);
+      }
+      writeFileSync(join(dayDirectory, day.fileName), day.sidecarJson, 'utf8');
+    }
+    const reader = new SegmentReader({ store });
+    const metricsPath = join(store.databaseDirectoryPath(DATABASE), DATABASE_METRICS_FILE_NAME);
+    writeFileSync(metricsPath, fileBytes);
+    assertEqual(
+      readValidDatabaseMetricsFile(store.databaseDirectoryPath(DATABASE), DATABASE),
+      record,
+      'database metrics fixture read',
+    );
+    assertEqual(computeDatabaseMetricsFingerprint(record.days), record.fingerprint, 'database fingerprint');
+
+    rmSync(metricsPath);
+    const fromSidecars = refreshDatabaseMetrics({ store, reader, database: DATABASE, excludedDays: new Set() });
+    assertEqual(fromSidecars.rebuiltDays, [], 'database fixture reused sidecars');
+    assertEqual(readFileSync(metricsPath, 'utf8'), fileJson, 'database fixture rebuilt from sidecars');
+
+    for (const day of days) {
+      rmSync(join(store.dayDirectoryPath(DATABASE, day.dateNumber), day.fileName));
+    }
+    rmSync(metricsPath);
+    const fromSegments = refreshDatabaseMetrics({ store, reader, database: DATABASE, excludedDays: new Set() });
+    assertEqual(fromSegments.rebuiltDays, days.map((day) => day.dateNumber), 'database fixture rebuilt days');
+    assertEqual(readFileSync(metricsPath, 'utf8'), fileJson, 'database fixture rebuilt from segments');
+    for (const day of days) {
+      assertEqual(
+        readFileSync(join(store.dayDirectoryPath(DATABASE, day.dateNumber), day.fileName), 'utf8'),
+        day.sidecarJson,
+        `day ${day.dateNumber} sidecar bytes`,
+      );
+    }
+    store.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  writeJson('files/database-metrics.json', {
+    formatVersion: 1,
+    fileName: DATABASE_METRICS_FILE_NAME,
+    database: DATABASE,
+    days: days.map((day) => ({
+      dateNumber: day.dateNumber,
+      sidecarFileName: day.fileName,
+      sidecarJson: day.sidecarJson,
+      sidecarHex: Buffer.from(day.sidecarJson, 'utf8').toString('hex'),
+      fingerprint: day.fingerprint,
+      metrics: day.metrics,
+      segments: day.segments.map((segment) => ({
+        fileName: segment.fileName,
+        fileBytes: segment.built.fileBytes.length,
+        mtimeMs: segment.mtimeMs,
+        fileHex: toHex(segment.built.fileBytes),
+        indexBytes: segment.built.indexBytes.length,
+        indexHex: toHex(segment.built.indexBytes),
+      })),
+    })),
+    expectedDays: record.days,
+    expectedMetrics: record.metrics,
+    expectedFingerprint: record.fingerprint,
+    fileBytes: fileBytes.length,
+    fileHex: fileBytes.toString('hex'),
+    fileJson,
+    notes: [
+      'Database-level metric metadata {database}/metrics.json (spec/format/database-metrics-v1.md): compact UTF-8 JSON, no trailing newline.',
+      'days are sorted by yyyyMMdd; metrics is the UTF-8-byte-sorted union of all day inventories; fingerprint is SHA-256 over decimal(day)\\0dayFingerprint\\n in ascending day order.',
+      'Write segments[] with the given mtimeMs, then sidecarJson; metrics.json must validate as-is and rebuild to identical bytes from either the sidecars or the segments.',
+      'The overlapping alpha metric exercises union deduplication; the tricky names exercise UTF-8 ordering and JSON escaping.',
+    ],
+  });
+}
+
 /* ---------- Entry point ---------- */
 
 function main(): void {
@@ -635,6 +953,8 @@ function main(): void {
   writeSegmentFixture();
   writeWalFixture();
   writeFileFixtures();
+  writeDayMetricsFixture();
+  writeDatabaseMetricsFixture();
   process.stdout.write(`spec fixtures written to ${OUTPUT_DIRECTORY}\n`);
 }
 

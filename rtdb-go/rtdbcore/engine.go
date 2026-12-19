@@ -17,6 +17,7 @@ import (
 
 	"smartsite.top/ss-rtdb/rtdb-go/internal/atomicfile"
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/index"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/lock"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/recovery"
@@ -68,6 +69,17 @@ type Engine struct {
 	blockCache      *index.Cache
 	snapshots       map[string]*snapshotEntry
 	metricSnapshots map[string]*metricSnapshotEntry
+
+	// metricCounts caches the distinct metric-name union per database for MetricCount. The map is
+	// guarded by writeMu; metricCountScanMu serializes disk scans without blocking writers.
+	metricCounts      map[string]*metricCountEntry
+	metricCountScanMu sync.Mutex
+	// metricMetadataVerified records databases whose database-level metric metadata has been verified
+	// against the day sidecars in this session; metricMetadataEpoch is bumped on every invalidation so
+	// a concurrent disk scan can detect that a write/structural change landed mid-scan. Both are
+	// guarded by writeMu.
+	metricMetadataVerified map[string]bool
+	metricMetadataEpoch    map[string]int64
 
 	// bytesTodayCache avoids re-statting every day directory on interleaved /status and /metrics
 	// scrapes. The caller holds writeMu; writes and read-state invalidation clear it.
@@ -158,17 +170,20 @@ func Open(ctx context.Context, options Options) (*Engine, error) {
 		return nil, err
 	}
 	engine := &Engine{
-		options:         normalized,
-		warnings:        warnings,
-		dataDir:         normalized.DataDir,
-		lock:            dataLock,
-		databases:       make(map[string]*database),
-		blockCache:      index.NewCache(int64(normalized.CacheBlocks) * 64 * 1024),
-		snapshots:       make(map[string]*snapshotEntry),
-		metricSnapshots: make(map[string]*metricSnapshotEntry),
-		stopCh:          make(chan struct{}),
-		doneCh:          make(chan struct{}),
-		openedAt:        time.Now().UnixMilli(),
+		options:                normalized,
+		warnings:               warnings,
+		dataDir:                normalized.DataDir,
+		lock:                   dataLock,
+		databases:              make(map[string]*database),
+		blockCache:             index.NewCache(int64(normalized.CacheBlocks) * 64 * 1024),
+		snapshots:              make(map[string]*snapshotEntry),
+		metricSnapshots:        make(map[string]*metricSnapshotEntry),
+		metricCounts:           make(map[string]*metricCountEntry),
+		metricMetadataVerified: make(map[string]bool),
+		metricMetadataEpoch:    make(map[string]int64),
+		stopCh:                 make(chan struct{}),
+		doneCh:                 make(chan struct{}),
+		openedAt:               time.Now().UnixMilli(),
 	}
 	if err := engine.restore(); err != nil {
 		_ = dataLock.Release()
@@ -234,11 +249,15 @@ func (e *Engine) closeDatabaseContext(name string) error {
 	return firstErr
 }
 
-// invalidateReadState drops the cached block map, metric names and decoded blocks of one database
-// (after retention deleted days or restore replaced the directory). The caller must hold writeMu.
+// invalidateReadState drops the cached block map, metric names, metric counts and decoded blocks of
+// one database (after retention deleted days or restore replaced the directory). The caller must hold
+// writeMu.
 func (e *Engine) invalidateReadState(database string) {
 	delete(e.snapshots, database)
 	delete(e.metricSnapshots, database)
+	delete(e.metricCounts, database)
+	delete(e.metricMetadataVerified, database)
+	e.metricMetadataEpoch[database]++
 	e.blockCache.InvalidateDatabase(database)
 	e.invalidateBytesTodayCache()
 }
@@ -299,6 +318,27 @@ func (d *database) loadMetricSummaries(dataDir string) error {
 	}
 	for _, ref := range refs {
 		d.recordMetricSummary(ref.MetricName, ref.TimestampMin, ref.TimestampMax, types.ValueType(ref.ValueType))
+	}
+	return nil
+}
+
+// reloadMetricSummaries rebuilds the in-memory summaries from the remaining segment files plus any
+// buffered points. Retention calls it after deleting day directories so ListMetrics and HasMetric stop
+// reporting metrics that only existed in the removed days (matching the Node runtime, which scans the
+// current segment list on every call).
+func (d *database) reloadMetricSummaries(dataDir string) error {
+	refs, err := store.ScanBlockRefs(dataDir, d.name)
+	if err != nil {
+		return err
+	}
+	d.summaries = make(map[string]*types.MetricSummary)
+	for _, ref := range refs {
+		d.recordMetricSummary(ref.MetricName, ref.TimestampMin, ref.TimestampMax, types.ValueType(ref.ValueType))
+	}
+	for _, metric := range d.writer.bufferedMetricNames() {
+		for _, point := range d.writer.bufferedPointsOf(metric) {
+			d.recordMetricSummary(metric, point.Timestamp, point.Timestamp, point.Value.Type())
+		}
 	}
 	return nil
 }
@@ -523,6 +563,7 @@ func (e *Engine) WriteBatch(ctx context.Context, database string, points []types
 	e.acceptedPoints += int64(accepted)
 	e.backfilledPoints += int64(backfilled)
 	e.invalidateBytesTodayCache()
+	e.markMetricMetadataDirtyForNonTodayWrite(database, deduped)
 	if e.firstWriteEpochMs == 0 {
 		e.firstWriteEpochMs = time.Now().UnixMilli()
 	}
@@ -530,6 +571,30 @@ func (e *Engine) WriteBatch(ctx context.Context, database string, points []types
 		return WriteResult{Accepted: accepted}, err
 	}
 	return WriteResult{Accepted: accepted}, nil
+}
+
+// markMetricMetadataDirtyForNonTodayWrite marks the database's metric metadata unverified when a
+// batch writes points into a day other than today (the caller holds writeMu).
+func (e *Engine) markMetricMetadataDirtyForNonTodayWrite(database string, points []types.WritePoint) {
+	if !e.metricMetadataVerified[database] {
+		return
+	}
+	today := format.DateNumberFromTimestamp(time.Now().UnixMilli())
+	todayStart, startErr := format.TimestampFromDateNumber(today)
+	tomorrowStart, endErr := format.NextDayTimestampFromDateNumber(today)
+	if startErr != nil || endErr != nil {
+		delete(e.metricMetadataVerified, database)
+		e.metricMetadataEpoch[database]++
+		return
+	}
+	for index := range points {
+		timestamp := points[index].Timestamp
+		if timestamp < todayStart || timestamp >= tomorrowStart {
+			delete(e.metricMetadataVerified, database)
+			e.metricMetadataEpoch[database]++
+			return
+		}
+	}
 }
 
 // ListDatabases returns the database directories under the data root, ascending.

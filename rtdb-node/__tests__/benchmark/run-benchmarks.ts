@@ -35,6 +35,7 @@ import { runB4DayRollover } from './b4-day-rollover.ts';
 import { runB5EndpointDiff } from './b5-endpoint-diff.ts';
 import { runB6FullLoad } from './b6-full-load.ts';
 import { runB7SpanScaling } from './b7-span-scaling.ts';
+import { runB8MetricCount } from './b8-metric-count.ts';
 import { runPowerLossInjection } from './power-loss.ts';
 
 /* ---------- 编排项 ---------- */
@@ -56,6 +57,7 @@ const BENCHMARKS: readonly BenchmarkEntry[] = [
   { name: 'B5', title: 'last(before) 端点差 ×1000', run: runB5EndpointDiff },
   { name: 'B6', title: '满负载容量外推', run: runB6FullLoad },
   { name: 'B7', title: '跨时间跨度查询性能', run: runB7SpanScaling },
+  { name: 'B8', title: 'Day metric inventory: cold rebuild vs sidecar/cache', run: runB8MetricCount },
   { name: 'POWER-LOSS', title: '断电注入', run: runPowerLossInjection },
 ];
 

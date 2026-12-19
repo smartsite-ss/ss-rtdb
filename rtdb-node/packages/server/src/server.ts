@@ -684,7 +684,7 @@ export class RtdbServer {
   /**
    * `GET /api/v1/databases/:db` — management detail of one database: absolute directory, file count, total
    * bytes with the segment / index / WAL split, the database-level retention override (`null` = the global
-   * default applies) and the per-day breakdown.
+   * default applies), the distinct metric (tag) count (`metricCount`) and the per-day breakdown.
    *
    * The measurement is pure filesystem arithmetic and takes no data-root lock (see `core/src/size.ts`), so it
    * stays safe while the instance is writing; sizes are a point-in-time snapshot.
@@ -696,8 +696,10 @@ export class RtdbServer {
   ): Promise<void> {
     this.requireAuth(request, 'query', database);
     const report = measureDatabaseSize(this.config.dataDir, database);
+    const metricCount = await this.engine.metricCount(database);
     this.sendJson(response, 200, {
       ...report,
+      metricCount,
       directory: reportedDatabaseDirectory(this.config, report.directory, database),
     });
   }

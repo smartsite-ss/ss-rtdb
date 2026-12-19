@@ -160,6 +160,7 @@ export const de: Record<MessageKey, string> = {
   'databases.column.database': 'Datenbank',
   'databases.column.location': 'Speicherort',
   'databases.column.size': 'Größe',
+  'databases.column.metricCount': 'Tag-Anzahl',
   'databases.column.status': 'Status',
   'databases.column.retention': 'Aufbewahrungstage (nur schreiben)',
   'databases.column.day': 'Tag',

@@ -65,6 +65,10 @@ export const FORMAT_VERSION = 1;
 export const SEGMENT_EXTENSION = '.seg';
 export const INDEX_EXTENSION = '.idx';
 export const WAL_EXTENSION = '.wal';
+/** Day metric inventory sidecar extension (`yyyyMMdd.metrics`; derived, rebuildable, never a source of truth) */
+export const DAY_METRICS_EXTENSION = '.metrics';
+/** Database-level metric metadata file name (`{database}/metrics.json`; derived, rebuildable) */
+export const DATABASE_METRICS_FILE_NAME = 'metrics.json';
 
 /** Backfill sidecar marker (`yyyyMMdd.bfill.seg` / `yyyyMMdd.bfill.idx`) */
 export const BACKFILL_MARKER = 'bfill';
@@ -235,6 +239,11 @@ export function formatBackfillSegmentFileName(dateNumber: number): string {
 /** WAL file name for the day: `yyyyMMdd.wal` */
 export function formatWalFileName(dateNumber: number): string {
   return `${formatDateFolderName(dateNumber)}${WAL_EXTENSION}`;
+}
+
+/** Day metric inventory sidecar file name: `yyyyMMdd.metrics` */
+export function formatDayMetricsFileName(dateNumber: number): string {
+  return `${formatDateFolderName(dateNumber)}${DAY_METRICS_EXTENSION}`;
 }
 
 /* ---------- Header ---------- */
@@ -622,6 +631,43 @@ export function parseIndexRegion(
     cursor += entryLength;
   }
   return entries;
+}
+
+/**
+ * Collect only the metric names of an index region (in index order) without materializing block entries.
+ *
+ * Validation and error behavior match `parseIndexRegion`; used by the day metric inventory rebuild, which
+ * never needs offsets, lengths or timestamps.
+ */
+export function collectIndexMetricNames(buffer: Uint8Array, indexOffset = 0, endOffset = buffer.length): string[] {
+  if (indexOffset < 0 || endOffset > buffer.length || indexOffset > endOffset) {
+    throw new RtdbError(
+      ERROR_CODE.CorruptSegment,
+      `Index region out of range: indexOffset=${indexOffset}, endOffset=${endOffset}, length=${buffer.length}`,
+    );
+  }
+  const names: string[] = [];
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  let cursor = indexOffset;
+  while (cursor < endOffset) {
+    if (cursor + 2 > endOffset) {
+      throw new RtdbError(
+        ERROR_CODE.CorruptSegment,
+        `Trailing partial entry at the index region tail: offset=${cursor}`,
+      );
+    }
+    const metricLength = view.getUint16(cursor, true);
+    const entryLength = INDEX_ENTRY_FIXED_SIZE + metricLength;
+    if (metricLength < 1 || cursor + entryLength > endOffset) {
+      throw new RtdbError(
+        ERROR_CODE.CorruptSegment,
+        `Index entry out of range: offset=${cursor}, metricLength=${metricLength}`,
+      );
+    }
+    names.push(UTF8_DECODER.decode(buffer.subarray(cursor + 2, cursor + 2 + metricLength)));
+    cursor += entryLength;
+  }
+  return names;
 }
 
 /* ---------- Block data CRC ---------- */

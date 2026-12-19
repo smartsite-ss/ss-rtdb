@@ -137,6 +137,8 @@ const windows = await rtdb.queryAggregate('plant_a', 'station01.powerMeter.kwh',
 await rtdb.listDatabases();                  // string[]
 await rtdb.listMetrics('plant_a');           // MetricSummary[] — { metricName, firstTs, lastTs, valueType }
 await rtdb.hasMetric('plant_a', 'm.kwh');    // boolean — 仅判存在（段级 metric 名集合缓存），比 listMetrics 便宜得多
+await rtdb.metricCount('plant_a');           // number — 所有现存日目录与内存缓冲的指标名去重计数
+await rtdb.rebuildMetricMetadata('plant_a', { startDay: 20261001, endDay: 20261017 }); // 修复手动造成的两级元数据不一致
 await rtdb.setRetention('plant_a', 90);      // 持久化到 {dataDir}/plant_a/retention.json
 await rtdb.runRetention();                   // 立即执行清理（也会按定时器运行）
 await rtdb.backup('plant_a', '/mnt/backups/2026-10-17');
@@ -145,6 +147,19 @@ const stats = await rtdb.stats();            // 运行时指标（见 §7）
 ```
 
 `setRetention` 写入的按库覆盖值在重启后仍然有效；未设置时沿用全局 `retentionDays`。
+
+`metricCount(database)` 返回库内去重后的指标名数量（所有现存日目录与内存缓冲指标名的并集；Go 侧为
+`Engine.MetricCount(ctx, database)`），不包含已归档与保留策略删除的日目录，空库返回 `0`。值由两级派生元数据
+支撑：日级 `{yyyyMMdd}.metrics` 侧车与库级 `{database}/metrics.json`（契约分别见
+`spec/format/day-metrics-v1.md`、`spec/format/database-metrics-v1.md`）；快速路径直接读库级清单并叠加今天/
+活动日与写缓冲指标名，失效时级联重建。也是 HTTP 数据库详情端点返回的 `metricCount`。
+
+`rebuildMetricMetadata(database, { startDay?, endDay? })`（Go 侧为
+`Engine.RebuildMetricMetadata(ctx, database, MetricMetadataRebuildOptions{StartDay, EndDay})`）用于修复手动增删
+日目录或改写侧车造成的两级元数据不一致：范围内所有现存日强制从段文件重建（今天与活动日不落盘），范围外的
+日级清单缺失或失效则兜底重建，最后原子写库级清单并清空缓存。返回 `{ database, startDay, endDay,
+rebuiltDays, metricCount }`；日期非法或 `startDay > endDay` 抛 `E_INVALID_RANGE`。契约见
+`spec/format/database-metrics-v1.md` §6.3。
 
 ---
 
@@ -267,3 +282,5 @@ main()
 | 2026-10-18 | §7 `stats()` 新增 `cpu` / `memory` 分组（进程 CPU 占用率与内存占用率） | DeepSeek-V4.1-Flash |
 | 2026-10-18 | 质量位接入：§2 新增 `qualityStore` / `qualityOnReject`（含库级 `quality.json` 覆盖）；§3 说明 `quality` u8 位域；§4 `queryAt` 补充质量传播规则；§7 `stats().write` 新增 `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §4 补充 `queryAt` 的 i64 取整口径（四舍五入、半值远离零）与 `timestamps` 上限错误码；§7 `stats().write` 新增 `backfilledPoints` 并说明语义 | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5 新增 `metricCount(database)`（Go `Engine.MetricCount`）：现存日目录与内存缓冲的指标名去重计数，由可重建的日级 `.metrics` 侧车支撑 | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5 补充 `rebuildMetricMetadata`（Go `Engine.RebuildMetricMetadata`）范围重建 API 与两级元数据说明；契约见 `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |

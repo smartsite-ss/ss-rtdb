@@ -161,6 +161,7 @@ export const ko: Record<MessageKey, string> = {
   'databases.column.database': '데이터베이스',
   'databases.column.location': '위치',
   'databases.column.size': '크기',
+  'databases.column.metricCount': '태그 수',
   'databases.column.status': '상태',
   'databases.column.retention': '보존 일수(쓰기 전용)',
   'databases.column.day': '일',

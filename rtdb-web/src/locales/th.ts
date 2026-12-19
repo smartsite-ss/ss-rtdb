@@ -161,6 +161,7 @@ export const th: Record<MessageKey, string> = {
   'databases.column.database': 'ฐานข้อมูล',
   'databases.column.location': 'ตำแหน่ง',
   'databases.column.size': 'ขนาด',
+  'databases.column.metricCount': 'จำนวนแท็ก',
   'databases.column.status': 'สถานะ',
   'databases.column.retention': 'จำนวนวันเก็บรักษา (เขียนเท่านั้น)',
   'databases.column.day': 'วัน',

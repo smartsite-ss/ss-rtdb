@@ -155,6 +155,7 @@ export const en = {
   'databases.column.database': 'Database',
   'databases.column.location': 'Location',
   'databases.column.size': 'Size',
+  'databases.column.metricCount': 'Tag count',
   'databases.column.status': 'Status',
   'databases.column.retention': 'Retention days (write-only)',
   'databases.column.day': 'Day',

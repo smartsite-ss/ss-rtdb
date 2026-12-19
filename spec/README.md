@@ -1,6 +1,6 @@
 # ss-rtdb 契约层（`spec/`）
 
-> 版本 v1.4 · 2026-12-05 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现，G1 起）
+> 版本 v1.6 · 2026-12-19 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现，G1 起）
 >
 > 本目录是 ss-rtdb 的**语言中立契约**：磁盘字节、HTTP 字段、错误码、配置默认值、CLI 行为在此定义一次，
 > 两个运行时各自实现，任何一方都**不得**另立第二套定义。
@@ -32,6 +32,8 @@
 | [`format/segment-v1.md`](./format/segment-v1.md) | 段文件 v1：Header、Block、Footer、索引区、`.idx` 镜像、CRC 范围 | ✅ |
 | [`format/walfile-v1.md`](./format/walfile-v1.md) | WAL 行格式、批次与安全点、截断与接管规则 | ✅ |
 | [`format/files-v1.md`](./format/files-v1.md) | 目录布局、文件名、`lock` / `retention.json` / 用户与令牌 JSON、口令哈希串 | ✅ |
+| [`format/day-metrics-v1.md`](./format/day-metrics-v1.md) | 日指标清单 `{yyyyMMdd}.metrics`：路径、JSON、段指纹、校验与重建规则 | ✅ |
+| [`format/database-metrics-v1.md`](./format/database-metrics-v1.md) | 库级指标清单 `{database}/metrics.json`：JSON、库指纹、日级→库级级联、快速路径与范围重建 | ✅ |
 | [`http/openapi.yaml`](./http/openapi.yaml) | 原生 `/api/v1/*` + Influx 兼容面的路径、参数、请求/响应 schema | ✅ |
 | [`http/errors.json`](./http/errors.json) | 错误码全表、HTTP 状态、`Retry-After`、错误体字段 | ✅ |
 | [`http/status.schema.json`](./http/status.schema.json) | `GET /api/v1/status` 响应 schema（字段 / 类型 / 单位） | ✅ |
@@ -128,3 +130,5 @@ Go 侧的黄金文件由 `RTDB_GO_UPDATE_GOLDEN=1 go test ./...`（在 `rtdb-go/
 | v1.2 | 2026-12-05 | §5 补齐双向门禁的两半与命令：`go test ./...`（Node 写 → Go 读）与 `npm run check:go-fixtures`（Go 写 → Node 读，覆盖段解码与 `scrypt$…` 哈希验证）；`segment-v1.md` 升至 v1.1 明确「`valCodec` 选择是写入方本地策略，zlib 块只要求可互解」 | DeepSeek-V4.1-Flash |
 | v1.3 | 2026-12-05 | §5 双向门禁补充 Go 写 WAL → Node 解析（`rtdb-go/rtdbcore/wal/testdata/go-written.json`）；登记 Go 侧直接对账的契约文件：`constants.json#engineClamps`、`errors.json`、`files/lock.json`、`wal/basic.json` | DeepSeek-V4.1-Flash |
 | v1.4 | 2026-12-05 | `conformance/` 交付（G2）：仓库根目录、`format/cases.json` 用例目录（段解码 / WAL 解码 / 用户哈希 / 令牌哈希 / 锁文档 5 例）与双端运行器 `run.mjs`（Node 半边 `rtdb-node/__tests__/conformance.format.test.ts` + Go 半边 `rtdb-go/conformance/`）；§2 状态表登记 ✅ | GLM-5.3-Flash |
+| v1.5 | 2026-12-19 | §2 状态表新增 `format/day-metrics-v1.md`（日指标清单派生缓存格式：路径、JSON、指纹、校验与重建）；`files-v1.md` 升至 v1.1 登记 `.metrics` 命名，`fixtures/files/day-metrics.json` 与 `conformance` 用例 `FMT-DAYMETRICS-01` 覆盖跨运行时字节一致 | DeepSeek-V4.1-Flash |
+| v1.6 | 2026-12-19 | §2 状态表新增 `format/database-metrics-v1.md`（二级库级指标清单：级联更新、快速路径与范围重建）；同步 `files-v1.md` v1.2、`constants.json` 库级常量、`cli/commands.md` v1.2 的 `metadata rebuild`，新增 `fixtures/files/database-metrics.json` 与 `FMT-DBMETRICS-01`，Go 写 → Node 读门禁覆盖 Go 侧 `metrics.json` | DeepSeek-V4.1-Flash |

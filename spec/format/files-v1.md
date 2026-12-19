@@ -1,6 +1,6 @@
 # 数据目录与文件格式 v1
 
-> 版本 v1.0 · 2026-12-05 · `formatVersion` = 1 · 常量见 [`constants.json`](./constants.json) 的 `files` / `auth` 段
+> 版本 v1.2 · 2026-12-19 · `formatVersion` = 1 · 常量见 [`constants.json`](./constants.json) 的 `files` / `auth` 段
 >
 > 本文件定义段文件与 WAL 之外的**全部落盘对象**：目录布局、命名规则、锁文件、数据库级策略文件、
 > 认证文件（静态令牌 / 用户 / API 令牌）、归档与备份布局。段文件与 WAL 分别见
@@ -17,9 +17,11 @@
 │   ├── compat.json                   # 预留：数据目录版本（G1 起写入）
 │   ├── retention.json                # 可选：本库保留天数
 │   ├── quality.json                  # 可选：本库质量落盘策略
+│   ├── metrics.json                  # 可选：库级指标清单（派生缓存，见 database-metrics-v1.md）
 │   ├── {yyyyMMdd}/                   # 日目录，本地时区
 │   │   ├── {yyyyMMdd}-{NNN}.seg
 │   │   ├── {yyyyMMdd}-{NNN}.idx      # 仅封口段
+│   │   ├── {yyyyMMdd}.metrics        # 可选：日指标清单（派生缓存，见 day-metrics-v1.md）
 │   │   └── {yyyyMMdd}.wal
 │   └── …
 └── archive/
@@ -39,6 +41,8 @@
 | 段文件 | `{yyyyMMdd}-{NNN}.seg`，`NNN` 为 `001..999` |
 | 索引镜像 | 与段同名 `.idx` |
 | 回填段 | `{yyyyMMdd}.bfill.seg` / `{yyyyMMdd}.bfill.idx`（v0.1.0 不写） |
+| 日指标清单 | `{yyyyMMdd}.metrics`（可选派生缓存，可删除可重建，见 [`day-metrics-v1.md`](./day-metrics-v1.md)） |
+| 库级指标清单 | `{database}/metrics.json`（可选派生缓存，可删除可重建，见 [`database-metrics-v1.md`](./database-metrics-v1.md)） |
 | WAL | `{yyyyMMdd}.wal` |
 | 归档 | `{yyyyMMdd}.tar.gz`，内部条目以 `{yyyyMMdd}/` 为前缀 |
 
@@ -189,7 +193,24 @@ scrypt$16384$8$1$<saltHex>$<derivedKeyHex>
   合并不删除范围外的数据，完成后删除清单文件，避免元数据进入数据根。
 - `createdAt` 是 ISO-8601 UTC 字符串（与其它文件里的 ms epoch 不同，不要混用）。
 
-## 8. 原子写入约定
+## 8. 日指标清单 `{yyyyMMdd}.metrics`
+
+- 日目录内可存在一个 `{yyyyMMdd}.metrics` 紧凑 JSON 文件，记录该日所有段文件出现过的去重指标名；
+  它是**派生缓存**，段文件才是唯一事实来源，删除后由引擎按需重建。
+- 路径、JSON 布局（`version` / `day` / `fingerprint` / `metrics`）、段指纹算法、校验与容错重建规则、
+  写回条件（仅非今天的非活动日）与版本策略见 [`day-metrics-v1.md`](./day-metrics-v1.md)。
+- 该文件不参与 `.seg` / `.idx` / `.wal` 的读取与格式校验；不识别它的旧实现按未知文件忽略。
+
+### 8.1 库级指标清单 `metrics.json`
+
+- 库目录下可存在一个 `metrics.json` 紧凑 JSON 文件，聚合全部已落盘日级清单的指纹与指标名并集；
+  它是**二级派生缓存**，段文件与日级清单才是事实来源，删除后由引擎按需重建。
+- 路径、JSON 布局（`version` / `database` / `days` / `metrics` / `fingerprint`）、库级指纹算法、
+  校验规则、级联更新顺序与范围重建接口见 [`database-metrics-v1.md`](./database-metrics-v1.md)。
+- 该文件不参与备份范围清单（`manifest.json` 的 `days` 仍只列日目录）；整库备份会随库目录整体复制，
+  恢复后立即重建。
+
+## 9. 原子写入约定
 
 所有小型配置文件（策略、用户、令牌、清单、`.idx`）统一使用：
 
@@ -198,10 +219,11 @@ scrypt$16384$8$1$<saltHex>$<derivedKeyHex>
 3. `rename` 覆盖目标（同卷原子）；
 4. 失败时删除临时文件并报 `E_IO`。
 
-JSON 文档统一 `2` 空格缩进 + 结尾换行；单行策略文件（`retention.json`、`quality.json`）除外。
+JSON 文档统一 `2` 空格缩进 + 结尾换行；单行策略文件（`retention.json`、`quality.json`）与派生指标清单
+（`{yyyyMMdd}.metrics`、`metrics.json`，单行紧凑 JSON 无结尾换行）除外。
 扫描器必须忽略 `*.tmp`——它不匹配任何正式文件名。
 
-## 9. 尚未写入的文件
+## 10. 尚未写入的文件
 
 | 文件 | 计划 | 现状 |
 | ---- | ---- | ---- |
@@ -213,3 +235,5 @@ JSON 文档统一 `2` 空格缩进 + 结尾换行；单行策略文件（`retent
 | 版本 | 日期 | 更新内容 | 模型 |
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-05 | 首版：数据根目录布局、库/用户/日目录/段/归档命名规则、`lock` 的 O_EXCL 语义与存活判定、`retention.json` 与 `quality.json` 结构与回退规则、静态令牌/用户库/API 令牌库字段（口令 scrypt 串、令牌仅存 SHA-256、`lastUsedAt` 不落盘）、归档与备份布局及范围备份清单、tmp+rename 原子写入约定、未写入文件的显式边界 | DeepSeek-V4.1-Flash |
+| v1.1 | 2026-12-19 | §1 目录布局与 §2 命名表新增日指标清单 `{yyyyMMdd}.metrics`（可选派生缓存）；新增 §8「日指标清单」并链接 `day-metrics-v1.md`，原 §8/§9 顺延为 §9/§10；§9 原子写入约定注明 `.metrics` 为单行紧凑 JSON 无结尾换行 | DeepSeek-V4.1-Flash |
+| v1.2 | 2026-12-19 | §1 目录布局与 §2 命名表新增库级指标清单 `{database}/metrics.json`（二级派生缓存）；新增 §8.1 并链接 `database-metrics-v1.md`，说明其不进入备份范围清单但随整库备份复制；§9 原子写入约定补充 `metrics.json` 为单行紧凑 JSON 无结尾换行 | DeepSeek-V4.1-Flash |

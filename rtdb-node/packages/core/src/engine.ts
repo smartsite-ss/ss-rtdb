@@ -65,6 +65,15 @@ import {
 } from './format.ts';
 import type { SegmentBlockIndexEntry } from './format.ts';
 import { DataRootLock } from './lock.ts';
+import {
+  dayDirectoryHasSegmentFiles,
+  readDayMetricsFromSegments,
+} from './day-metrics.ts';
+import {
+  readValidDatabaseMetricsFile,
+  refreshDatabaseMetrics,
+} from './database-metrics.ts';
+import type { DatabaseMetricsRefreshResult } from './database-metrics.ts';
 import { BufferPool } from './pool.ts';
 import { recoverDataRoot } from './recovery.ts';
 import type { DatabaseRecoveryReport } from './recovery.ts';
@@ -146,6 +155,27 @@ export interface BackupManifest {
   endDay: number;
   days: number[];
   createdAt: string;
+}
+
+/** Options of `rebuildMetricMetadata` (inclusive day range; omitted side = unbounded) */
+export interface MetricMetadataRebuildOptions {
+  /** First day to rebuild (`yyyyMMdd`, local time) */
+  startDay?: number;
+  /** Last day to rebuild (`yyyyMMdd`, local time; inclusive) */
+  endDay?: number;
+}
+
+/** Result of `rebuildMetricMetadata` */
+export interface MetricMetadataRebuildResult {
+  database: string;
+  /** Effective start day selector (`null` = unbounded) */
+  startDay: number | null;
+  /** Effective end day selector (`null` = unbounded) */
+  endDay: number | null;
+  /** Day numbers actually rebuilt from segments (ascending) */
+  rebuiltDays: number[];
+  /** Distinct metric count after the rebuild */
+  metricCount: number;
 }
 
 /** Number of most recent query latencies kept for the `status.query.*` percentiles (ring window over successful queries) */
@@ -445,6 +475,20 @@ interface MetricNameSnapshot {
   names: Set<string>;
 }
 
+/**
+ * Cached metric-count union per database (see `metricCount`).
+ *
+ * Valid while the writer's metric-name generation and the set of existing day directories are unchanged;
+ * retention (day deletion), restore and context close/rotation invalidate it explicitly.
+ */
+interface MetricCountCacheEntry {
+  generation: number;
+  dateNumbers: number[];
+  todayDateNumber: number;
+  activeDateNumber: number | null;
+  names: Set<string>;
+}
+
 /* ---------- Engine ---------- */
 
 export class RtdbEngine {
@@ -485,6 +529,15 @@ export class RtdbEngine {
   private readonly qualityStoreByDatabase = new Map<string, QualityStorePolicy>();
   /** Metric names cached for `stats()`; avoids a full segment-index scan on every status scrape */
   private readonly metricSnapshots = new Map<string, MetricNameSnapshot>();
+  /** Distinct metric-name union cached per database for `metricCount()` (database-level metrics.json + overlay) */
+  private readonly metricCountCache = new Map<string, MetricCountCacheEntry>();
+  /**
+   * Databases whose database-level metric metadata has been verified against the day sidecars in this
+   * engine session (or since the last invalidation). Writes to a non-today day, retention deletion,
+   * restore, context close and day-handle release clear the entry; the next metric count then runs the
+   * deep fingerprint check before trusting `metrics.json`.
+   */
+  private readonly metricMetadataVerified = new Set<string>();
   /** Cached today-directory byte total (invalidated by writes, flushes and retention/restore) */
   private bytesTodayCache: { dateNumber: number; atMs: number; value: number } | null = null;
 
@@ -645,6 +698,9 @@ export class RtdbEngine {
       }
     }
     this.contexts.clear();
+    this.metricCountCache.clear();
+    this.metricMetadataVerified.clear();
+    this.metricSnapshots.clear();
     this.bufferPool.dispose();
     try {
       this.store.close();
@@ -691,8 +747,27 @@ export class RtdbEngine {
     this.backfilledPointCount += result.backfilled;
     this.invalidateBytesTodayCache();
     if (this.firstWriteEpochMs === 0) this.firstWriteEpochMs = Date.now();
+    this.markMetricMetadataDirtyForNonTodayWrite(database, deduped);
     this.tryCompleteBatches(context);
     return { accepted: result.accepted };
+  }
+
+  /**
+   * Writing points into a day other than today may change that day's segment set (and later its day
+   * sidecar / database metadata). Mark the database's metric metadata unverified so the next metric count
+   * performs the deep fingerprint check and cascades any rebuilt day sidecar into `metrics.json`.
+   */
+  private markMetricMetadataDirtyForNonTodayWrite(database: string, points: readonly WritePoint[]): void {
+    if (!this.metricMetadataVerified.has(database)) return;
+    const todayDateNumber = dateNumberFromTimestamp(Date.now());
+    const todayStart = timestampFromDateNumber(todayDateNumber);
+    const tomorrowStart = nextDayTimestampFromDateNumber(todayDateNumber);
+    for (const point of points) {
+      if (point.timestamp < todayStart || point.timestamp >= tomorrowStart) {
+        this.metricMetadataVerified.delete(database);
+        return;
+      }
+    }
   }
 
   /* ---------- Query four primitives ---------- */
@@ -980,6 +1055,85 @@ export class RtdbEngine {
   async listMetrics(database: string): Promise<MetricSummary[]> {
     this.requireOpen();
     return this.listMetricsSync(database);
+  }
+
+  /**
+   * Distinct metric (tag) count of a database: the union stored in `{database}/metrics.json` (aggregated
+   * from every persisted day sidecar) plus the runtime overlay for today / the active segment's day and
+   * metrics still held in the write buffer. Archived and retention-deleted day directories are absent
+   * and therefore excluded. Result equals `listMetrics(database).length`.
+   *
+   * Fast path: validate `metrics.json` (structure / version / sort order / database fingerprint) and
+   * compare its day set with the existing non-empty, non-active/non-today day directories; the union is
+   * used directly without reading day sidecars. Missing / invalid / stale metadata or a not-yet-verified
+   * database triggers a rebuild from the day sidecars (invalid days rebuilt from segments) that cascades
+   * the day files into `metrics.json` in the same operation.
+   */
+  async metricCount(database: string): Promise<number> {
+    this.requireOpen();
+    return this.metricCountSync(database);
+  }
+
+  /**
+   * Rebuild the derived metric metadata of a database, optionally limited to an inclusive day range.
+   *
+   * Days inside the range are force-rebuilt from segments (any existing day `.metrics` is ignored);
+   * days outside the range reuse valid day sidecars and are rebuilt only when missing / invalid. Today
+   * and the active segment's day are never persisted but still reflected in the returned metric count.
+   * `metrics.json` is rewritten atomically and engine caches are cleared. Idempotent and crash-safe.
+   */
+  async rebuildMetricMetadata(
+    database: string,
+    options: MetricMetadataRebuildOptions = {},
+  ): Promise<MetricMetadataRebuildResult> {
+    this.requireOpen();
+    const startDay = this.normalizeBackupDay(options.startDay, 'startDay');
+    const endDay = this.normalizeBackupDay(options.endDay, 'endDay');
+    if (startDay !== null && endDay !== null && startDay > endDay) {
+      throw new RtdbError(
+        ERROR_CODE.InvalidRange,
+        `startDay must not be after endDay: ${startDay} > ${endDay}`,
+      );
+    }
+    const todayDateNumber = dateNumberFromTimestamp(Date.now());
+    const activeDateNumber = this.store.getActiveSegment(database)?.dateNumber ?? null;
+    const excludedDays = new Set<number>([todayDateNumber]);
+    if (activeDateNumber !== null) excludedDays.add(activeDateNumber);
+    const existingDays = this.store.listDayDirectories(database);
+    const selectedDays: number[] = [];
+    const forcedDays = new Set<number>();
+    for (const dateNumber of existingDays) {
+      if (startDay !== null && dateNumber < startDay) continue;
+      if (endDay !== null && dateNumber > endDay) continue;
+      selectedDays.push(dateNumber);
+      if (!excludedDays.has(dateNumber)) forcedDays.add(dateNumber);
+    }
+    const rebuiltSet = new Set<number>();
+    for (const dateNumber of selectedDays) {
+      if (!excludedDays.has(dateNumber)) continue;
+      // Today / active day: rebuild from segments for the result only (never persist a sidecar).
+      if (dayDirectoryHasSegmentFiles(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) {
+        readDayMetricsFromSegments({ store: this.store, reader: this.reader, database, dateNumber });
+      }
+      rebuiltSet.add(dateNumber);
+    }
+    const refresh = this.refreshMetricMetadata(database, excludedDays, forcedDays);
+    for (const dateNumber of refresh.rebuiltDays) rebuiltSet.add(dateNumber);
+    for (const dateNumber of selectedDays) {
+      if (!excludedDays.has(dateNumber)) rebuiltSet.add(dateNumber);
+    }
+    this.metricCountCache.delete(database);
+    this.metricSnapshots.delete(database);
+    if (refresh.persisted) this.metricMetadataVerified.add(database);
+    else this.metricMetadataVerified.delete(database);
+    const metricCount = this.metricCountSync(database);
+    return {
+      database,
+      startDay,
+      endDay,
+      rebuiltDays: [...rebuiltSet].sort((left, right) => left - right),
+      metricCount,
+    };
   }
 
   /**
@@ -1394,6 +1548,9 @@ export class RtdbEngine {
     const days = this.readRetentionFile(database);
     if (days !== null) this.retentionByDatabase.set(database, days);
     else this.retentionByDatabase.delete(database);
+    // The restored directory set may differ from the backup's metrics.json (merge) or its day
+    // fingerprints may have changed during recovery: rebuild the database-level metadata eagerly.
+    this.tryRefreshDatabaseMetrics(database);
 
     return {
       database,
@@ -1523,11 +1680,14 @@ export class RtdbEngine {
    */
   private closeDatabaseContext(database: string): void {
     const context = this.contexts.get(database);
-    if (context === undefined) return;
-    context.writer.close();
-    this.tryCompleteBatches(context);
-    context.wal.close();
-    this.contexts.delete(database);
+    if (context !== undefined) {
+      context.writer.close();
+      this.tryCompleteBatches(context);
+      context.wal.close();
+      this.contexts.delete(database);
+    }
+    this.metricCountCache.delete(database);
+    this.metricMetadataVerified.delete(database);
     this.metricSnapshots.delete(database);
     this.invalidateBytesTodayCache();
   }
@@ -1786,6 +1946,11 @@ export class RtdbEngine {
       result.deletedBytes += deleteDayDirectory(dayDirectory);
       result.deletedDateNumbers.push(dateNumber);
     }
+    if (result.deletedDateNumbers.length > 0) {
+      // Cascade: remove the deleted days from the database-level metadata and recompute the union from
+      // the remaining valid day sidecars (a write failure warns and leaves the metadata unverified).
+      this.tryRefreshDatabaseMetrics(database);
+    }
     return result;
   }
 
@@ -1795,6 +1960,8 @@ export class RtdbEngine {
     const context = this.contexts.get(database);
     if (context !== undefined) context.wal.releaseCommittedDayFile(dateNumber);
     this.reader.evictDatabase(database);
+    this.metricCountCache.delete(database);
+    this.metricMetadataVerified.delete(database);
     this.metricSnapshots.delete(database);
     this.invalidateBytesTodayCache();
   }
@@ -2204,6 +2371,122 @@ export class RtdbEngine {
     const names = new Set(this.listMetricsSync(database).map((summary) => summary.metricName));
     this.metricSnapshots.set(database, { generation, names });
     return names;
+  }
+
+  /**
+   * Distinct metric count of one database: database-level `metrics.json` union (fast path on structural
+   * and day-set validation) plus the runtime overlay of today / active-day segments and buffered names.
+   * Cached until the writer's metric generation, day-directory list, today or active day changes.
+   */
+  private metricCountSync(database: string): number {
+    const dateNumbers = this.store.listDayDirectories(database);
+    const context = this.contexts.get(database);
+    const generation = context?.writer.metricNameGeneration ?? 0;
+    const todayDateNumber = dateNumberFromTimestamp(Date.now());
+    const activeDateNumber = this.store.getActiveSegment(database)?.dateNumber ?? null;
+    const cached = this.metricCountCache.get(database);
+    if (
+      cached !== undefined &&
+      cached.generation === generation &&
+      cached.todayDateNumber === todayDateNumber &&
+      cached.activeDateNumber === activeDateNumber &&
+      cached.dateNumbers.length === dateNumbers.length &&
+      cached.dateNumbers.every((value, index) => value === dateNumbers[index])
+    ) {
+      return cached.names.size;
+    }
+
+    const excludedDays = new Set<number>([todayDateNumber]);
+    if (activeDateNumber !== null) excludedDays.add(activeDateNumber);
+    const persistedDateNumbers: number[] = [];
+    for (const dateNumber of dateNumbers) {
+      if (excludedDays.has(dateNumber)) continue;
+      if (!dayDirectoryHasSegmentFiles(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) continue;
+      persistedDateNumbers.push(dateNumber);
+    }
+
+    const databaseDirectory = this.store.databaseDirectoryPath(database);
+    const existingRecord = readValidDatabaseMetricsFile(databaseDirectory, database);
+    const datesMatch =
+      existingRecord !== null &&
+      existingRecord.days.length === persistedDateNumbers.length &&
+      existingRecord.days.every((entry, index) => entry.day === persistedDateNumbers[index]);
+    const verified = this.metricMetadataVerified.has(database);
+
+    let baseMetrics: string[];
+    if (existingRecord !== null && datesMatch && verified) {
+      baseMetrics = existingRecord.metrics;
+    } else {
+      const refresh = this.refreshMetricMetadata(database, excludedDays);
+      baseMetrics = refresh.record.metrics;
+      if (refresh.persisted) this.metricMetadataVerified.add(database);
+      else this.metricMetadataVerified.delete(database);
+    }
+
+    const names = new Set<string>(baseMetrics);
+    for (const dateNumber of dateNumbers) {
+      if (!excludedDays.has(dateNumber)) continue;
+      if (!dayDirectoryHasSegmentFiles(this.store.dayDirectoryPath(database, dateNumber), dateNumber)) continue;
+      const snapshot = readDayMetricsFromSegments({
+        store: this.store,
+        reader: this.reader,
+        database,
+        dateNumber,
+      });
+      for (const metricName of snapshot.metrics) names.add(metricName);
+    }
+    if (context !== undefined) {
+      for (const metricName of context.writer.bufferedMetricNames()) names.add(metricName);
+    }
+    this.metricCountCache.set(database, {
+      generation,
+      dateNumbers: [...dateNumbers],
+      todayDateNumber,
+      activeDateNumber,
+      names,
+    });
+    return names.size;
+  }
+
+  /** Refresh one database's day sidecars + database-level metadata (no cache side effects) */
+  private refreshMetricMetadata(
+    database: string,
+    excludedDays: ReadonlySet<number>,
+    forcedDays?: ReadonlySet<number>,
+  ): DatabaseMetricsRefreshResult {
+    return refreshDatabaseMetrics({
+      store: this.store,
+      reader: this.reader,
+      database,
+      excludedDays,
+      ...(forcedDays === undefined ? {} : { forcedDays }),
+      persist: true,
+    });
+  }
+
+  /**
+   * Rebuild the database-level metadata immediately after a structural change (restore, retention
+   * deletion). Fails soft: cache/verification is cleared so the next metric count retries.
+   */
+  private tryRefreshDatabaseMetrics(database: string): void {
+    try {
+      const todayDateNumber = dateNumberFromTimestamp(Date.now());
+      const excludedDays = new Set<number>([todayDateNumber]);
+      const activeDateNumber = this.store.getActiveSegment(database)?.dateNumber ?? null;
+      if (activeDateNumber !== null) excludedDays.add(activeDateNumber);
+      const refresh = this.refreshMetricMetadata(database, excludedDays);
+      this.metricCountCache.delete(database);
+      this.metricSnapshots.delete(database);
+      if (refresh.persisted) this.metricMetadataVerified.add(database);
+      else this.metricMetadataVerified.delete(database);
+    } catch (error) {
+      console.warn(
+        `[ss-rtdb] Failed to rebuild the metric metadata for database ${database}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      this.metricCountCache.delete(database);
+      this.metricSnapshots.delete(database);
+      this.metricMetadataVerified.delete(database);
+    }
   }
 
   private listDatabaseNamesSync(): string[] {

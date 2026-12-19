@@ -417,6 +417,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 # {
 #   "database": "plant_a",
 #   "directory": "rtdb-data/plant_a",
+#   "metricCount": 120,
 #   "fileCount": 42,
 #   "totalBytes": 1932735283,
 #   "breakdown": { "segmentBytes": 1800000000, "indexBytes": 120000000, "walBytes": 13273583, "otherBytes": 0 },
@@ -436,6 +437,15 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 
 Unknown databases return `404 E_DB_NOT_FOUND`; invalid names return `400 E_INVALID_POINT`.
 
+`metricCount` is the number of distinct metric names in the database: the union of all existing day directories
+plus metrics buffered in memory for the current session, equal to the length of `GET /api/v1/metrics/:db`.
+Archived and retention-deleted days are excluded, and an empty database reports `0`. The count is derived from
+the segments through two levels of rebuildable metadata: per-day `{yyyyMMdd}/{yyyyMMdd}.metrics` sidecars
+(see `spec/format/day-metrics-v1.md`) and the database-level `{database}/metrics.json` (see
+`spec/format/database-metrics-v1.md`). The fast path reads the length of the database file's `metrics` array
+and overlays today's / the active day's names plus buffered metrics; a missing, invalid or stale file is rebuilt
+and cascaded back to disk on demand, and the active day is never persisted.
+
 `days[].files[].modifiedAt` is the file's modification time (ms epoch); the console renders it as a local
 `YYYY-MM-DD HH:mm:ss` in the file dialog, which tells a long-sealed day directory apart from a segment that is
 still being appended to.
@@ -453,7 +463,7 @@ curl -X PUT "http://127.0.0.1:6180/api/v1/retention/plant_a" \
 
 # Read the stored retention override (null = the global default applies)
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/plant_a
-# {"database":"plant_a","directory":"...","fileCount":42,"totalBytes":1932735283,"retentionDays":90,...}
+# {"database":"plant_a","directory":"...","metricCount":120,"fileCount":42,"totalBytes":1932735283,"retentionDays":90,...}
 
 # Trigger a whole-database backup on the server host
 curl -X POST "http://127.0.0.1:6180/api/v1/backup/plant_a" \
@@ -869,3 +879,5 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-15 | §5.1 database detail adds `days[].files[].modifiedAt` (file mtime in ms epoch, identical on Node and Go) to the per-day footprint; the `spec/api/api-docs.json` summary was updated | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §8 `GET /api/v1/status` gains a `disk` block (monitored path capacity, usage and `ok`/`warning`/`critical` state, `null` when unmeasurable) and `/metrics` gains the five `rtdb_disk_*` families; `spec/http/status.schema.json` and the packaged API-docs summary were updated | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §4 query primitives share one validation contract (`db` missing/invalid `E_INVALID_POINT`, `metricName` missing/empty `E_BAD_METRIC_NAME`, unknown database/metric 404); §4.5 states i64 `linear` rounding is half away from zero (`-1.5` → `-2`) and documents the `timestamps`/`mode` error codes; §8 `status.write` gains `backfilled` with its semantics and `rtdb_write_backfilled_total` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5.1 database detail adds `metricCount` (distinct metric names across all existing day directories plus buffered metrics, equal to the `GET /api/v1/metrics/:db` length, backed by rebuildable `{yyyyMMdd}.metrics` sidecars); API-docs / OpenAPI summaries updated and the sidecar contract recorded in `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5.1 `metricCount` now describes the two-level derived metadata: the database-level `{database}/metrics.json` fast path plus the today/active-day and buffered overlay, with a cascaded rebuild on invalidation; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |

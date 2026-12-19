@@ -409,6 +409,10 @@ func TestDatabaseDetailMatchesNodeShape(t *testing.T) {
 	if payload["fileCount"] != float64(4) || payload["totalBytes"] != float64(20) {
 		t.Errorf("footprint = %v files / %v bytes, want 4 / 20", payload["fileCount"], payload["totalBytes"])
 	}
+	// The placeholder segments are not valid segments, so no metric names can be recovered.
+	if payload["metricCount"] != float64(0) {
+		t.Errorf("metricCount = %v, want 0 for invalid segment bytes", payload["metricCount"])
+	}
 	days, ok := payload["days"].([]any)
 	if !ok || len(days) != 1 {
 		t.Fatalf("days = %v, want one entry", payload["days"])
@@ -466,6 +470,46 @@ func TestDatabaseDetailMatchesNodeShape(t *testing.T) {
 	status, payload = doJSON(t, "GET", server.URL+"/api/v1/databases/shape_db", token, "")
 	if status != 200 || payload["retentionDays"] != float64(30) {
 		t.Errorf("retentionDays = %v, want 30 (status %d)", payload["retentionDays"], status)
+	}
+}
+
+// TestDatabaseDetailMetricCount checks that GET /api/v1/databases/:db reports metricCount equal to
+// the distinct metric names served by GET /api/v1/metrics/:db, including duplicate writes and
+// repeated calls (cache hit / valid day sidecar path).
+func TestDatabaseDetailMetricCount(t *testing.T) {
+	server, _ := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "writer", "writer-password")
+
+	status, payload := doJSON(t, "POST", server.URL+"/api/v1/write?db=alpha", token,
+		`[{"metricName":"m.alpha","timestamp":1578640800000,"value":1},`+
+			`{"metricName":"m.beta","timestamp":1578640801000,"value":2},`+
+			`{"metricName":"m.alpha","timestamp":1578640802000,"value":3}]`)
+	if status != 200 {
+		t.Fatalf("write = %d %v", status, payload)
+	}
+
+	status, detail := doJSON(t, "GET", server.URL+"/api/v1/databases/alpha", token, "")
+	if status != 200 {
+		t.Fatalf("database detail = %d %v", status, detail)
+	}
+	if detail["metricCount"] != float64(2) {
+		t.Errorf("metricCount = %v, want 2", detail["metricCount"])
+	}
+	status, metrics := doJSON(t, "GET", server.URL+"/api/v1/metrics/alpha", token, "")
+	if status != 200 {
+		t.Fatalf("list metrics = %d %v", status, metrics)
+	}
+	entries, ok := metrics["metrics"].([]any)
+	if !ok {
+		t.Fatalf("metrics payload = %v", metrics["metrics"])
+	}
+	if float64(len(entries)) != detail["metricCount"] {
+		t.Errorf("metrics length = %d, metricCount = %v", len(entries), detail["metricCount"])
+	}
+
+	status, repeat := doJSON(t, "GET", server.URL+"/api/v1/databases/alpha", token, "")
+	if status != 200 || repeat["metricCount"] != float64(2) {
+		t.Errorf("repeat detail = %d metricCount %v, want 200 / 2", status, repeat["metricCount"])
 	}
 }
 

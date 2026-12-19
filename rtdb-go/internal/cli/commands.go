@@ -83,6 +83,7 @@ var Handlers = map[string]Handler{
 	"backup":    backupCommand,
 	"restore":   restoreCommand,
 	"archive":   archiveCommand,
+	"metadata":  metadataCommand,
 	"retention": retentionCommand,
 	"size":      sizeCommand,
 	"repair":    repairCommand,
@@ -510,6 +511,67 @@ func archiveCommand(environment *Environment) (int, error) {
 		environment.Out(line)
 	}
 	environment.Out(fmt.Sprintf("%d archive(s)", len(list.Archives)))
+	return 0, nil
+}
+
+/* ---------- metadata (offline) ---------- */
+
+func metadataCommand(environment *Environment) (int, error) {
+	subcommand, err := environment.Args.RequirePositional(0, "metadata subcommand")
+	if err != nil {
+		return 0, err
+	}
+	if subcommand != "rebuild" {
+		return 0, usageError("unsupported metadata subcommand: %s (expected rebuild)", subcommand)
+	}
+	database, err := environment.Args.RequirePositional(1, "database")
+	if err != nil {
+		return 0, err
+	}
+	var startDay *uint32
+	if value := environment.Args.FlagString("from"); value != "" {
+		parsed, err := requireDate(value, "--from")
+		if err != nil {
+			return 0, err
+		}
+		startDay = &parsed
+	}
+	var endDay *uint32
+	if value := environment.Args.FlagString("to"); value != "" {
+		parsed, err := requireDate(value, "--to")
+		if err != nil {
+			return 0, err
+		}
+		endDay = &parsed
+	}
+	summary, err := RebuildDatabaseMetricMetadata(environment.Context(), environment.DataDir, database, startDay, endDay)
+	if err != nil {
+		return 1, err
+	}
+	startText := "(unbounded)"
+	if summary.StartDay != nil {
+		startText = strconv.FormatUint(uint64(*summary.StartDay), 10)
+	}
+	endText := "(unbounded)"
+	if summary.EndDay != nil {
+		endText = strconv.FormatUint(uint64(*summary.EndDay), 10)
+	}
+	daysText := "(none)"
+	if len(summary.RebuiltDays) > 0 {
+		labels := make([]string, 0, len(summary.RebuiltDays))
+		for _, day := range summary.RebuiltDays {
+			labels = append(labels, strconv.FormatUint(uint64(day), 10))
+		}
+		daysText = strings.Join(labels, ", ")
+	}
+	lines := [][2]string{
+		{"database", summary.Database},
+		{"startDay", startText},
+		{"endDay", endText},
+		{"rebuiltDays", daysText},
+		{"metricCount", strconv.Itoa(summary.MetricCount)},
+	}
+	printRecord(environment.Out, environment.JSON, lines, summary)
 	return 0, nil
 }
 

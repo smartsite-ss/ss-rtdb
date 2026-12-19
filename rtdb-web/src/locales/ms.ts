@@ -157,6 +157,7 @@ export const ms: Record<MessageKey, string> = {
   'databases.column.database': 'Pangkalan data',
   'databases.column.location': 'Lokasi',
   'databases.column.size': 'Saiz',
+  'databases.column.metricCount': 'Bilangan tag',
   'databases.column.status': 'Status',
   'databases.column.retention': 'Hari pengekalan (tulis sahaja)',
   'databases.column.day': 'Hari',

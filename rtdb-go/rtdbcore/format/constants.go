@@ -11,6 +11,15 @@ const SegmentMagic = "SSRTDB01"
 // FormatVersion is the only segment format version this implementation accepts.
 const FormatVersion uint16 = 1
 
+// BackfillMarker is the reserved backfill segment marker (`yyyyMMdd.bfill.seg`).
+const BackfillMarker = "bfill"
+
+// DayMetricsExtension is the derived day metric inventory sidecar extension (`yyyyMMdd.metrics`).
+const DayMetricsExtension = ".metrics"
+
+// DatabaseMetricsFileName is the derived database-level metric metadata file name (`metrics.json`).
+const DatabaseMetricsFileName = "metrics.json"
+
 // Fixed structure sizes in bytes (format version 1).
 const (
 	SegmentHeaderSize       = 32

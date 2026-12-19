@@ -396,6 +396,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 # {
 #   "database": "plant_a",
 #   "directory": "rtdb-data/plant_a",
+#   "metricCount": 120,
 #   "fileCount": 42,
 #   "totalBytes": 1932735283,
 #   "breakdown": { "segmentBytes": 1800000000, "indexBytes": 120000000, "walBytes": 13273583, "otherBytes": 0 },
@@ -415,6 +416,13 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/pl
 
 数据库不存在返回 `404 E_DB_NOT_FOUND`；库名非法返回 `400 E_INVALID_POINT`。
 
+`metricCount` 是数据库的指标个数：所有现存日目录的指标名与本会话内存缓冲中指标名的并集，与
+`GET /api/v1/metrics/:db` 返回的指标数量一致。归档与保留策略已删除的日目录不计入，空库为 `0`。该值由段文件
+经两级派生元数据推导：日级侧车 `{yyyyMMdd}/{yyyyMMdd}.metrics`（契约见 `spec/format/day-metrics-v1.md`）
+与库级清单 `{database}/metrics.json`（契约见 `spec/format/database-metrics-v1.md`）。快速路径直接读库级清单的
+`metrics` 长度，叠加今天/活动日与写缓冲中的指标名；清单缺失、失效或日集合与磁盘不一致时按需重建并级联写回，
+活跃日（当天）不落盘。
+
 `days[].files[].modifiedAt` 是文件的修改时间（毫秒 epoch），控制台在文件弹窗里按本地时间
 `YYYY-MM-DD HH:mm:ss` 展示；据此可区分"早已封口的日目录"与"仍在追加的活跃段"。
 
@@ -431,7 +439,7 @@ curl -X PUT "http://127.0.0.1:6180/api/v1/retention/plant_a" \
 
 # 读回已保存的保留策略覆盖值（null = 沿用全局默认）
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/databases/plant_a
-# {"database":"plant_a","directory":"...","fileCount":42,"totalBytes":1932735283,"retentionDays":90,...}
+# {"database":"plant_a","directory":"...","metricCount":120,"fileCount":42,"totalBytes":1932735283,"retentionDays":90,...}
 
 # 在服务所在主机上触发整库备份
 curl -X POST "http://127.0.0.1:6180/api/v1/backup/plant_a" \
@@ -815,3 +823,5 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-15 | §5.1 数据库详情的按天明细新增 `days[].files[].modifiedAt`（文件最后修改时间，毫秒 epoch，Node / Go 双侧一致）；`spec/api/api-docs.json` 摘要同步 | DeepSeek-V4.1-Flash |
 | 2026-12-15 | §8 `GET /api/v1/status` 新增 `disk` 段（监控路径的容量、使用率与 `ok`/`warning`/`critical` 状态，不可测为 `null`），`/metrics` 新增 5 个 `rtdb_disk_*` 指标族；`spec/http/status.schema.json` 与打包 API 文档摘要同步 | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §4 查询原语统一校验口径（`db` 缺失/非法 `E_INVALID_POINT`、`metricName` 缺失/空 `E_BAD_METRIC_NAME`、未知库/指标 404）；§4.5 明确 i64 `linear` 取整为「四舍五入、半值远离零」（`-1.5` → `-2`）及 `timestamps`/`mode` 错误码；§8 `status.write` 新增 `backfilled` 并说明回补语义与 `rtdb_write_backfilled_total` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5.1 数据库详情新增 `metricCount`（所有现存日目录与内存缓冲的指标名去重计数，等于 `GET /api/v1/metrics/:db` 长度，由可重建的 `{yyyyMMdd}.metrics` 侧车支撑）；API 文档 / OpenAPI 摘要同步，侧车契约见 `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5.1 `metricCount` 说明改为两级派生元数据：库级 `{database}/metrics.json` 快速路径 + 今天/活动日与写缓冲叠加，失效时级联重建；库级契约见 `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |

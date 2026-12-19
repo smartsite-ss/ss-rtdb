@@ -10,6 +10,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -436,7 +437,7 @@ func (s *Server) handleDatabaseInfo(writer http.ResponseWriter, request *http.Re
 		writeError(writer, protocol.NewError("E_DB_NOT_FOUND", "Invalid database name %q", database))
 		return
 	}
-	payload, err := s.databaseDetail(database)
+	payload, err := s.databaseDetail(request.Context(), database)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -883,6 +884,7 @@ func parseDayNumber(text string) (uint32, bool) {
 type databaseDetailPayload struct {
 	Database      string             `json:"database"`
 	Directory     string             `json:"directory"`
+	MetricCount   int                `json:"metricCount"`
 	FileCount     int                `json:"fileCount"`
 	TotalBytes    int64              `json:"totalBytes"`
 	Breakdown     databaseBreakdown  `json:"breakdown"`
@@ -917,8 +919,12 @@ type databaseFileEntry struct {
 
 // databaseDetail measures one database directory through the shared core counter (no data-root lock;
 // safe while writing) and renders it in the cross-runtime wire shape.
-func (s *Server) databaseDetail(database string) (databaseDetailPayload, error) {
+func (s *Server) databaseDetail(ctx context.Context, database string) (databaseDetailPayload, error) {
 	report, err := retention.MeasureDatabaseSize(s.config.DataDir, database)
+	if err != nil {
+		return databaseDetailPayload{}, err
+	}
+	metricCount, err := s.engine.MetricCount(ctx, database)
 	if err != nil {
 		return databaseDetailPayload{}, err
 	}
@@ -941,10 +947,11 @@ func (s *Server) databaseDetail(database string) (databaseDetailPayload, error) 
 		})
 	}
 	return databaseDetailPayload{
-		Database:   report.Database,
-		Directory:  s.reportedDatabaseDirectory(report.Directory, database),
-		FileCount:  report.FileCount,
-		TotalBytes: report.TotalBytes,
+		Database:    report.Database,
+		Directory:   s.reportedDatabaseDirectory(report.Directory, database),
+		MetricCount: metricCount,
+		FileCount:   report.FileCount,
+		TotalBytes:  report.TotalBytes,
 		Breakdown: databaseBreakdown{
 			SegmentBytes: report.Breakdown.SegmentBytes,
 			IndexBytes:   report.Breakdown.IndexBytes,

@@ -18,6 +18,7 @@
  * | `restore <db> <dir>`          | offline local data root (`local.ts`)                  |
  * | `restore <db> --archive <date>` | offline local data root (`local.ts`), one archived day |
  * | `archive <db> [<date>]`       | offline local data root (`local.ts`)                  |
+ * | `metadata rebuild <db>`       | offline local data root (`local.ts`), `--from/--to`   |
  * | `user add|list|remove|passwd` | HTTP `/api/v1/admin/users` (scope = admin)            |
  * | `token issue|list|revoke`     | HTTP `/api/v1/admin/tokens` (scope = admin)           |
  *
@@ -42,6 +43,7 @@ import {
   listDatabaseArchives,
   measureDatabaseSize,
   readRetentionDays,
+  rebuildDatabaseMetricMetadata,
   repairDatabase,
   restoreDatabase,
   restoreDatabaseDayFromArchive,
@@ -90,6 +92,7 @@ export const COMMANDS: Readonly<Record<string, CommandHandler>> = {
   backup: backupCommand,
   restore: restoreCommand,
   archive: archiveCommand,
+  metadata: metadataCommand,
   retention: retentionCommand,
   metrics: metricsCommand,
   size: sizeCommand,
@@ -286,6 +289,41 @@ async function archiveCommand(environment: CliEnvironment): Promise<number> {
       ['archiveFilePath', summary.archiveFilePath],
       ['files', String(summary.entryCount)],
       ['totalBytes', formatBytes(summary.totalBytes)],
+    ],
+    summary,
+  );
+  return 0;
+}
+
+/* ---------- metadata (offline) ---------- */
+
+async function metadataCommand(environment: CliEnvironment): Promise<number> {
+  const subcommand = requirePositional(environment, 0, 'metadata subcommand');
+  if (subcommand !== 'rebuild') {
+    throw new UsageError(`unsupported metadata subcommand: ${subcommand} (expected rebuild)`);
+  }
+  const database = requirePositional(environment, 1, 'database');
+  const fromArgument = flagString(environment.parsed, 'from');
+  const toArgument = flagString(environment.parsed, 'to');
+  let startDay: number | null = null;
+  if (fromArgument !== undefined) {
+    startDay = parseDateFolderName(fromArgument);
+    if (startDay === null) throw new UsageError(`--from must use the yyyyMMdd form: ${fromArgument}`);
+  }
+  let endDay: number | null = null;
+  if (toArgument !== undefined) {
+    endDay = parseDateFolderName(toArgument);
+    if (endDay === null) throw new UsageError(`--to must use the yyyyMMdd form: ${toArgument}`);
+  }
+  const summary = await rebuildDatabaseMetricMetadata(environment.dataDir, database, startDay, endDay);
+  printRecord(
+    environment,
+    [
+      ['database', summary.database],
+      ['startDay', summary.startDay === null ? '(unbounded)' : String(summary.startDay)],
+      ['endDay', summary.endDay === null ? '(unbounded)' : String(summary.endDay)],
+      ['rebuiltDays', summary.rebuiltDays.length === 0 ? '(none)' : summary.rebuiltDays.join(', ')],
+      ['metricCount', String(summary.metricCount)],
     ],
     summary,
   );

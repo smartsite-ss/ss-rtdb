@@ -1,0 +1,461 @@
+// Copyright (c) 2025 Smart Site Team
+// SPDX-License-Identifier: Apache-2.0
+// https://smartsite.top/
+// Contact: zkxxa@qq.com, zcwebms@gmail.com
+
+package rtdbcore
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
+)
+
+// Engine-level coverage of the second-level derived metadata (`{database}/metrics.json`): metricCount
+// fast path / runtime overlay, forced range rebuilds, idempotency and immediate refresh after
+// retention and restore. Mirrors `__tests__/database-metrics.test.ts` on the Node side.
+
+func requireDatabaseMetricsRecord(t *testing.T, dataDir, database string) store.DatabaseMetricsFileRecord {
+	t.Helper()
+	record, ok := store.ReadValidDatabaseMetricsFile(filepath.Join(dataDir, database), database)
+	if !ok {
+		t.Fatalf("metrics.json for %s is missing or invalid", database)
+	}
+	return record
+}
+
+func requireDatabaseMetricsDays(t *testing.T, record store.DatabaseMetricsFileRecord, expected ...uint32) {
+	t.Helper()
+	if len(record.Days) != len(expected) {
+		t.Fatalf("record days = %v, want %v", record.Days, expected)
+	}
+	for index := range expected {
+		if record.Days[index].Day != expected[index] {
+			t.Fatalf("record days = %v, want %v", record.Days, expected)
+		}
+	}
+}
+
+func requireEngineMetricNames(t *testing.T, record store.DatabaseMetricsFileRecord, expected ...string) {
+	t.Helper()
+	if len(record.Metrics) != len(expected) {
+		t.Fatalf("record metrics = %v, want %v", record.Metrics, expected)
+	}
+	for index := range expected {
+		if record.Metrics[index] != expected[index] {
+			t.Fatalf("record metrics = %v, want %v", record.Metrics, expected)
+		}
+	}
+}
+
+func requireSidecarNames(t *testing.T, dataDir, database string, day uint32, expected ...string) bool {
+	t.Helper()
+	snapshot, err := store.LoadDayMetrics(store.DayMetricsLoadOptions{
+		DataDir: dataDir, Database: database, DateNumber: day, Persist: false,
+	})
+	if err != nil {
+		t.Fatalf("load day sidecar %d: %v", day, err)
+	}
+	requireEngineMetricNames(t, store.DatabaseMetricsFileRecord{Metrics: snapshot.Metrics}, expected...)
+	return snapshot.Rebuilt
+}
+
+func tamperEngineDaySidecar(t *testing.T, dataDir, database string, day uint32, metrics []string, fingerprint string) {
+	t.Helper()
+	path := filepath.Join(dataDir, database, fmt.Sprintf("%08d", day), format.FormatDayMetricsFileName(day))
+	items := ""
+	for index, metric := range metrics {
+		if index > 0 {
+			items += ","
+		}
+		items += fmt.Sprintf("%q", metric)
+	}
+	document := fmt.Sprintf(`{"version":%d,"day":%d,"fingerprint":%q,"metrics":[%s]}`,
+		store.DayMetricsVersion, day, fingerprint, items)
+	if err := os.WriteFile(path, []byte(document), 0o644); err != nil {
+		t.Fatalf("tamper day sidecar %d: %v", day, err)
+	}
+}
+
+func daySidecarFingerprint(t *testing.T, dataDir, database string, day uint32) string {
+	t.Helper()
+	snapshot, err := store.LoadDayMetrics(store.DayMetricsLoadOptions{
+		DataDir: dataDir, Database: database, DateNumber: day, Persist: false,
+	})
+	if err != nil {
+		t.Fatalf("load day sidecar %d: %v", day, err)
+	}
+	return snapshot.Fingerprint
+}
+
+func databaseMetricsBytes(t *testing.T, dataDir, database string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dataDir, database, format.DatabaseMetricsFileName))
+	if err != nil {
+		t.Fatalf("read metrics.json for %s: %v", database, err)
+	}
+	return string(raw)
+}
+
+func TestDatabaseMetricsFileCreatedByMetricCountAndExcludesToday(t *testing.T) {
+	dataDir := t.TempDir()
+	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	dayB := dayA + 24*time.Hour.Milliseconds()
+	dayANumber := format.DateNumberFromTimestamp(dayA)
+	dayBNumber := format.DateNumberFromTimestamp(dayB)
+	writeClosedDayMetrics(t, dataDir, "db", []types.WritePoint{
+		metricCountPoint("m.a", dayA),
+		metricCountPoint("m.b", dayA+1000),
+		metricCountPoint("m.b", dayB),
+		metricCountPoint("m.c", dayB+1000),
+	})
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	ctx := context.Background()
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 3 {
+		t.Fatalf("metric count = %d, err = %v, want 3", count, err)
+	}
+	record := requireDatabaseMetricsRecord(t, dataDir, "db")
+	requireDatabaseMetricsDays(t, record, dayANumber, dayBNumber)
+	requireEngineMetricNames(t, record, "m.a", "m.b", "m.c")
+	requireSidecarNames(t, dataDir, "db", dayANumber, "m.a", "m.b")
+	requireSidecarNames(t, dataDir, "db", dayBNumber, "m.b", "m.c")
+
+	todayTimestamp := time.Now().UnixMilli()
+	today := format.DateNumberFromTimestamp(todayTimestamp)
+	if _, err := engine.WriteBatch(ctx, "db", []types.WritePoint{metricCountPoint("m.today", todayTimestamp)}); err != nil {
+		t.Fatalf("write today: %v", err)
+	}
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 4 {
+		t.Fatalf("metric count after today's write = %d, err = %v, want 4", count, err)
+	}
+	afterToday := requireDatabaseMetricsRecord(t, dataDir, "db")
+	requireDatabaseMetricsDays(t, afterToday, dayANumber, dayBNumber)
+	requireEngineMetricNames(t, afterToday, "m.a", "m.b", "m.c")
+	todaySidecar := filepath.Join(dataDir, "db", fmt.Sprintf("%08d", today), format.FormatDayMetricsFileName(today))
+	if _, err := os.Stat(todaySidecar); !os.IsNotExist(err) {
+		t.Fatalf("today's sidecar must not be persisted: %v", err)
+	}
+}
+
+func TestMetricCountFastPathUsesDatabaseMetricsUntilInvalidated(t *testing.T) {
+	dataDir := t.TempDir()
+	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	dayANumber := format.DateNumberFromTimestamp(dayA)
+	writeClosedDayMetrics(t, dataDir, "db", []types.WritePoint{
+		metricCountPoint("m.a", dayA),
+		metricCountPoint("m.b", dayA+1000),
+	})
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	ctx := context.Background()
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 2 {
+		t.Fatalf("metric count = %d, err = %v, want 2", count, err)
+	}
+	fingerprint := daySidecarFingerprint(t, dataDir, "db", dayANumber)
+	tamperEngineDaySidecar(t, dataDir, "db", dayANumber, []string{"ghost.metric"}, fingerprint)
+
+	// A write to today invalidates the cache but not the verified metrics.json fast path.
+	if _, err := engine.WriteBatch(ctx, "db", []types.WritePoint{metricCountPoint("m.today", time.Now().UnixMilli())}); err != nil {
+		t.Fatalf("write today: %v", err)
+	}
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 3 {
+		t.Fatalf("fast-path metric count = %d, err = %v, want 3 (not the tampered sidecar's 1)", count, err)
+	}
+	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, dataDir, "db"), "m.a", "m.b")
+
+	// A forced range rebuild ignores the tampered sidecar and repairs both files.
+	rangeResult, err := engine.RebuildMetricMetadata(ctx, "db", rtdbcoreRebuildOptions(dayANumber, dayANumber))
+	if err != nil {
+		t.Fatalf("range rebuild: %v", err)
+	}
+	if rangeResult.Database != "db" || rangeResult.StartDay == nil || *rangeResult.StartDay != dayANumber ||
+		rangeResult.EndDay == nil || *rangeResult.EndDay != dayANumber {
+		t.Fatalf("range result = %+v", rangeResult)
+	}
+	if len(rangeResult.RebuiltDays) != 1 || rangeResult.RebuiltDays[0] != dayANumber || rangeResult.MetricCount != 3 {
+		t.Fatalf("range result = %+v, want rebuilt [day A] and count 3", rangeResult)
+	}
+	if rebuilt := requireSidecarNames(t, dataDir, "db", dayANumber, "m.a", "m.b"); rebuilt {
+		t.Fatal("repaired day sidecar still needs a rebuild")
+	}
+	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, dataDir, "db"), "m.a", "m.b")
+
+	fullResult, err := engine.RebuildMetricMetadata(ctx, "db", MetricMetadataRebuildOptions{})
+	if err != nil {
+		t.Fatalf("full rebuild: %v", err)
+	}
+	if fullResult.StartDay != nil || fullResult.EndDay != nil {
+		t.Fatalf("full rebuild bounds = %v / %v", fullResult.StartDay, fullResult.EndDay)
+	}
+	foundDayA := false
+	for _, day := range fullResult.RebuiltDays {
+		if day == dayANumber {
+			foundDayA = true
+		}
+	}
+	if !foundDayA || fullResult.MetricCount != 3 {
+		t.Fatalf("full rebuild result = %+v", fullResult)
+	}
+}
+
+func TestMetricCountFallsBackWhenDatabaseMetricsAreStale(t *testing.T) {
+	dataDir := t.TempDir()
+	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	dayB := dayA + 24*time.Hour.Milliseconds()
+	dayANumber := format.DateNumberFromTimestamp(dayA)
+	writeClosedDayMetrics(t, dataDir, "db", []types.WritePoint{
+		metricCountPoint("m.a", dayA),
+		metricCountPoint("m.b", dayB),
+	})
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	ctx := context.Background()
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 2 {
+		t.Fatalf("metric count = %d, err = %v, want 2", count, err)
+	}
+
+	// Removing a day directory makes the persisted day list stale; the next count cascades a refresh.
+	if err := os.RemoveAll(filepath.Join(dataDir, "db", fmt.Sprintf("%08d", format.DateNumberFromTimestamp(dayB)))); err != nil {
+		t.Fatalf("remove day B: %v", err)
+	}
+	today := time.Now().UnixMilli()
+	if _, err := engine.WriteBatch(ctx, "db", []types.WritePoint{metricCountPoint("m.today", today)}); err != nil {
+		t.Fatalf("write today: %v", err)
+	}
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 2 {
+		t.Fatalf("metric count after day removal = %d, err = %v, want 2 (m.a + m.today)", count, err)
+	}
+	record := requireDatabaseMetricsRecord(t, dataDir, "db")
+	requireDatabaseMetricsDays(t, record, dayANumber)
+	requireEngineMetricNames(t, record, "m.a")
+}
+
+func TestRebuildMetricMetadataRangeFallbackAndIdempotency(t *testing.T) {
+	dataDir := t.TempDir()
+	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	dayB := dayA + 24*time.Hour.Milliseconds()
+	dayC := dayA + 48*time.Hour.Milliseconds()
+	dayANumber := format.DateNumberFromTimestamp(dayA)
+	dayBNumber := format.DateNumberFromTimestamp(dayB)
+	dayCNumber := format.DateNumberFromTimestamp(dayC)
+	writeClosedDayMetrics(t, dataDir, "db", []types.WritePoint{
+		metricCountPoint("mex.a", dayA),
+		metricCountPoint("mex.b", dayB),
+		metricCountPoint("mex.c", dayC),
+	})
+
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	ctx := context.Background()
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 3 {
+		t.Fatalf("metric count = %d, err = %v, want 3", count, err)
+	}
+	fingerprintA := daySidecarFingerprint(t, dataDir, "db", dayANumber)
+	fingerprintB := daySidecarFingerprint(t, dataDir, "db", dayBNumber)
+	fingerprintC := daySidecarFingerprint(t, dataDir, "db", dayCNumber)
+
+	// Manual inconsistency: a valid-looking database record built from a tampered day B sidecar.
+	tamperEngineDaySidecar(t, dataDir, "db", dayBNumber, []string{"bogus.metric"}, fingerprintB)
+	tampered := store.BuildDatabaseMetricsRecord("db", []store.DatabaseMetricsDaySnapshot{
+		{Day: dayANumber, Fingerprint: fingerprintA, Metrics: []string{"mex.a"}},
+		{Day: dayBNumber, Fingerprint: fingerprintB, Metrics: []string{"bogus.metric"}},
+		{Day: dayCNumber, Fingerprint: fingerprintC, Metrics: []string{"mex.c"}},
+	})
+	if err := os.WriteFile(filepath.Join(dataDir, "db", format.DatabaseMetricsFileName),
+		store.EncodeDatabaseMetricsFile(tampered), 0o644); err != nil {
+		t.Fatalf("write tampered metrics.json: %v", err)
+	}
+
+	rangeB, err := engine.RebuildMetricMetadata(ctx, "db", rtdbcoreRebuildOptions(dayBNumber, dayBNumber))
+	if err != nil {
+		t.Fatalf("range rebuild B: %v", err)
+	}
+	if len(rangeB.RebuiltDays) != 1 || rangeB.RebuiltDays[0] != dayBNumber || rangeB.MetricCount != 3 {
+		t.Fatalf("range B result = %+v, want rebuilt [day B] and count 3", rangeB)
+	}
+	if rebuilt := requireSidecarNames(t, dataDir, "db", dayBNumber, "mex.b"); rebuilt {
+		t.Fatal("day B sidecar still needs a rebuild after the forced pass")
+	}
+	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, dataDir, "db"), "mex.a", "mex.b", "mex.c")
+
+	// An out-of-range invalid sidecar is rebuilt as a fallback and reported in rebuiltDays.
+	corruptSidecarPath := filepath.Join(dataDir, "db", fmt.Sprintf("%08d", dayCNumber), format.FormatDayMetricsFileName(dayCNumber))
+	if err := os.WriteFile(corruptSidecarPath, []byte("{not-json"), 0o644); err != nil {
+		t.Fatalf("corrupt day C sidecar: %v", err)
+	}
+	rangeA, err := engine.RebuildMetricMetadata(ctx, "db", rtdbcoreRebuildOptions(dayANumber, dayANumber))
+	if err != nil {
+		t.Fatalf("range rebuild A: %v", err)
+	}
+	if len(rangeA.RebuiltDays) != 2 || rangeA.RebuiltDays[0] != dayANumber || rangeA.RebuiltDays[1] != dayCNumber {
+		t.Fatalf("range A rebuilt days = %v, want [day A day C]", rangeA.RebuiltDays)
+	}
+	if rebuilt := requireSidecarNames(t, dataDir, "db", dayCNumber, "mex.c"); rebuilt {
+		t.Fatal("out-of-range day C sidecar was not repaired")
+	}
+
+	// A range without existing days rebuilds nothing and leaves the record byte-identical.
+	before := databaseMetricsBytes(t, dataDir, "db")
+	emptyRange, err := engine.RebuildMetricMetadata(ctx, "db", rtdbcoreRebuildOptions(20200101, 20200102))
+	if err != nil {
+		t.Fatalf("empty range rebuild: %v", err)
+	}
+	if len(emptyRange.RebuiltDays) != 0 || emptyRange.MetricCount != 3 {
+		t.Fatalf("empty range result = %+v", emptyRange)
+	}
+	if databaseMetricsBytes(t, dataDir, "db") != before {
+		t.Fatal("empty range rebuild changed metrics.json")
+	}
+
+	// A full rebuild forces all days; repeating it leaves the file byte-identical.
+	firstFull, err := engine.RebuildMetricMetadata(ctx, "db", MetricMetadataRebuildOptions{})
+	if err != nil {
+		t.Fatalf("full rebuild: %v", err)
+	}
+	if len(firstFull.RebuiltDays) != 3 || firstFull.RebuiltDays[0] != dayANumber ||
+		firstFull.RebuiltDays[1] != dayBNumber || firstFull.RebuiltDays[2] != dayCNumber ||
+		firstFull.MetricCount != 3 {
+		t.Fatalf("full rebuild result = %+v", firstFull)
+	}
+	afterFull := databaseMetricsBytes(t, dataDir, "db")
+	infoBefore, err := os.Stat(filepath.Join(dataDir, "db", format.DatabaseMetricsFileName))
+	if err != nil {
+		t.Fatalf("stat metrics.json: %v", err)
+	}
+	secondFull, err := engine.RebuildMetricMetadata(ctx, "db", MetricMetadataRebuildOptions{})
+	if err != nil {
+		t.Fatalf("second full rebuild: %v", err)
+	}
+	if secondFull.MetricCount != firstFull.MetricCount || len(secondFull.RebuiltDays) != len(firstFull.RebuiltDays) {
+		t.Fatalf("second full rebuild = %+v, first = %+v", secondFull, firstFull)
+	}
+	if databaseMetricsBytes(t, dataDir, "db") != afterFull {
+		t.Fatal("repeating a full rebuild changed metrics.json")
+	}
+	infoAfter, err := os.Stat(filepath.Join(dataDir, "db", format.DatabaseMetricsFileName))
+	if err != nil || !infoBefore.ModTime().Equal(infoAfter.ModTime()) {
+		t.Fatalf("idempotent rebuild rewrote metrics.json: %v", err)
+	}
+}
+
+func TestRebuildMetricMetadataRejectsInvalidDays(t *testing.T) {
+	dataDir := t.TempDir()
+	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	writeClosedDayMetrics(t, dataDir, "db", []types.WritePoint{metricCountPoint("m.a", dayA)})
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(context.Background()) }()
+	ctx := context.Background()
+
+	invalidDay := uint32(20260230)
+	invalidEnd := uint32(20261301)
+	start := uint32(20200112)
+	end := uint32(20200110)
+	cases := []struct {
+		label   string
+		options MetricMetadataRebuildOptions
+	}{
+		{"invalid start", MetricMetadataRebuildOptions{StartDay: &invalidDay}},
+		{"invalid end", MetricMetadataRebuildOptions{EndDay: &invalidEnd}},
+		{"inverted range", MetricMetadataRebuildOptions{StartDay: &start, EndDay: &end}},
+	}
+	for _, testCase := range cases {
+		_, err := engine.RebuildMetricMetadata(ctx, "db", testCase.options)
+		code, ok := rtdberrors.CodeOf(err)
+		if !ok || code != rtdberrors.CodeInvalidRange {
+			t.Fatalf("%s: error = %v, want %s", testCase.label, err, rtdberrors.CodeInvalidRange)
+		}
+	}
+	if count, err := engine.MetricCount(ctx, "db"); err != nil || count != 1 {
+		t.Fatalf("metric count after rejected rebuilds = %d, err = %v", count, err)
+	}
+}
+
+func TestDatabaseMetricsRefreshOnRetentionAndRestore(t *testing.T) {
+	now := time.Now()
+	expired := time.Date(now.Year(), now.Month(), now.Day()-30, 10, 0, 0, 0, time.Local).UnixMilli()
+	kept := time.Date(now.Year(), now.Month(), now.Day()-1, 10, 0, 0, 0, time.Local).UnixMilli()
+	expiredNumber := format.DateNumberFromTimestamp(expired)
+	keptNumber := format.DateNumberFromTimestamp(kept)
+
+	retentionDir := t.TempDir()
+	writeClosedDayMetrics(t, retentionDir, "db", []types.WritePoint{
+		metricCountPoint("old.only", expired),
+		metricCountPoint("recent.metric", kept),
+	})
+	options := DefaultOptions(retentionDir)
+	options.RetentionDays = 7
+	retentionEngine := openEngine(t, options)
+	func() {
+		defer func() { _ = retentionEngine.Close(context.Background()) }()
+		ctx := context.Background()
+		if count, err := retentionEngine.MetricCount(ctx, "db"); err != nil || count != 2 {
+			t.Fatalf("retention metric count before = %d, err = %v", count, err)
+		}
+		requireDatabaseMetricsDays(t, requireDatabaseMetricsRecord(t, retentionDir, "db"), expiredNumber, keptNumber)
+		results, err := retentionEngine.RunRetention(ctx)
+		if err != nil {
+			t.Fatalf("run retention: %v", err)
+		}
+		if len(results) != 1 || len(results[0].DeletedDateNumbers) != 1 || results[0].DeletedDateNumbers[0] != expiredNumber {
+			t.Fatalf("retention results = %+v", results)
+		}
+		record := requireDatabaseMetricsRecord(t, retentionDir, "db")
+		requireDatabaseMetricsDays(t, record, keptNumber)
+		requireEngineMetricNames(t, record, "recent.metric")
+	}()
+
+	sourceDir := t.TempDir()
+	dayA := time.Date(2020, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	dayANumber := format.DateNumberFromTimestamp(dayA)
+	writeClosedDayMetrics(t, sourceDir, "db", []types.WritePoint{
+		metricCountPoint("restored.a", dayA),
+		metricCountPoint("restored.b", dayA+1000),
+	})
+	backupRoot := filepath.Join(t.TempDir(), "backup")
+	source := openEngine(t, DefaultOptions(sourceDir))
+	if _, err := source.MetricCount(context.Background(), "db"); err != nil {
+		t.Fatalf("source metric count: %v", err)
+	}
+	if _, err := source.Backup(context.Background(), "db", backupRoot, BackupOptions{}); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	if err := source.Close(context.Background()); err != nil {
+		t.Fatalf("close source: %v", err)
+	}
+
+	targetDir := t.TempDir()
+	writeClosedDayMetrics(t, targetDir, "db", []types.WritePoint{metricCountPoint("before.metric", dayA)})
+	target := openEngine(t, DefaultOptions(targetDir))
+	defer func() { _ = target.Close(context.Background()) }()
+	ctx := context.Background()
+	if count, err := target.MetricCount(ctx, "db"); err != nil || count != 1 {
+		t.Fatalf("target metric count before restore = %d, err = %v", count, err)
+	}
+	requireEngineMetricNames(t, requireDatabaseMetricsRecord(t, targetDir, "db"), "before.metric")
+	if _, err := target.Restore(ctx, backupRoot, "db"); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	record := requireDatabaseMetricsRecord(t, targetDir, "db")
+	requireDatabaseMetricsDays(t, record, dayANumber)
+	requireEngineMetricNames(t, record, "restored.a", "restored.b")
+	if count, err := target.MetricCount(ctx, "db"); err != nil || count != 2 {
+		t.Fatalf("target metric count after restore = %d, err = %v", count, err)
+	}
+}
+
+// rtdbcoreRebuildOptions builds inclusive bounds for the engine API.
+func rtdbcoreRebuildOptions(startDay, endDay uint32) MetricMetadataRebuildOptions {
+	return MetricMetadataRebuildOptions{StartDay: &startDay, EndDay: &endDay}
+}

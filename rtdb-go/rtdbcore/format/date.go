@@ -39,3 +39,13 @@ func NextDayTimestampFromDateNumber(dateNumber uint32) (int64, error) {
 func formatDateNumber(dateNumber uint32) string {
 	return fmt.Sprintf("%08d", dateNumber)
 }
+
+// FormatDayMetricsFileName returns the day metric inventory sidecar name `yyyyMMdd.metrics`.
+func FormatDayMetricsFileName(dateNumber uint32) string {
+	return formatDateNumber(dateNumber) + DayMetricsExtension
+}
+
+// FormatBackfillSegmentFileName returns the reserved backfill segment name `yyyyMMdd.bfill.seg`.
+func FormatBackfillSegmentFileName(dateNumber uint32) string {
+	return fmt.Sprintf("%08d.%s.seg", dateNumber, BackfillMarker)
+}

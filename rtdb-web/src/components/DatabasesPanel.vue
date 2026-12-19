@@ -10,8 +10,9 @@
  * Database inventory: a name filter plus two categories of information.
  *
  *   1. location / size / status of every database — `GET /api/v1/databases` lists the names, then
- *      `GET /api/v1/databases/{db}` supplies the directory, the on-disk footprint (with the segment /
- *      index / WAL split and the per-day detail) and the database-level retention override;
+ *      `GET /api/v1/databases/{db}` supplies the directory, the distinct metric (tag) count, the on-disk
+ *      footprint (with the segment / index / WAL split and the per-day detail) and the database-level
+ *      retention override;
  *   2. a filter result table — the search box narrows the inventory by database name, and the matching
  *      rows are the result display.
  *
@@ -22,7 +23,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { RtdbAdminApiClient, RtdbDatabaseDaySize, RtdbDatabaseReport } from '../api';
 import { describeError, useAsyncAction } from '../async';
-import { formatBytes, formatDateTime } from '../format';
+import { formatBytes, formatDateTime, formatMetricCount } from '../format';
 import { t } from '../i18n';
 
 const props = defineProps<{ client: RtdbAdminApiClient }>();
@@ -185,6 +186,7 @@ watch(
               <th>{{ t('databases.column.database') }}</th>
               <th>{{ t('databases.column.location') }}</th>
               <th>{{ t('databases.column.size') }}</th>
+              <th>{{ t('databases.column.metricCount') }}</th>
               <th>{{ t('databases.column.status') }}</th>
               <th>{{ t('databases.column.retention') }}</th>
               <th />
@@ -206,6 +208,12 @@ watch(
                     <div class="toolbar-note">
                       {{ t('databases.sizeFiles', { files: row.report.fileCount }) }}
                     </div>
+                  </template>
+                  <span v-else>—</span>
+                </td>
+                <td class="mono">
+                  <template v-if="row.report !== null">
+                    {{ formatMetricCount(row.report.metricCount) }}
                   </template>
                   <span v-else>—</span>
                 </td>
@@ -248,7 +256,7 @@ watch(
                 </td>
               </tr>
               <tr v-if="row.report !== null && expanded[row.database] === true" class="detail-row">
-                <td colspan="6">
+                <td colspan="7">
                   <div class="toolbar-note">{{ breakdownText(row.report) }}</div>
                   <div class="toolbar-note">{{ t('databases.filesHint') }}</div>
                   <div v-if="row.report.days.length > 0" class="table-wrap">

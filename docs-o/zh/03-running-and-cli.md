@@ -132,6 +132,7 @@ rtdbctl <命令> [参数] [选项]
 | `retention <db> [days]` | HTTP `PUT` / 本地读取 | 打印（不传 `days`）或设置保留策略 |
 | `size <db> [--by-day]` | 离线 | 某库的磁盘占用 |
 | `repair <db> [<yyyyMMdd>]` | 离线 | 重建索引、截断损坏的块尾 |
+| `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 离线 | 重建日级与库级指标清单（派生缓存） |
 | `restore <db> <dir>` | 离线 | 从 `<dir>/<db>` 恢复某库 |
 | `restore <db> --archive <yyyyMMdd>` | 离线 | 恢复某个已归档日 |
 | `archive <db> [<yyyyMMdd>]` | 离线 | 归档某日（不传日期 = 列出归档） |
@@ -313,6 +314,19 @@ rtdbctl token revoke 7f3c9a1e...
 所属用户的角色（用户不存在时为 `write`），省略 `--ttl` 表示永不过期。`token list` 会显示状态列：
 `active` / `revoked` / `expired`。
 
+### 2.14 `metadata rebuild`
+
+```bash
+rtdbctl metadata rebuild plant_a
+rtdbctl metadata rebuild plant_a --from 20261201 --to 20261219
+```
+
+离线重建派生指标清单：日级 `{yyyyMMdd}/{yyyyMMdd}.metrics` 侧车与库级 `{database}/metrics.json` 并集。
+`--from` / `--to`（`yyyyMMdd`，含首末）范围内的日强制从段文件重建，范围外的日仅在侧车失效时重建；
+当天与活跃段所在日不落盘但仍计入结果。与 `repair` 一样必须在服务停止后执行。`--json` 输出
+`database`、`startDay` / `endDay`（数值或 `null`）、`rebuiltDays`（升序）与 `metricCount`。格式契约见
+`spec/format/day-metrics-v1.md` 与 `spec/format/database-metrics-v1.md`，运维背景见 08 §1。
+
 ### 使用私有部署配置上传发布包
 
 `bin\upload-rtdb.bat` 构建发布包并通过 SCP 上传 zip 与 `.sha256`。除命令行参数与 `RTDB_DEPLOY_*`
@@ -389,3 +403,4 @@ systemctl start ss-rtdb
 | 2026-12-14 | §2 新增 `--restart` 两种模式：默认走内置安装器 `bin/lib/remote-install.sh`（停服→换 release→同步控制台→切软链→启动→版本校验，失败回滚，同名 tag 覆盖安装），设置 `RTDB_DEPLOY_RESTART_CMD` 时改用自定义命令；新增 `--install-root` / `RTDB_DEPLOY_INSTALL_ROOT` | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §2.4 `status` 输出新增 `write.backfilled` 与 `disk.*` 行并说明口径；Go `rtdbctl status` 文本输出补齐 `cpu.*` / `memory.*` / `segments.openFiles` / `cache.blocks`，与 Node 输出字段及顺序一致 | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §2 `--restart` 内置安装器：版本校验等待默认值由 30 秒改为 180 秒（`RTDB_WAIT` 可调，覆盖大库启动 30–60 秒场景）；回滚前先停止仍在启动的新实例再切回旧 release，避免旧软链下残留新进程 | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §2 命令表与新增 §2.14 登记离线子命令 `metadata rebuild <db> [--from/--to]`（日级 + 库级指标清单、`--json` 载荷、须停服执行）；修正 08 §1 对该小节的交叉引用 | Tencent Hunyuan Hy |

@@ -51,6 +51,24 @@
       "kind": "lock-json",
       "fixture": "spec/fixtures/files/lock.json",
       "runtimes": ["node", "go"]
+    },
+    {
+      "id": "FMT-DAYMETRICS-01",
+      "area": "format",
+      "title": "Day metric inventory: {yyyyMMdd}.metrics sidecar validates by fingerprint, reads metrics in UTF-8 byte order and rebuilds to identical bytes",
+      "contract": "spec/format/day-metrics-v1.md",
+      "kind": "day-metrics-decode",
+      "fixture": "spec/fixtures/files/day-metrics.json",
+      "runtimes": ["node", "go"]
+    },
+    {
+      "id": "FMT-DBMETRICS-01",
+      "area": "format",
+      "title": "Database-level metric metadata: {database}/metrics.json validates by day fingerprint, aggregates day inventories in UTF-8 byte order and rebuilds to identical bytes",
+      "contract": "spec/format/database-metrics-v1.md",
+      "kind": "database-metrics-decode",
+      "fixture": "spec/fixtures/files/database-metrics.json",
+      "runtimes": ["node", "go"]
     }
   ]
 }

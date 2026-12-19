@@ -80,6 +80,15 @@ type ArchivedDaySummary struct {
 	TotalBytes      int64  `json:"totalBytes"`
 }
 
+// MetricMetadataRebuildSummary is the `metadata rebuild` payload (fields match the Node CLI).
+type MetricMetadataRebuildSummary struct {
+	Database    string   `json:"database"`
+	StartDay    *uint32  `json:"startDay"`
+	EndDay      *uint32  `json:"endDay"`
+	RebuiltDays []uint32 `json:"rebuiltDays"`
+	MetricCount int      `json:"metricCount"`
+}
+
 // archiveDirectoryPath returns `{dataDir}/archive`.
 func archiveDirectoryPath(dataDir string) string {
 	return filepath.Join(dataDir, retention.ArchiveDirectoryName)
@@ -174,6 +183,38 @@ func RestoreDatabase(ctx context.Context, dataDir string, database string, backu
 		TotalBytes:      result.TotalBytes,
 		Mode:            result.Mode,
 		Days:            result.Days,
+	}, nil
+}
+
+// RebuildDatabaseMetricMetadata rebuilds the derived metric metadata of one database offline (day
+// sidecars + metrics.json), optionally limited to an inclusive day range. Opens the engine for the
+// duration, which acquires the data root lock and reruns that database's startup recovery.
+func RebuildDatabaseMetricMetadata(ctx context.Context, dataDir string, database string, startDay *uint32, endDay *uint32) (MetricMetadataRebuildSummary, error) {
+	if err := requireDatabaseDirectory(dataDir, database); err != nil {
+		return MetricMetadataRebuildSummary{}, err
+	}
+	engine, err := rtdbcore.Open(ctx, rtdbcore.DefaultOptions(dataDir))
+	if err != nil {
+		return MetricMetadataRebuildSummary{}, err
+	}
+	defer func() { _ = engine.Close(ctx) }()
+	result, err := engine.RebuildMetricMetadata(ctx, database, rtdbcore.MetricMetadataRebuildOptions{
+		StartDay: startDay,
+		EndDay:   endDay,
+	})
+	if err != nil {
+		return MetricMetadataRebuildSummary{}, err
+	}
+	rebuiltDays := result.RebuiltDays
+	if rebuiltDays == nil {
+		rebuiltDays = make([]uint32, 0)
+	}
+	return MetricMetadataRebuildSummary{
+		Database:    result.Database,
+		StartDay:    result.StartDay,
+		EndDay:      result.EndDay,
+		RebuiltDays: rebuiltDays,
+		MetricCount: result.MetricCount,
 	}, nil
 }
 

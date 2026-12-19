@@ -161,6 +161,7 @@ export const fr: Record<MessageKey, string> = {
   'databases.column.database': 'Base de données',
   'databases.column.location': 'Emplacement',
   'databases.column.size': 'Taille',
+  'databases.column.metricCount': 'Nombre de tags',
   'databases.column.status': 'État',
   'databases.column.retention': 'Jours de rétention (écriture seule)',
   'databases.column.day': 'Jour',

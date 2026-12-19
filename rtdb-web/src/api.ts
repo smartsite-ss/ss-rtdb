@@ -260,6 +260,8 @@ export interface RtdbDatabaseReport {
   database: string;
   /** Absolute database directory on the server */
   directory: string;
+  /** Distinct metric (tag) count; absent on servers older than the metric metadata feature */
+  metricCount?: number;
   fileCount: number;
   totalBytes: number;
   breakdown: RtdbDatabaseSizeBreakdown;

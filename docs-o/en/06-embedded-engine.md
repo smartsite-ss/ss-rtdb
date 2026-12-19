@@ -142,6 +142,8 @@ returns i64; an empty `timestamps` array or more than 10 000 entries throws `E_I
 await rtdb.listDatabases();                  // string[]
 await rtdb.listMetrics('plant_a');           // MetricSummary[] — { metricName, firstTs, lastTs, valueType }
 await rtdb.hasMetric('plant_a', 'm.kwh');    // boolean — existence only (cached per-segment name set); far cheaper than listMetrics
+await rtdb.metricCount('plant_a');           // number — distinct metric names across all existing day directories plus buffered metrics
+await rtdb.rebuildMetricMetadata('plant_a', { startDay: 20261001, endDay: 20261017 }); // repair manual two-level metadata drift
 await rtdb.setRetention('plant_a', 90);      // persists {dataDir}/plant_a/retention.json
 await rtdb.runRetention();                   // sweep now (also runs on a timer)
 await rtdb.backup('plant_a', '/mnt/backups/2026-10-17');
@@ -151,6 +153,23 @@ const stats = await rtdb.stats();            // runtime metrics (see §7)
 
 `setRetention` writes a per-database override that survives restarts; when absent, the global
 `retentionDays` applies.
+
+`metricCount(database)` returns the number of distinct metric names in the database (the union of all
+existing day directories plus metrics buffered in memory; Go: `Engine.MetricCount(ctx, database)`),
+excluding archived and retention-deleted days and returning `0` for an empty database. It is backed by
+two levels of derived metadata: per-day `{yyyyMMdd}.metrics` sidecars and the database-level
+`{database}/metrics.json` (see `spec/format/day-metrics-v1.md` and
+`spec/format/database-metrics-v1.md`). The fast path reads the database file and overlays today's / the
+active day's names plus buffered metrics; invalidation triggers a cascaded rebuild. This is also the value
+reported as `metricCount` by the HTTP database detail endpoint.
+
+`rebuildMetricMetadata(database, { startDay?, endDay? })` (Go: `Engine.RebuildMetricMetadata(ctx, database,
+MetricMetadataRebuildOptions{StartDay, EndDay})`) repairs two-level metadata drift caused by manually adding
+or removing day directories or editing a sidecar. Every existing day in the range is force-rebuilt from
+segments (today and the active day are never persisted); missing or invalid sidecars outside the range are
+rebuilt as a fallback; the database file is then written atomically and engine caches are cleared. It returns
+`{ database, startDay, endDay, rebuiltDays, metricCount }`; an invalid day or `startDay > endDay` throws
+`E_INVALID_RANGE`. See `spec/format/database-metrics-v1.md` §6.3.
 
 ---
 
@@ -274,3 +293,5 @@ main()
 | 2026-10-18 | §7 `stats()` gains the `cpu` / `memory` groups (process CPU and memory usage) | DeepSeek-V4.1-Flash |
 | 2026-10-18 | Quality flags wired in: §2 gains `qualityStore` / `qualityOnReject` (with the per-database `quality.json` override); §3 describes the u8 `quality` bit field; §4 documents `queryAt` quality propagation; §7 `stats().write` gains `qualityDropped` | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §4 adds the `queryAt` i64 rounding rule (half away from zero) and the `timestamps` cap error code; §7 `stats().write` gains `backfilledPoints` with its semantics | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5 adds `metricCount(database)` (Go `Engine.MetricCount`): distinct metric names across existing day directories plus buffered metrics, backed by rebuildable per-day `.metrics` sidecars | DeepSeek-V4.1-Flash |
+| 2026-12-19 | §5 adds the `rebuildMetricMetadata` (Go `Engine.RebuildMetricMetadata`) range-rebuild API and the two-level metadata description; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
