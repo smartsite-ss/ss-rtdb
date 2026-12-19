@@ -52,21 +52,120 @@ type MetricMetadataRebuildResult struct {
 	MetricCount int      `json:"metricCount"`
 }
 
+// ListMetricMetadata returns the per-metric metadata stored in metrics.json with value types
+// refreshed from segment summaries / the write buffer. It mirrors Node's Engine.listMetricMetadata.
+func (e *Engine) ListMetricMetadata(ctx context.Context, database string) ([]store.DatabaseMetricInfo, error) {
+	summaries, err := e.ListMetrics(ctx, database)
+	if err != nil {
+		return nil, err
+	}
+	valueTypes := make(map[string]int, len(summaries))
+	for _, summary := range summaries {
+		valueTypes[summary.Metric] = int(summary.ValueType)
+	}
+	previous := []store.DatabaseMetricInfo(nil)
+	if existing, ok := store.ReadValidDatabaseMetricsFile(filepath.Join(e.dataDir, database), database); ok {
+		previous = existing.MetricInfo
+	}
+	prior := make(map[string]store.DatabaseMetricInfo, len(previous))
+	for _, entry := range previous {
+		prior[entry.Name] = entry
+	}
+	updated := make([]store.DatabaseMetricInfo, 0, len(summaries))
+	for _, summary := range summaries {
+		entry := store.DatabaseMetricInfo{
+			Name: summary.Metric, ValueType: int(summary.ValueType), Tags: map[string]string{},
+		}
+		if old, ok := prior[summary.Metric]; ok {
+			entry.Label, entry.Unit = old.Label, old.Unit
+			for key, value := range old.Tags {
+				entry.Tags[key] = value
+			}
+		}
+		updated = append(updated, entry)
+	}
+	refresh, err := e.refreshMetricMetadataForDatabase(database, nil, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if refresh.Persisted {
+		e.metricMetadataVerified[database] = true
+	}
+	delete(e.metricCounts, database)
+	// Re-encode with the refreshed value types and preserved display data.
+	record := store.BuildDatabaseMetricsRecord(database, daySnapshotsForInfo(e, database), updated, valueTypes)
+	if refresh.Persisted && (len(record.Days) > 0 || len(updated) > 0) {
+		store.WriteDatabaseMetricsFile(filepath.Join(e.dataDir, database, format.DatabaseMetricsFileName), record)
+	}
+	return record.MetricInfo, nil
+}
+
+// UpdateMetricMetadata merges operator-supplied display metadata (label / unit / tags) into
+// metrics.json. Value types are always probed by the engine and cannot be overwritten by callers.
+func (e *Engine) UpdateMetricMetadata(
+	ctx context.Context,
+	database string,
+	updates []store.DatabaseMetricInfo,
+) ([]store.DatabaseMetricInfo, error) {
+	current, err := e.ListMetricMetadata(ctx, database)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]struct{}, len(current))
+	for _, entry := range current {
+		known[entry.Name] = struct{}{}
+	}
+	for _, update := range updates {
+		if _, ok := known[update.Name]; !ok {
+			return nil, rtdberrors.New(rtdberrors.CodeMetricNotFound, "engine: metric does not exist: %s", update.Name)
+		}
+	}
+	byName := make(map[string]store.DatabaseMetricInfo, len(current))
+	for _, entry := range current {
+		byName[entry.Name] = entry
+	}
+	for _, update := range updates {
+		entry := byName[update.Name]
+		entry.Label, entry.Unit = update.Label, update.Unit
+		entry.Tags = make(map[string]string, len(update.Tags))
+		for key, value := range update.Tags {
+			entry.Tags[key] = value
+		}
+		byName[update.Name] = entry
+	}
+	valueTypes := make(map[string]int, len(current))
+	for _, entry := range current {
+		valueTypes[entry.Name] = entry.ValueType
+	}
+	record := store.BuildDatabaseMetricsRecord(database, daySnapshotsForInfo(e, database), current, valueTypes)
+	store.WriteDatabaseMetricsFile(filepath.Join(e.dataDir, database, format.DatabaseMetricsFileName), record)
+	delete(e.metricCounts, database)
+	e.metricMetadataVerified[database] = true
+	return record.MetricInfo, nil
+}
+
+func daySnapshotsForInfo(e *Engine, database string) []store.DatabaseMetricsDaySnapshot {
+	days, err := store.ListDayDirectories(e.dataDir, database)
+	if err != nil {
+		return nil
+	}
+	snapshots := make([]store.DatabaseMetricsDaySnapshot, 0, len(days))
+	for _, day := range days {
+		loaded, err := store.LoadDayMetrics(store.DayMetricsLoadOptions{
+			DataDir: e.dataDir, Database: database, DateNumber: day, Persist: false,
+		})
+		if err != nil || len(loaded.Metrics) == 0 {
+			continue
+		}
+		snapshots = append(snapshots, store.DatabaseMetricsDaySnapshot{
+			Day: day, Fingerprint: loaded.Fingerprint, Metrics: loaded.Metrics,
+		})
+	}
+	return snapshots
+}
+
 // MetricCount returns the distinct metric (tag) count of a database: the union stored in
-// `{database}/metrics.json` (aggregated from every persisted day sidecar) plus the runtime overlay
-// for today's day and the active segment's day and metrics still held in the write buffer. Archived
-// and retention-deleted day directories are absent and therefore excluded. The result equals
-// ListMetrics(database)'s length.
-//
-// Fast path: validate metrics.json (structure / version / sort order / database fingerprint) and
-// compare its day set with the existing non-empty, non-active/non-today day directories; the union is
-// used directly without reading day sidecars. Missing / invalid / stale metadata, or a database not
-// yet verified in this session, triggers a rebuild from the day sidecars (invalid days rebuilt from
-// segments) that cascades the day files into metrics.json in the same operation.
-//
-// The disk scan runs without holding writeMu so a cold rebuild never blocks writers; new metric
-// names, day-directory changes, committed blocks, today/active-day changes and metadata invalidations
-// during the scan trigger a retry under a dedicated serialization mutex (metricCountScanMu).
+// `{database}/metrics.json` plus the runtime overlay of open days and the write buffer.
 func (e *Engine) MetricCount(ctx context.Context, database string) (int, error) {
 	if err := e.ready(ctx); err != nil {
 		return 0, err

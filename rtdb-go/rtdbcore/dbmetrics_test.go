@@ -324,7 +324,7 @@ func TestRebuildMetricMetadataRangeFallbackAndIdempotency(t *testing.T) {
 		{Day: dayANumber, Fingerprint: fingerprintA, Metrics: []string{"mex.a"}},
 		{Day: dayBNumber, Fingerprint: fingerprintB, Metrics: []string{"bogus.metric"}},
 		{Day: dayCNumber, Fingerprint: fingerprintC, Metrics: []string{"mex.c"}},
-	})
+	}, nil, nil)
 	if err := os.WriteFile(filepath.Join(dataDir, "db", format.DatabaseMetricsFileName),
 		store.EncodeDatabaseMetricsFile(tampered), 0o644); err != nil {
 		t.Fatalf("write tampered metrics.json: %v", err)

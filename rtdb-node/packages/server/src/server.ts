@@ -488,8 +488,26 @@ export class RtdbServer {
       return;
     }
     if (pathname.startsWith(METRICS_PREFIX)) {
+      const remainder = safeDecode(pathname.slice(METRICS_PREFIX.length));
+      const metadataMarkerIndex = remainder.indexOf('/metadata');
+      if (metadataMarkerIndex === remainder.length - '/metadata'.length && metadataMarkerIndex > 0) {
+        const database = requireDatabaseName(remainder.slice(0, metadataMarkerIndex));
+        if (method === 'GET') {
+          this.requireAuth(request, 'query', database);
+          this.sendJson(response, 200, { metrics: this.engine.listMetricMetadata(database) });
+          return;
+        }
+        if (method === 'PUT') {
+          this.requireAuth(request, 'write', database);
+          const body = this.parseJsonBody(await this.readRequestBody(request), 'metric metadata');
+          const updates = readMetricMetadataUpdates(requireJsonObject(body, 'metric metadata'));
+          this.sendJson(response, 200, { metrics: this.engine.updateMetricMetadata(database, updates) });
+          return;
+        }
+        throw methodNotAllowed('GET, PUT');
+      }
       if (method !== 'GET') throw methodNotAllowed('GET');
-      await this.handleMetrics(request, response, requireDatabaseName(safeDecode(pathname.slice(METRICS_PREFIX.length))));
+      await this.handleMetrics(request, response, requireDatabaseName(remainder));
       return;
     }
     if (pathname.startsWith(RETENTION_PREFIX)) {
@@ -1346,6 +1364,44 @@ function requireDatabaseName(value: string | null): string {
 
 function readOptionalString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
+}
+
+/** Parse the `{metrics:[{name,label?,unit?,tags?}]}` body of a metric-metadata update */
+function readMetricMetadataUpdates(body: Record<string, unknown>): Array<{
+  name: string; label?: string; unit?: string; tags?: Record<string, string>;
+}> {
+  const raw = body.metrics;
+  if (!Array.isArray(raw)) throw new RtdbError(ERROR_CODE.InvalidPoint, 'metrics must be an array');
+  return raw.map((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new RtdbError(ERROR_CODE.InvalidPoint, 'Each metric metadata entry must be an object');
+    }
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.name !== 'string' || entry.name.length === 0) {
+      throw new RtdbError(ERROR_CODE.InvalidPoint, 'Metric metadata name must be a non-empty string');
+    }
+    const update: { name: string; label?: string; unit?: string; tags?: Record<string, string> } = { name: entry.name };
+    if (entry.label !== undefined) {
+      if (typeof entry.label !== 'string') throw new RtdbError(ERROR_CODE.InvalidPoint, 'label must be a string');
+      update.label = entry.label;
+    }
+    if (entry.unit !== undefined) {
+      if (typeof entry.unit !== 'string') throw new RtdbError(ERROR_CODE.InvalidPoint, 'unit must be a string');
+      update.unit = entry.unit;
+    }
+    if (entry.tags !== undefined) {
+      if (typeof entry.tags !== 'object' || entry.tags === null || Array.isArray(entry.tags)) {
+        throw new RtdbError(ERROR_CODE.InvalidPoint, 'tags must be an object');
+      }
+      const tags: Record<string, string> = {};
+      for (const [key, value] of Object.entries(entry.tags)) {
+        if (typeof value !== 'string') throw new RtdbError(ERROR_CODE.InvalidPoint, 'tag values must be strings');
+        tags[key] = value;
+      }
+      update.tags = tags;
+    }
+    return update;
+  });
 }
 
 /** Bearer credential of a request; `null` when the header is absent or uses another scheme */

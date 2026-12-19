@@ -885,7 +885,7 @@ function writeDatabaseMetricsFixture(): void {
       record,
       'database metrics fixture read',
     );
-    assertEqual(computeDatabaseMetricsFingerprint(record.days), record.fingerprint, 'database fingerprint');
+    assertEqual(computeDatabaseMetricsFingerprint(record.days, record.metricInfo), record.fingerprint, 'database fingerprint');
 
     rmSync(metricsPath);
     const fromSidecars = refreshDatabaseMetrics({ store, reader, database: DATABASE, excludedDays: new Set() });

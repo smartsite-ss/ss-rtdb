@@ -70,7 +70,7 @@ import {
   readValidDatabaseMetricsFile,
   refreshDatabaseMetrics,
 } from './database-metrics.ts';
-import type { DatabaseMetricsRefreshResult } from './database-metrics.ts';
+import type { DatabaseMetricInfo, DatabaseMetricsRefreshResult } from './database-metrics.ts';
 import { BufferPool } from './pool.ts';
 import { recoverDataRoot } from './recovery.ts';
 import type { DatabaseRecoveryReport } from './recovery.ts';
@@ -1053,6 +1053,80 @@ export class RtdbEngine {
   async listMetrics(database: string): Promise<MetricSummary[]> {
     this.requireOpen();
     return this.listMetricsSync(database);
+  }
+
+  /**
+   * Per-metric metadata stored in `{database}/metrics.json`: name, probed value type, display label,
+   * unit and custom tags. Value types are refreshed from segments / the write buffer on every call.
+   */
+  listMetricMetadata(database: string): DatabaseMetricInfo[] {
+    this.requireOpen();
+    const summaries = this.listMetricsSync(database);
+    const valueTypes = new Map<string, number | null>(
+      summaries.map((summary) => [summary.metricName, summary.valueType]),
+    );
+    const directory = this.store.databaseDirectoryPath(database);
+    const previous = readValidDatabaseMetricsFile(directory, database)?.metricInfo ?? [];
+    const updated = summaries.map((summary) => {
+      const prior = previous.find((entry) => entry.name === summary.metricName);
+      return {
+        name: summary.metricName,
+        valueType: summary.valueType,
+        label: prior?.label ?? '',
+        unit: prior?.unit ?? '',
+        tags: { ...(prior?.tags ?? {}) },
+      };
+    });
+    const record = refreshDatabaseMetrics({
+      store: this.store,
+      reader: this.reader,
+      database,
+      excludedDays: new Set<number>(),
+      previousMetricInfo: updated,
+      valueTypes,
+      persist: true,
+    }).record;
+    this.metricCountCache.delete(database);
+    return record.metricInfo;
+  }
+
+  /**
+   * Merge operator-supplied display metadata (label / unit / tags) into `metrics.json`. Metric names
+   * must already exist; value types are always probed by the engine and cannot be overwritten by callers.
+   */
+  updateMetricMetadata(
+    database: string,
+    updates: ReadonlyArray<{ name: string; label?: string; unit?: string; tags?: Record<string, string> }>,
+  ): DatabaseMetricInfo[] {
+    this.requireOpen();
+    const current = this.listMetricMetadata(database);
+    const known = new Set(current.map((entry) => entry.name));
+    for (const update of updates) {
+      if (!known.has(update.name)) {
+        throw new RtdbError(ERROR_CODE.MetricNotFound, `Metric does not exist: ${update.name}`);
+      }
+    }
+    const byName = new Map(current.map((entry) => [entry.name, { ...entry, tags: { ...entry.tags } }]));
+    for (const update of updates) {
+      const entry = byName.get(update.name);
+      if (entry === undefined) continue;
+      if (update.label !== undefined) entry.label = update.label;
+      if (update.unit !== undefined) entry.unit = update.unit;
+      if (update.tags !== undefined) entry.tags = { ...update.tags };
+    }
+    const valueTypes = new Map<string, number | null>(current.map((entry) => [entry.name, entry.valueType]));
+    const record = refreshDatabaseMetrics({
+      store: this.store,
+      reader: this.reader,
+      database,
+      excludedDays: new Set<number>(),
+      previousMetricInfo: [...byName.values()],
+      valueTypes,
+      persist: true,
+    }).record;
+    this.metricCountCache.delete(database);
+    this.metricMetadataVerified.add(database);
+    return record.metricInfo;
   }
 
   /**

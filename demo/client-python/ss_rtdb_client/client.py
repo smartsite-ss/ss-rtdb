@@ -374,6 +374,42 @@ class RtdbClient:
             )
         return decode_at_points(points)
 
+    # ---------- Metric metadata ----------
+
+    def list_metric_metadata(self, database: str) -> List[Dict[str, Any]]:
+        """Per-metric metadata from ``GET /api/v1/metrics/{db}/metadata``."""
+        response = self._request(
+            "GET", "/api/v1/metrics/%s/metadata" % quote(_require_database_name(database), safe="")
+        )
+        record = _require_object(response, "metric metadata response body")
+        metrics = record.get("metrics")
+        if not isinstance(metrics, list):
+            raise RtdbClientError(
+                CLIENT_ERROR_CODE["Transport"],
+                "metric metadata response is missing the metrics array",
+            )
+        return [_decode_metric_metadata(item) for item in metrics]
+
+    def update_metric_metadata(
+        self,
+        database: str,
+        updates: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Merge label / unit / tags into ``metrics.json`` (``PUT /api/v1/metrics/{db}/metadata``)."""
+        response = self._request(
+            "PUT",
+            "/api/v1/metrics/%s/metadata" % quote(_require_database_name(database), safe=""),
+            {"metrics": updates},
+        )
+        record = _require_object(response, "metric metadata response body")
+        metrics = record.get("metrics")
+        if not isinstance(metrics, list):
+            raise RtdbClientError(
+                CLIENT_ERROR_CODE["Transport"],
+                "metric metadata response is missing the metrics array",
+            )
+        return [_decode_metric_metadata(item) for item in metrics]
+
     # ---------- Management ----------
 
     def status(self) -> Dict[str, Any]:
@@ -483,6 +519,19 @@ def _require_metric_name(metric_name: Any) -> str:
     if not isinstance(metric_name, str) or len(metric_name) == 0:
         raise RtdbClientError(CLIENT_ERROR_CODE["InvalidArgument"], "Metric name must be a non-empty string")
     return metric_name
+
+
+def _decode_metric_metadata(item: Any) -> Dict[str, Any]:
+    """Decode one metric-metadata entry from the HTTP response."""
+    entry = _require_object(item, "metric metadata entry")
+    tags = _require_object(entry.get("tags", {}), "metric metadata tags")
+    return {
+        "name": str(entry.get("name", "")),
+        "valueType": entry.get("valueType"),
+        "label": str(entry.get("label", "")),
+        "unit": str(entry.get("unit", "")),
+        "tags": {str(key): str(value) for key, value in tags.items()},
+    }
 
 
 def _require_object(value: Any, label: str) -> Dict[str, Any]:

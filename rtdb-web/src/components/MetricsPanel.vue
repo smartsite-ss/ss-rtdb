@@ -34,6 +34,7 @@ import type {
   RtdbInterpolationMode,
   RtdbJsonPoint,
   RtdbJsonSeries,
+  RtdbMetricMetadata,
   RtdbMetricSummary,
 } from '../api';
 import { useAsyncAction } from '../async';
@@ -102,6 +103,10 @@ const activeTab = ref<MetricsTab>('inventory');
 const databases = ref<string[]>([]);
 const selectedDatabase = ref('');
 const metrics = ref<RtdbMetricSummary[]>([]);
+/** Per-metric display metadata from `metrics.json`; keyed by metric name */
+const metadataByMetric = ref<Record<string, RtdbMetricMetadata>>({});
+/** Metric being edited in the metadata dialog (`null` = closed) */
+const metadataDialog = ref<{ name: string; label: string; unit: string; tagsText: string } | null>(null);
 const selectedMetric = ref('');
 /** Metric of the open export dialog (`null` = dialog closed); opened by the inventory's `Export` button */
 const dialogMetric = ref<RtdbMetricSummary | null>(null);
@@ -362,6 +367,57 @@ async function loadDatabases(): Promise<void> {
   }
 }
 
+/** Open the metadata editor for one metric; tags are edited as `key=value` lines */
+function openMetadataDialog(metric: RtdbMetricSummary): void {
+  const current = metadataByMetric.value[metric.metricName];
+  metadataDialog.value = {
+    name: metric.metricName,
+    label: current?.label ?? '',
+    unit: current?.unit ?? '',
+    tagsText: Object.entries(current?.tags ?? {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join('\n'),
+  };
+}
+
+function closeMetadataDialog(): void {
+  metadataDialog.value = null;
+}
+
+/** Persist the metadata dialog through the authenticated API and refresh the visible columns */
+async function saveMetadataDialog(): Promise<void> {
+  const draft = metadataDialog.value;
+  if (draft === null) return;
+  const parseTags = (): Record<string, string> => {
+    const tags: Record<string, string> = {};
+    for (const line of draft.tagsText.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.length === 0) continue;
+      const separator = trimmed.indexOf('=');
+      if (separator <= 0) throw new Error(t('metrics.error.tagFormat'));
+      tags[trimmed.slice(0, separator).trim()] = trimmed.slice(separator + 1).trim();
+    }
+    return tags;
+  };
+  const updated = await run(async () => {
+    const tags = parseTags();
+    return props.client.updateMetricMetadata(selectedDatabase.value, [
+      { name: draft.name, label: draft.label, unit: draft.unit, tags },
+    ]);
+  }, t('metrics.success.metadata'));
+  if (updated === undefined) return;
+  const next = { ...metadataByMetric.value };
+  for (const entry of updated) next[entry.name] = entry;
+  metadataByMetric.value = next;
+  metadataDialog.value = null;
+}
+
+function tagsText(metric: RtdbMetricSummary): string {
+  const tags = metadataByMetric.value[metric.metricName]?.tags ?? {};
+  const entries = Object.entries(tags).map(([key, value]) => `${key}=${value}`);
+  return entries.length === 0 ? '—' : entries.join(', ');
+}
+
 async function selectDatabase(): Promise<void> {
   clearPreview();
   latestByMetric.value = {};
@@ -376,6 +432,7 @@ async function loadMetrics(): Promise<void> {
   latestLoadedAt.value = null;
   if (database.length === 0) {
     metrics.value = [];
+    metadataByMetric.value = {};
     currentPage.value = 1;
     selectedMetric.value = '';
     return;
@@ -383,6 +440,10 @@ async function loadMetrics(): Promise<void> {
   const list = await run(() => props.client.listMetrics(database));
   if (list === undefined) return;
   metrics.value = list;
+  const metadata = await run(() => props.client.listMetricMetadata(database));
+  const nextMetadata: Record<string, RtdbMetricMetadata> = {};
+  for (const entry of metadata ?? []) nextMetadata[entry.name] = entry;
+  metadataByMetric.value = nextMetadata;
   // A reload starts from the first page: the old page number may no longer exist.
   currentPage.value = 1;
   selectedMetric.value = list.length > 0 ? list[0].metricName : '';
@@ -682,6 +743,9 @@ watch(
             <tr>
               <th>{{ t('metrics.column.metric') }}</th>
               <th>{{ t('metrics.column.type') }}</th>
+              <th>{{ t('metrics.column.label') }}</th>
+              <th>{{ t('metrics.column.unit') }}</th>
+              <th>{{ t('metrics.column.tags') }}</th>
               <th>{{ t('metrics.column.first') }}</th>
               <th>{{ t('metrics.column.last') }}</th>
               <th>{{ t('metrics.column.latest') }}</th>
@@ -697,11 +761,21 @@ watch(
             >
               <td class="mono">{{ metric.metricName }}</td>
               <td class="mono">{{ valueTypeName(metric.valueType) }}</td>
+              <td class="mono break-all">{{ metadataByMetric[metric.metricName]?.label ?? '—' }}</td>
+              <td class="mono">{{ metadataByMetric[metric.metricName]?.unit ?? '—' }}</td>
+              <td class="mono break-all">{{ tagsText(metric) }}</td>
               <td class="mono">{{ formatDateTime(metric.firstTs) }}</td>
               <td class="mono">{{ formatDateTime(metric.lastTs) }}</td>
               <td class="mono">{{ formatLiveValue(livePoint(metric.metricName)) }}</td>
               <td class="mono">{{ liveUpdatedAt(metric.metricName) }}</td>
-              <td>
+              <td class="actions-cell">
+                <button
+                  class="small"
+                  :disabled="busy"
+                  @click="openMetadataDialog(metric)"
+                >
+                  {{ t('metrics.metadata.edit') }}
+                </button>
                 <button
                   class="small"
                   :title="t('metrics.exportHistoryTitle')"
@@ -902,6 +976,49 @@ watch(
       :metric="dialogMetric"
       @close="dialogMetric = null"
     />
+
+    <div v-if="metadataDialog !== null" class="modal-backdrop" @click.self="closeMetadataDialog()">
+      <div class="modal metadata-modal">
+        <h2>{{ t('metrics.metadata.title', { metric: metadataDialog.name }) }}</h2>
+        <div class="field">
+          <label class="field-label">{{ t('metrics.metadata.nameLabel') }}</label>
+          <span class="mono break-all">{{ metadataDialog.name }}</span>
+        </div>
+        <div class="field">
+          <label class="field-label">{{ t('metrics.metadata.labelField') }}</label>
+          <input
+            v-model="metadataDialog.label"
+            type="text"
+            :placeholder="t('metrics.metadata.labelPlaceholder')"
+            :disabled="busy"
+          />
+        </div>
+        <div class="field">
+          <label class="field-label">{{ t('metrics.metadata.unitField') }}</label>
+          <input
+            v-model="metadataDialog.unit"
+            type="text"
+            :placeholder="t('metrics.metadata.unitPlaceholder')"
+            :disabled="busy"
+          />
+        </div>
+        <div class="field">
+          <label class="field-label">{{ t('metrics.metadata.tagsField') }}</label>
+          <textarea
+            v-model="metadataDialog.tagsText"
+            rows="4"
+            class="mono"
+            :placeholder="t('metrics.metadata.tagsPlaceholder')"
+            :disabled="busy"
+          ></textarea>
+          <p class="toolbar-note">{{ t('metrics.metadata.tagsHint') }}</p>
+        </div>
+        <div class="modal-actions">
+          <button :disabled="busy" @click="saveMetadataDialog()">{{ t('metrics.metadata.save') }}</button>
+          <button @click="closeMetadataDialog()">{{ t('metrics.metadata.cancel') }}</button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -941,5 +1058,13 @@ tr.selected {
   margin: 4px 0 8px;
   max-width: 980px;
   white-space: normal;
+}
+
+.metadata-modal {
+  width: 520px;
+}
+
+.metadata-modal .field {
+  margin: 10px 0;
 }
 </style>

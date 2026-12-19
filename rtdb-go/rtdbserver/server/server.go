@@ -142,6 +142,14 @@ func (s *Server) routeNative(writer http.ResponseWriter, request *http.Request, 
 		s.require(writer, request, scopeQuery, func(w http.ResponseWriter, r *http.Request) {
 			s.handleListMetrics(w, r, segments[1])
 		})
+	case segments[0] == "metrics" && len(segments) == 3 && segments[2] == "metadata" && method == http.MethodGet:
+		s.require(writer, request, scopeQuery, func(w http.ResponseWriter, r *http.Request) {
+			s.handleListMetricMetadata(w, r, segments[1])
+		})
+	case segments[0] == "metrics" && len(segments) == 3 && segments[2] == "metadata" && method == http.MethodPut:
+		s.require(writer, request, scopeWrite, func(w http.ResponseWriter, r *http.Request) {
+			s.handleUpdateMetricMetadata(w, r, segments[1])
+		})
 	case segments[0] == "query" && len(segments) == 2 && method == http.MethodPost:
 		s.routeQuery(writer, request, segments[1])
 	case segments[0] == "retention" && len(segments) == 2 && method == http.MethodPut:

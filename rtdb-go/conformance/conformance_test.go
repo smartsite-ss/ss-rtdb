@@ -703,7 +703,7 @@ func runDatabaseMetricsDecodeCase(t *testing.T, fixturePath string) {
 	if record.Fingerprint != fixture.ExpectedFingerprint {
 		t.Fatalf("record fingerprint = %s, want %s", record.Fingerprint, fixture.ExpectedFingerprint)
 	}
-	if store.ComputeDatabaseMetricsFingerprint(record.Days) != record.Fingerprint {
+	if store.ComputeDatabaseMetricsFingerprint(record.Days, record.MetricInfo) != record.Fingerprint {
 		t.Fatal("recomputed database fingerprint differs from the document")
 	}
 	if string(store.EncodeDatabaseMetricsFile(record)) != fixture.FileJSON {

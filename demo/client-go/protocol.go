@@ -79,6 +79,15 @@ type MetricSummary struct {
 	ValueType  *uint8
 }
 
+// MetricMetadata is one metric's persisted metadata (name / value type / label / unit / tags).
+type MetricMetadata struct {
+	Name      string
+	ValueType *uint8
+	Label     string
+	Unit      string
+	Tags      map[string]string
+}
+
 // encodeWritePoint renders one write point into the wire shape.
 func encodeWritePoint(point WritePoint) (map[string]any, error) {
 	if point.Metric == "" {

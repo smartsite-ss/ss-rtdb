@@ -64,6 +64,15 @@ const DEFAULT_RETRY_DELAY_MS = 200;
 /** The only HTTP status that participates in backoff retry (core backpressure) */
 const RETRYABLE_STATUS = 429;
 
+/** Per-metric metadata returned by the `metrics/{db}/metadata` endpoint */
+export interface RtdbMetricMetadata {
+  name: string;
+  valueType: number | null;
+  label: string;
+  unit: string;
+  tags: Record<string, string>;
+}
+
 /* ---------- Public types ---------- */
 
 export interface RtdbClientOptions {
@@ -545,6 +554,59 @@ export class RtdbClient {
         firstTs: readIntegerField(summary, 'firstTs'),
         lastTs: readIntegerField(summary, 'lastTs'),
         valueType: summary.valueType === null ? null : readIntegerField(summary, 'valueType'),
+      };
+    });
+  }
+
+  /** Per-metric metadata from `metrics.json` (name / valueType / label / unit / tags) */
+  async listMetricMetadata(database: string): Promise<RtdbMetricMetadata[]> {
+    const databaseName = requireDatabaseName(database);
+    const body = await this.request('GET', `/api/v1/metrics/${encodeURIComponent(databaseName)}/metadata`);
+    const record = requireObject(body, 'metric metadata response body');
+    if (!Array.isArray(record.metrics)) {
+      throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'metric metadata response is missing the metrics array');
+    }
+    return record.metrics.map((item) => {
+      const entry = requireObject(item, 'metric metadata entry');
+      const tags = requireObject(entry.tags, 'metric metadata tags');
+      const stringTags: Record<string, string> = {};
+      for (const [key, value] of Object.entries(tags)) stringTags[key] = String(value);
+      return {
+        name: String(entry.name),
+        valueType: entry.valueType === null ? null : readIntegerField(entry, 'valueType'),
+        label: String(entry.label),
+        unit: String(entry.unit),
+        tags: stringTags,
+      };
+    });
+  }
+
+  /** Merge label / unit / tags into `metrics.json` (server `PUT /api/v1/metrics/:db/metadata`) */
+  async updateMetricMetadata(
+    database: string,
+    updates: ReadonlyArray<{ name: string; label?: string; unit?: string; tags?: Record<string, string> }>,
+  ): Promise<RtdbMetricMetadata[]> {
+    const databaseName = requireDatabaseName(database);
+    const body = await this.request(
+      'PUT',
+      `/api/v1/metrics/${encodeURIComponent(databaseName)}/metadata`,
+      { metrics: updates },
+    );
+    const record = requireObject(body, 'metric metadata response body');
+    if (!Array.isArray(record.metrics)) {
+      throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'metric metadata response is missing the metrics array');
+    }
+    return record.metrics.map((item) => {
+      const entry = requireObject(item, 'metric metadata entry');
+      const tags = requireObject(entry.tags, 'metric metadata tags');
+      const stringTags: Record<string, string> = {};
+      for (const [key, value] of Object.entries(tags)) stringTags[key] = String(value);
+      return {
+        name: String(entry.name),
+        valueType: entry.valueType === null ? null : readIntegerField(entry, 'valueType'),
+        label: String(entry.label),
+        unit: String(entry.unit),
+        tags: stringTags,
       };
     });
   }

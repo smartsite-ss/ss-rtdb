@@ -289,13 +289,16 @@ export {
   buildDatabaseMetricsRecord,
   computeDatabaseMetricsFingerprint,
   databaseMetricsFilePath,
+  encodeDatabaseMetricInfo,
   encodeDatabaseMetricsFile,
+  normalizeDatabaseMetricInfo,
   readValidDatabaseMetricsFile,
   refreshDatabaseMetrics,
   validateDatabaseMetricsRecord,
   writeDatabaseMetricsFile,
 } from './database-metrics.ts';
 export type {
+  DatabaseMetricInfo,
   DatabaseMetricsDayEntry,
   DatabaseMetricsFileRecord,
   DatabaseMetricsRefreshOptions,

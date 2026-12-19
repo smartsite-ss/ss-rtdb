@@ -29,14 +29,16 @@ import (
 // list, the union of all day metric names and a database-level fingerprint over the day entries.
 // File content (compact UTF-8 JSON, no BOM, no trailing newline; byte-identical to the Node writer):
 //
-//	{"version":1,"database":"db","days":[{"day":20261205,"fingerprint":"<day fp>"}],"metrics":["a"],"fingerprint":"<64hex>"}
+//	{"version":2,"database":"db","days":[...],"metrics":["a"],"metricInfo":[{"name":"a","valueType":1,"label":"","unit":"","tags":{}}],"fingerprint":"<64hex>"}
 //
-// Missing / unreadable / oversized / malformed / version-or-database-or-fingerprint-mismatched files
-// are treated as invalid and rebuilt from the day sidecars (invalid day sidecars from segments).
+// `metrics` is the sorted name union used by MetricCount; `metricInfo` carries the probed value type
+// and the operator-supplied display label / unit / tags. Missing / unreadable / oversized / malformed /
+// version-or-database-or-fingerprint-mismatched files are rebuilt from the day sidecars (invalid day
+// sidecars from segments).
 
 const (
 	// DatabaseMetricsVersion is the database-level format version written by this implementation.
-	DatabaseMetricsVersion = 1
+	DatabaseMetricsVersion = 2
 	// DatabaseMetricsMaxBytes bounds the database-level file size accepted on read.
 	DatabaseMetricsMaxBytes int64 = 64 * 1024 * 1024
 )
@@ -47,12 +49,23 @@ type DatabaseMetricsDayEntry struct {
 	Fingerprint string
 }
 
+// DatabaseMetricInfo is one metric's persisted metadata. ValueType is 0 for unknown (JSON null),
+// otherwise one of types.ValueType (1 f64 / 2 i64 / 3 bool / 4 string). Tags keys are sorted by UTF-8.
+type DatabaseMetricInfo struct {
+	Name      string
+	ValueType int
+	Label     string
+	Unit      string
+	Tags      map[string]string
+}
+
 // DatabaseMetricsFileRecord is the parsed database-level document.
 type DatabaseMetricsFileRecord struct {
 	Version     int
 	Database    string
 	Days        []DatabaseMetricsDayEntry
 	Metrics     []string
+	MetricInfo  []DatabaseMetricInfo
 	Fingerprint string
 }
 
@@ -67,6 +80,10 @@ type DatabaseMetricsDaySnapshot struct {
 type DatabaseMetricsRefreshOptions struct {
 	DataDir  string
 	Database string
+	// PreviousMetricInfo preserves display metadata and probed value types across rebuilds.
+	PreviousMetricInfo []DatabaseMetricInfo
+	// ValueTypes overrides the probed type by metric name (0 = unknown).
+	ValueTypes map[string]int
 	// ExcludedDays are skipped entirely (today and the active segment's day).
 	ExcludedDays map[uint32]struct{}
 	// ForcedDays ignore existing sidecars and rebuild from segments.
@@ -85,9 +102,52 @@ type DatabaseMetricsRefreshResult struct {
 	Persisted bool
 }
 
-// ComputeDatabaseMetricsFingerprint computes the SHA-256 over `decimal(day) \0 dayFingerprint \n` of
-// every day entry, sorted ascending by day.
-func ComputeDatabaseMetricsFingerprint(days []DatabaseMetricsDayEntry) string {
+// EncodeDatabaseMetricInfo renders the canonical compact JSON of `metricInfo` (fixed field order,
+// tags sorted by UTF-8 bytes), byte-identical to Node's encodeDatabaseMetricInfo.
+func EncodeDatabaseMetricInfo(info []DatabaseMetricInfo) []byte {
+	ordered := append([]DatabaseMetricInfo(nil), info...)
+	sort.Slice(ordered, func(left, right int) bool { return ordered[left].Name < ordered[right].Name })
+	buffer := make([]byte, 0, 128*len(ordered)+2)
+	buffer = append(buffer, '[')
+	for index, entry := range ordered {
+		if index > 0 {
+			buffer = append(buffer, ',')
+		}
+		buffer = append(buffer, `{"name":`...)
+		buffer = appendCanonicalJSONString(buffer, entry.Name)
+		buffer = append(buffer, `,"valueType":`...)
+		if entry.ValueType == 0 {
+			buffer = append(buffer, "null"...)
+		} else {
+			buffer = strconv.AppendInt(buffer, int64(entry.ValueType), 10)
+		}
+		buffer = append(buffer, `,"label":`...)
+		buffer = appendCanonicalJSONString(buffer, entry.Label)
+		buffer = append(buffer, `,"unit":`...)
+		buffer = appendCanonicalJSONString(buffer, entry.Unit)
+		buffer = append(buffer, `,"tags":{`...)
+		keys := make([]string, 0, len(entry.Tags))
+		for key := range entry.Tags {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for keyIndex, key := range keys {
+			if keyIndex > 0 {
+				buffer = append(buffer, ',')
+			}
+			buffer = appendCanonicalJSONString(buffer, key)
+			buffer = append(buffer, ':')
+			buffer = appendCanonicalJSONString(buffer, entry.Tags[key])
+		}
+		buffer = append(buffer, "}}"...)
+	}
+	buffer = append(buffer, ']')
+	return buffer
+}
+
+// ComputeDatabaseMetricsFingerprint hashes the day entries (ascending) followed by the canonical
+// metricInfo JSON, matching Node byte-for-byte.
+func ComputeDatabaseMetricsFingerprint(days []DatabaseMetricsDayEntry, info []DatabaseMetricInfo) string {
 	ordered := append([]DatabaseMetricsDayEntry(nil), days...)
 	sort.Slice(ordered, func(left, right int) bool { return ordered[left].Day < ordered[right].Day })
 	hash := sha256.New()
@@ -99,6 +159,7 @@ func ComputeDatabaseMetricsFingerprint(days []DatabaseMetricsDayEntry) string {
 		hash.Write([]byte(entry.Fingerprint))
 		hash.Write([]byte{'\n'})
 	}
+	hash.Write(EncodeDatabaseMetricInfo(info))
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
@@ -127,15 +188,23 @@ func EncodeDatabaseMetricsFile(record DatabaseMetricsFileRecord) []byte {
 		}
 		buffer = appendCanonicalJSONString(buffer, metric)
 	}
-	buffer = append(buffer, `],"fingerprint":`...)
+	buffer = append(buffer, `],"metricInfo":`...)
+	buffer = append(buffer, EncodeDatabaseMetricInfo(record.MetricInfo)...)
+	buffer = append(buffer, `,"fingerprint":`...)
 	buffer = appendCanonicalJSONString(buffer, record.Fingerprint)
 	buffer = append(buffer, '}')
 	return buffer
 }
 
 // BuildDatabaseMetricsRecord builds the canonical database-level record from day snapshots (sorted
-// ascending by day; metrics union deduplicated and sorted by UTF-8 byte order).
-func BuildDatabaseMetricsRecord(database string, snapshots []DatabaseMetricsDaySnapshot) DatabaseMetricsFileRecord {
+// ascending by day; metrics union deduplicated and sorted by UTF-8 byte order). Previous metric info
+// is preserved by name; valueTypes overrides the probed type when supplied.
+func BuildDatabaseMetricsRecord(
+	database string,
+	snapshots []DatabaseMetricsDaySnapshot,
+	previous []DatabaseMetricInfo,
+	valueTypes map[string]int,
+) DatabaseMetricsFileRecord {
 	ordered := append([]DatabaseMetricsDaySnapshot(nil), snapshots...)
 	sort.Slice(ordered, func(left, right int) bool { return ordered[left].Day < ordered[right].Day })
 	days := make([]DatabaseMetricsDayEntry, 0, len(ordered))
@@ -151,12 +220,32 @@ func BuildDatabaseMetricsRecord(database string, snapshots []DatabaseMetricsDayS
 		metrics = append(metrics, metric)
 	}
 	sort.Strings(metrics)
+	prior := make(map[string]DatabaseMetricInfo, len(previous))
+	for _, entry := range previous {
+		prior[entry.Name] = entry
+	}
+	info := make([]DatabaseMetricInfo, 0, len(metrics))
+	for _, name := range metrics {
+		entry := DatabaseMetricInfo{Name: name, Tags: map[string]string{}}
+		if old, ok := prior[name]; ok {
+			entry = old
+			entry.Tags = make(map[string]string, len(old.Tags))
+			for key, value := range old.Tags {
+				entry.Tags[key] = value
+			}
+		}
+		if value, ok := valueTypes[name]; ok {
+			entry.ValueType = value
+		}
+		info = append(info, entry)
+	}
 	return DatabaseMetricsFileRecord{
 		Version:     DatabaseMetricsVersion,
 		Database:    database,
 		Days:        days,
 		Metrics:     metrics,
-		Fingerprint: ComputeDatabaseMetricsFingerprint(days),
+		MetricInfo:  info,
+		Fingerprint: ComputeDatabaseMetricsFingerprint(days, info),
 	}
 }
 
@@ -201,14 +290,21 @@ func ReadValidDatabaseMetricsFile(databaseDirectory string, database string) (Da
 			Day         *int    `json:"day"`
 			Fingerprint *string `json:"fingerprint"`
 		} `json:"days"`
-		Metrics     *[]string `json:"metrics"`
-		Fingerprint *string   `json:"fingerprint"`
+		Metrics    *[]string `json:"metrics"`
+		MetricInfo *[]struct {
+			Name      *string            `json:"name"`
+			ValueType json.RawMessage    `json:"valueType"`
+			Label     *string            `json:"label"`
+			Unit      *string            `json:"unit"`
+			Tags      *map[string]string `json:"tags"`
+		} `json:"metricInfo"`
+		Fingerprint *string `json:"fingerprint"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return DatabaseMetricsFileRecord{}, false
 	}
 	if payload.Version == nil || payload.Database == nil || payload.Days == nil ||
-		payload.Metrics == nil || payload.Fingerprint == nil {
+		payload.Metrics == nil || payload.MetricInfo == nil || payload.Fingerprint == nil {
 		return DatabaseMetricsFileRecord{}, false
 	}
 	if *payload.Version != DatabaseMetricsVersion || *payload.Database != database {
@@ -241,7 +337,43 @@ func ReadValidDatabaseMetricsFile(databaseDirectory string, database string) (Da
 		}
 		metrics = append(metrics, metric)
 	}
-	if *payload.Fingerprint != ComputeDatabaseMetricsFingerprint(days) {
+	metricInfo := make([]DatabaseMetricInfo, 0, len(*payload.MetricInfo))
+	for index, item := range *payload.MetricInfo {
+		if item.Name == nil || len(item.ValueType) == 0 || item.Label == nil || item.Unit == nil || item.Tags == nil {
+			return DatabaseMetricsFileRecord{}, false
+		}
+		// `valueType: null` means the type has not been probed yet (0 internally); a present
+		// number must be one of the known value types. RawMessage keeps null distinguishable
+		// from a missing field so a v2 document written by either runtime round-trips.
+		valueType := 0
+		if string(item.ValueType) != "null" {
+			if err := json.Unmarshal(item.ValueType, &valueType); err != nil || valueType < 1 || valueType > 4 {
+				return DatabaseMetricsFileRecord{}, false
+			}
+		}
+		if *item.Name == "" {
+			return DatabaseMetricsFileRecord{}, false
+		}
+		if index > 0 && (*payload.MetricInfo)[index-1].Name != nil && *(*payload.MetricInfo)[index-1].Name >= *item.Name {
+			return DatabaseMetricsFileRecord{}, false
+		}
+		tags := make(map[string]string, len(*item.Tags))
+		for key, value := range *item.Tags {
+			tags[key] = value
+		}
+		metricInfo = append(metricInfo, DatabaseMetricInfo{
+			Name: *item.Name, ValueType: valueType, Label: *item.Label, Unit: *item.Unit, Tags: tags,
+		})
+	}
+	if len(metricInfo) != len(metrics) {
+		return DatabaseMetricsFileRecord{}, false
+	}
+	for index, metric := range metrics {
+		if metricInfo[index].Name != metric {
+			return DatabaseMetricsFileRecord{}, false
+		}
+	}
+	if *payload.Fingerprint != ComputeDatabaseMetricsFingerprint(days, metricInfo) {
 		return DatabaseMetricsFileRecord{}, false
 	}
 	return DatabaseMetricsFileRecord{
@@ -249,6 +381,7 @@ func ReadValidDatabaseMetricsFile(databaseDirectory string, database string) (Da
 		Database:    database,
 		Days:        days,
 		Metrics:     metrics,
+		MetricInfo:  metricInfo,
 		Fingerprint: *payload.Fingerprint,
 	}, true
 }
@@ -310,7 +443,13 @@ func RefreshDatabaseMetrics(options DatabaseMetricsRefreshOptions) (DatabaseMetr
 			})
 		}
 	}
-	record := BuildDatabaseMetricsRecord(options.Database, snapshots)
+	previous := options.PreviousMetricInfo
+	if previous == nil {
+		if existing, ok := ReadValidDatabaseMetricsFile(filepath.Join(options.DataDir, options.Database), options.Database); ok {
+			previous = existing.MetricInfo
+		}
+	}
+	record := BuildDatabaseMetricsRecord(options.Database, snapshots, previous, options.ValueTypes)
 	databaseDirectory := filepath.Join(options.DataDir, options.Database)
 	filePath := filepath.Join(databaseDirectory, format.DatabaseMetricsFileName)
 	persisted := true

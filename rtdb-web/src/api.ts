@@ -45,6 +45,15 @@ export interface RtdbMetricSummary {
   valueType: number | null;
 }
 
+/** Per-metric metadata persisted in `{database}/metrics.json` */
+export interface RtdbMetricMetadata {
+  name: string;
+  valueType: number | null;
+  label: string;
+  unit: string;
+  tags: Record<string, string>;
+}
+
 /** `POST /api/v1/query/aggregate` window: `[start, end)` with the aggregated value and its sample count */
 export interface RtdbAggregateWindow {
   start: number;
@@ -363,6 +372,28 @@ export class RtdbAdminApiClient {
 
   async listMetrics(database: string): Promise<RtdbMetricSummary[]> {
     const body = await this.request<{ metrics: RtdbMetricSummary[] }>('GET', `/api/v1/metrics/${encodeURIComponent(database)}`);
+    return body.metrics;
+  }
+
+  /** `GET /api/v1/metrics/{database}/metadata` — display metadata stored in `metrics.json` */
+  async listMetricMetadata(database: string): Promise<RtdbMetricMetadata[]> {
+    const body = await this.request<{ metrics: RtdbMetricMetadata[] }>(
+      'GET',
+      `/api/v1/metrics/${encodeURIComponent(database)}/metadata`,
+    );
+    return body.metrics;
+  }
+
+  /** `PUT /api/v1/metrics/{database}/metadata` — merge label / unit / tags into `metrics.json` */
+  async updateMetricMetadata(
+    database: string,
+    updates: Array<{ name: string; label: string; unit: string; tags: Record<string, string> }>,
+  ): Promise<RtdbMetricMetadata[]> {
+    const body = await this.request<{ metrics: RtdbMetricMetadata[] }>(
+      'PUT',
+      `/api/v1/metrics/${encodeURIComponent(database)}/metadata`,
+      { metrics: updates },
+    );
     return body.metrics;
   }
 

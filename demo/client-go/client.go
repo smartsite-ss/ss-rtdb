@@ -651,6 +651,80 @@ func (c *Client) ListMetrics(ctx context.Context, database string) ([]MetricSumm
 	return summaries, nil
 }
 
+// ListMetricMetadata returns the per-metric metadata stored in the server's metrics.json.
+func (c *Client) ListMetricMetadata(ctx context.Context, database string) ([]MetricMetadata, error) {
+	dbName, err := requireDatabase(database)
+	if err != nil {
+		return nil, err
+	}
+	response, err := c.request(ctx, "GET", "/api/v1/metrics/"+url.PathEscape(dbName)+"/metadata", nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeMetricMetadataList(response)
+}
+
+// UpdateMetricMetadata merges label / unit / tags for the given metrics into metrics.json.
+func (c *Client) UpdateMetricMetadata(
+	ctx context.Context,
+	database string,
+	updates []MetricMetadata,
+) ([]MetricMetadata, error) {
+	dbName, err := requireDatabase(database)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(updates))
+	for _, update := range updates {
+		item := map[string]any{"name": update.Name, "label": update.Label, "unit": update.Unit, "tags": update.Tags}
+		items = append(items, item)
+	}
+	response, err := c.request(ctx, "PUT", "/api/v1/metrics/"+url.PathEscape(dbName)+"/metadata",
+		map[string]any{"metrics": items})
+	if err != nil {
+		return nil, err
+	}
+	return decodeMetricMetadataList(response)
+}
+
+func decodeMetricMetadataList(response any) ([]MetricMetadata, error) {
+	record, ok := response.(map[string]any)
+	if !ok {
+		return nil, newClientError(CodeTransport, "metric metadata response body must be an object")
+	}
+	items, ok := record["metrics"].([]any)
+	if !ok {
+		return nil, newClientError(CodeTransport, "metric metadata response is missing the metrics array")
+	}
+	result := make([]MetricMetadata, 0, len(items))
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			return nil, newClientError(CodeTransport, "metric metadata entries must be objects")
+		}
+		metadata := MetricMetadata{
+			Name:  fmt.Sprintf("%v", entry["name"]),
+			Label: fmt.Sprintf("%v", entry["label"]),
+			Unit:  fmt.Sprintf("%v", entry["unit"]),
+			Tags:  map[string]string{},
+		}
+		if entry["valueType"] != nil {
+			valueType, err := numberToUint8(entry["valueType"], "metrics.valueType")
+			if err != nil {
+				return nil, err
+			}
+			metadata.ValueType = &valueType
+		}
+		if tags, ok := entry["tags"].(map[string]any); ok {
+			for key, value := range tags {
+				metadata.Tags[key] = fmt.Sprintf("%v", value)
+			}
+		}
+		result = append(result, metadata)
+	}
+	return result, nil
+}
+
 // SetRetention implements SDKN-09.
 func (c *Client) SetRetention(ctx context.Context, database string, days int) error {
 	dbName, err := requireDatabase(database)

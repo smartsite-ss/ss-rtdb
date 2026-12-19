@@ -6,6 +6,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,8 +27,15 @@ const (
 )
 
 func databaseMetricsDocument(version int, database, days, metrics, fingerprint string) string {
-	return fmt.Sprintf(`{"version":%d,"database":%q,"days":%s,"metrics":%s,"fingerprint":%q}`,
-		version, database, days, metrics, fingerprint)
+	// Derive the metricInfo array from the metrics names so v2 documents stay canonical.
+	var names []string
+	_ = json.Unmarshal([]byte(metrics), &names)
+	info := make([]DatabaseMetricInfo, 0, len(names))
+	for _, name := range names {
+		info = append(info, DatabaseMetricInfo{Name: name, Tags: map[string]string{}})
+	}
+	return fmt.Sprintf(`{"version":%d,"database":%q,"days":%s,"metrics":%s,"metricInfo":%s,"fingerprint":%q}`,
+		version, database, days, metrics, EncodeDatabaseMetricInfo(info), fingerprint)
 }
 
 func databaseMetricsDayJSON(day int, fingerprint string) string {
@@ -91,9 +99,9 @@ func TestBuildDatabaseMetricsRecordAndEncode(t *testing.T) {
 	record := BuildDatabaseMetricsRecord("plant", []DatabaseMetricsDaySnapshot{
 		{Day: 20261205, Fingerprint: dbMetricsFingerprintLate, Metrics: []string{"😀", "\ufffd", "alpha", "中文.指标"}},
 		{Day: 20261204, Fingerprint: dbMetricsFingerprintEarly, Metrics: []string{"alpha", "quote\"back\\slash", "a<b&c"}},
-	})
-	if record.Version != DatabaseMetricsVersion || DatabaseMetricsVersion != 1 {
-		t.Fatalf("version = %d, want 1", record.Version)
+	}, nil, nil)
+	if record.Version != DatabaseMetricsVersion || DatabaseMetricsVersion != 2 {
+		t.Fatalf("version = %d, want 2", record.Version)
 	}
 	if record.Database != "plant" {
 		t.Fatalf("database = %q, want plant", record.Database)
@@ -107,13 +115,13 @@ func TestBuildDatabaseMetricsRecordAndEncode(t *testing.T) {
 	}
 	wantMetrics := []string{"a<b&c", "alpha", "quote\"back\\slash", "中文.指标", "\ufffd", "😀"}
 	assertStoreStringSlicesEqual(t, "metrics", record.Metrics, wantMetrics)
-	wantFingerprint := ComputeDatabaseMetricsFingerprint(wantDays)
+	wantFingerprint := ComputeDatabaseMetricsFingerprint(wantDays, record.MetricInfo)
 	if record.Fingerprint != wantFingerprint {
 		t.Fatalf("fingerprint = %s, want %s", record.Fingerprint, wantFingerprint)
 	}
 
 	encoded := string(EncodeDatabaseMetricsFile(record))
-	wantJSON := databaseMetricsDocument(1, "plant",
+	wantJSON := databaseMetricsDocument(DatabaseMetricsVersion, "plant",
 		`[`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly)+`,`+databaseMetricsDayJSON(20261205, dbMetricsFingerprintLate)+`]`,
 		`["a<b&c","alpha","quote\"back\\slash","中文.指标","`+"\ufffd"+`","😀"]`,
 		wantFingerprint)
@@ -153,8 +161,11 @@ func TestReadValidDatabaseMetricsFileRejectsInvalidDocuments(t *testing.T) {
 	fingerprint := ComputeDatabaseMetricsFingerprint([]DatabaseMetricsDayEntry{
 		{Day: 20261204, Fingerprint: dbMetricsFingerprintEarly},
 		{Day: 20261205, Fingerprint: dbMetricsFingerprintLate},
+	}, []DatabaseMetricInfo{
+		{Name: "m.a", Tags: map[string]string{}},
+		{Name: "m.b", Tags: map[string]string{}},
 	})
-	valid := databaseMetricsDocument(1, "plant", days, `["m.a","m.b"]`, fingerprint)
+	valid := databaseMetricsDocument(DatabaseMetricsVersion, "plant", days, `["m.a","m.b"]`, fingerprint)
 	if _, ok := readValidDatabaseMetricsFileForRecord(t, valid, "plant"); !ok {
 		t.Fatal("base document must be valid")
 	}
@@ -163,25 +174,25 @@ func TestReadValidDatabaseMetricsFileRejectsInvalidDocuments(t *testing.T) {
 		"invalid json":              `{not-json`,
 		"array root":                `[]`,
 		"string root":               `"metrics"`,
-		"unsupported version":       databaseMetricsDocument(2, "plant", days, `["m.a"]`, fingerprint),
-		"version as string":         databaseMetricsDocument(1, "plant", days, `["m.a"]`, fingerprint),
-		"database mismatch":         databaseMetricsDocument(1, "other", days, `["m.a"]`, fingerprint),
+		"unsupported version":       databaseMetricsDocument(DatabaseMetricsVersion+1, "plant", days, `["m.a"]`, fingerprint),
+		"version as string":         databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `["m.a"]`, fingerprint),
+		"database mismatch":         databaseMetricsDocument(DatabaseMetricsVersion,"other", days, `["m.a"]`, fingerprint),
 		"missing days":              `{"version":1,"database":"plant","metrics":["m.a"],"fingerprint":"` + fingerprint + `"}`,
-		"days not array":            databaseMetricsDocument(1, "plant", `{}`, `["m.a"]`, fingerprint),
-		"days unsorted":             databaseMetricsDocument(1, "plant", `[`+databaseMetricsDayJSON(20261205, dbMetricsFingerprintLate)+`,`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly)+`]`, `["m.a"]`, fingerprint),
-		"duplicate day":             databaseMetricsDocument(1, "plant", `[`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly)+`,`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly)+`]`, `["m.a"]`, fingerprint),
-		"day as string":             databaseMetricsDocument(1, "plant", `[{"day":"20261204","fingerprint":"`+dbMetricsFingerprintEarly+`"}]`, `["m.a"]`, fingerprint),
-		"day as fraction":           databaseMetricsDocument(1, "plant", `[{"day":20261204.5,"fingerprint":"`+dbMetricsFingerprintEarly+`"}]`, `["m.a"]`, fingerprint),
-		"invalid calendar day":      databaseMetricsDocument(1, "plant", `[`+databaseMetricsDayJSON(20260230, dbMetricsFingerprintEarly)+`]`, `["m.a"]`, fingerprint),
-		"entry fingerprint upper":   databaseMetricsDocument(1, "plant", `[`+databaseMetricsDayJSON(20261204, strings.ToUpper(dbMetricsFingerprintEarly))+`]`, `["m.a"]`, fingerprint),
-		"entry fingerprint short":   databaseMetricsDocument(1, "plant", `[`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly[:63])+`]`, `["m.a"]`, fingerprint),
-		"metrics not array":         databaseMetricsDocument(1, "plant", days, `"m.a"`, fingerprint),
-		"non-string metric":         databaseMetricsDocument(1, "plant", days, `["m.a",7]`, fingerprint),
-		"metrics descending":        databaseMetricsDocument(1, "plant", days, `["m.b","m.a"]`, fingerprint),
-		"metrics duplicate":         databaseMetricsDocument(1, "plant", days, `["m.a","m.a"]`, fingerprint),
-		"metrics in UTF-16 order":   databaseMetricsDocument(1, "plant", days, `["😀","\ufffd"]`, fingerprint),
-		"fingerprint uppercase":     databaseMetricsDocument(1, "plant", days, `["m.a"]`, strings.ToUpper(fingerprint)),
-		"fingerprint mismatch":      databaseMetricsDocument(1, "plant", days, `["m.a"]`, strings.Repeat("f", 64)),
+		"days not array":            databaseMetricsDocument(DatabaseMetricsVersion,"plant", `{}`, `["m.a"]`, fingerprint),
+		"days unsorted":             databaseMetricsDocument(DatabaseMetricsVersion,"plant", `[`+databaseMetricsDayJSON(20261205, dbMetricsFingerprintLate)+`,`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly)+`]`, `["m.a"]`, fingerprint),
+		"duplicate day":             databaseMetricsDocument(DatabaseMetricsVersion,"plant", `[`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly)+`,`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly)+`]`, `["m.a"]`, fingerprint),
+		"day as string":             databaseMetricsDocument(DatabaseMetricsVersion,"plant", `[{"day":"20261204","fingerprint":"`+dbMetricsFingerprintEarly+`"}]`, `["m.a"]`, fingerprint),
+		"day as fraction":           databaseMetricsDocument(DatabaseMetricsVersion,"plant", `[{"day":20261204.5,"fingerprint":"`+dbMetricsFingerprintEarly+`"}]`, `["m.a"]`, fingerprint),
+		"invalid calendar day":      databaseMetricsDocument(DatabaseMetricsVersion,"plant", `[`+databaseMetricsDayJSON(20260230, dbMetricsFingerprintEarly)+`]`, `["m.a"]`, fingerprint),
+		"entry fingerprint upper":   databaseMetricsDocument(DatabaseMetricsVersion,"plant", `[`+databaseMetricsDayJSON(20261204, strings.ToUpper(dbMetricsFingerprintEarly))+`]`, `["m.a"]`, fingerprint),
+		"entry fingerprint short":   databaseMetricsDocument(DatabaseMetricsVersion,"plant", `[`+databaseMetricsDayJSON(20261204, dbMetricsFingerprintEarly[:63])+`]`, `["m.a"]`, fingerprint),
+		"metrics not array":         databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `"m.a"`, fingerprint),
+		"non-string metric":         databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `["m.a",7]`, fingerprint),
+		"metrics descending":        databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `["m.b","m.a"]`, fingerprint),
+		"metrics duplicate":         databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `["m.a","m.a"]`, fingerprint),
+		"metrics in UTF-16 order":   databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `["😀","\ufffd"]`, fingerprint),
+		"fingerprint uppercase":     databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `["m.a"]`, strings.ToUpper(fingerprint)),
+		"fingerprint mismatch":      databaseMetricsDocument(DatabaseMetricsVersion,"plant", days, `["m.a"]`, strings.Repeat("f", 64)),
 		"missing fingerprint field": `{"version":1,"database":"plant","days":` + days + `,"metrics":["m.a"]}`,
 	}
 	// The "version as string" case needs an actual JSON string; rebuild it explicitly.
@@ -238,7 +249,7 @@ func TestRefreshDatabaseMetricsCascadesAndIsIdempotent(t *testing.T) {
 	assertStoreStringSlicesEqual(t, "record metrics", first.Record.Metrics, []string{"m.a", "m.b", "m.c"})
 	wantDays[0].Fingerprint = first.Record.Days[0].Fingerprint
 	wantDays[1].Fingerprint = first.Record.Days[1].Fingerprint
-	if first.Record.Fingerprint != ComputeDatabaseMetricsFingerprint(wantDays) {
+	if first.Record.Fingerprint != ComputeDatabaseMetricsFingerprint(wantDays, first.Record.MetricInfo) {
 		t.Fatal("database fingerprint does not match its day entries")
 	}
 	filePath := filepath.Join(dataDir, "plant", format.DatabaseMetricsFileName)
@@ -463,8 +474,8 @@ func TestComputeDatabaseMetricsFingerprintIsOrderIndependent(t *testing.T) {
 		{Day: 20261205, Fingerprint: dbMetricsFingerprintLate},
 		{Day: 20261204, Fingerprint: dbMetricsFingerprintEarly},
 	}
-	forward := ComputeDatabaseMetricsFingerprint(entries)
-	reversed := ComputeDatabaseMetricsFingerprint([]DatabaseMetricsDayEntry{entries[1], entries[0]})
+	forward := ComputeDatabaseMetricsFingerprint(entries, nil)
+	reversed := ComputeDatabaseMetricsFingerprint([]DatabaseMetricsDayEntry{entries[1], entries[0]}, nil)
 	if forward != reversed || len(forward) != 64 {
 		t.Fatalf("fingerprints = %s / %s", forward, reversed)
 	}

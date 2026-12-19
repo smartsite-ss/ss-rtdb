@@ -11,6 +11,7 @@
 
 /* ---------- Client ---------- */
 export { RtdbClient } from './client.ts';
+export type { RtdbMetricMetadata } from './client.ts';
 export type {
   AggregateQueryOptions,
   BackupRangeOptions,

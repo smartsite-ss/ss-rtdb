@@ -23,6 +23,7 @@ import (
 
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/retention"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/auth"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/protocol"
@@ -917,6 +918,60 @@ type databaseFileEntry struct {
 	Name       string `json:"name"`
 	Bytes      int64  `json:"bytes"`
 	ModifiedAt int64  `json:"modifiedAt"`
+}
+
+// handleListMetricMetadata returns the per-metric metadata stored in metrics.json.
+func (s *Server) handleListMetricMetadata(writer http.ResponseWriter, request *http.Request, database string) {
+	if !databaseNamePattern.MatchString(database) {
+		writeError(writer, protocol.NewError("E_NOT_FOUND", "Database does not exist: %s", database))
+		return
+	}
+	info, err := s.engine.ListMetricMetadata(request.Context(), database)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"metrics": info})
+}
+
+// handleUpdateMetricMetadata merges operator-supplied label / unit / tags into metrics.json.
+func (s *Server) handleUpdateMetricMetadata(writer http.ResponseWriter, request *http.Request, database string) {
+	if !databaseNamePattern.MatchString(database) {
+		writeError(writer, protocol.NewError("E_NOT_FOUND", "Database does not exist: %s", database))
+		return
+	}
+	body, ok := s.readBody(writer, request)
+	if !ok {
+		return
+	}
+	var payload struct {
+		Metrics []struct {
+			Name      string            `json:"name"`
+			Label     string            `json:"label"`
+			Unit      string            `json:"unit"`
+			Tags      map[string]string `json:"tags"`
+		} `json:"metrics"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Metrics == nil {
+		writeError(writer, protocol.NewError("E_INVALID_POINT", "Request body must contain a metrics array"))
+		return
+	}
+	updates := make([]store.DatabaseMetricInfo, 0, len(payload.Metrics))
+	for _, item := range payload.Metrics {
+		if item.Name == "" {
+			writeError(writer, protocol.NewError("E_INVALID_POINT", "Metric name must be a non-empty string"))
+			return
+		}
+		updates = append(updates, store.DatabaseMetricInfo{
+			Name: item.Name, Label: item.Label, Unit: item.Unit, Tags: item.Tags,
+		})
+	}
+	info, err := s.engine.UpdateMetricMetadata(request.Context(), database, updates)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"metrics": info})
 }
 
 // handleDatabaseMetadataFile serves one database-root metadata file as an attachment. The file name is
