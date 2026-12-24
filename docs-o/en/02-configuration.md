@@ -81,7 +81,8 @@ their default:
     "flushIntervalMs": 5000,
     "maxBufferBytes": 268435456,
     "maxPendingPoints": 2000000,
-    "maxBatch": 1000000
+    "maxBatch": 1000000,
+    "minFreeBytes": 0
   },
 
   "storage": { "segment": { "maxBytes": 209715200, "maxPerDay": 1000 } },
@@ -153,6 +154,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `write.maxBufferBytes` | `268435456` | Memory watermark for not-yet-blocked points; exceeding → `429`. |
 | `write.maxPendingPoints` | `2000000` | Unflushed point watermark; exceeding → `429`. |
 | `write.maxBatch` | `1000000` | Max points in a single write request; exceeding → `413`. |
+| `write.minFreeBytes` | `0` | Disk low-watermark write guard (bytes): when > 0, a write batch is rejected with `500 E_IO` before touching the WAL while the data-root filesystem has less free space than this threshold; `0` disables it (default). An unmeasurable filesystem fails open. |
 | `storage.segment.maxBytes` | `209715200` | Segment soft size cap (200 MiB); rolling happens at block boundaries. |
 | `storage.segment.maxPerDay` | `1000` | Max segments per day directory. |
 | `cache.blocks` | `256` | LRU entries for decoded blocks. |
@@ -171,6 +173,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `write.flushIntervalMs` | 200 | 60 000 |
 | `write.maxBufferBytes` | 16 MiB | 2 GiB |
 | `write.maxPendingPoints` | 100 000 | 10 000 000 |
+| `write.minFreeBytes` | 0 | 1 PiB (`1125899906842624`) |
 | `cache.blocks` | 16 | 4 096 |
 | `cache.fdGroups` | 4 | 256 |
 | `retentionDays` | 0 | 3 650 |
@@ -359,3 +362,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); commands and paths updated accordingly | DeepSeek-V4.1-Flash |
 | 2026-12-06 | `auth.enabled` now defaults to `false` so the Web console enters `open access` without signing in; the bootstrap administrator is `admin` / `admin`. Configuration example, §3 key table, §6.4 and the Node/Go built-in defaults were updated | Tencent Hunyuan Hy |
 | 2026-12-15 | §2 / §3 add the `monitor` section: `diskPath` (empty = filesystem holding `dataDir`), `diskWarnPercent` (default 70) and `diskCriticalPercent` (default 80), with the 1..100 clamp range; disk monitoring endpoints are in 04 §8 and the operations baseline in 08 §9 | DeepSeek-V4.1-Flash |
+| 2026-12-24 | §2 example / §3 key table and clamp range add `write.minFreeBytes` (disk low-watermark write guard, default `0` disabled; when > 0, available space below the threshold rejects a batch with `500 E_IO` before the WAL, clamped to `0..1 PiB`); `spec/config/rtdb-server.schema.json` and `conf/rtdb-server.json` updated in sync | DeepSeek-V4.1-Flash |

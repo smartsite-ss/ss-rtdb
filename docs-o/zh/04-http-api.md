@@ -66,8 +66,8 @@
 | `E_USER_EXISTS` | 409 | 用户名已存在 |
 | `E_BATCH_TOO_LARGE` | 413 | 批次点数或请求体字节数超过上限 |
 | `E_RATE_LIMITED` | 429 | 背压（缓冲区 / 未落盘水位）—— 至少 1 秒后重试 |
-| `E_IO` | 500 | 文件系统故障 |
-| `E_CORRUPT_BLOCK` / `E_CORRUPT_SEGMENT` | 500 | 块或段的 CRC / 结构校验失败 |
+| `E_IO` | 500 | 文件系统故障；含 `write.minFreeBytes` 低水位写保护拒绝写入与 WAL 写入 / `fsync` 失败 |
+| `E_CORRUPT_BLOCK` / `E_CORRUPT_SEGMENT` | 500 | 块或段的 CRC / 结构校验失败；WAL 中间坏行同样报 `E_CORRUPT_SEGMENT`（停服后 `rtdbctl repair <db> --recover-wal` 修复） |
 | `E_INTERNAL` | 500 | 未归类的内部错误 |
 
 ---
@@ -868,3 +868,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 数据库详情新增 `metadataFiles[]`（库根目录 `metrics.json` / `quality.json` / `retention.json` 的 `name` / `bytes` / `modifiedAt`，Node / Go 双侧一致）；示例与 `spec/api/api-docs.json` 摘要同步 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 新增 `GET /api/v1/databases/:db/metadata/:file` 附件下载端点（白名单三文件、`query` 权限、404/400 语义）；端点目录与 `spec/api/api-docs.json` 同步 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 新增逐指标元数据 API（`GET` / `PUT /api/v1/metrics/:db/metadata`）：`metrics.json` v2 新增 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签，纳入指纹）；Node / Go 双端同步，API 契约端点 39 → 41，`spec/format/database-metrics-v1.md` 升级至 v2.0 | Tencent Hunyuan Hy |
+| 2026-12-24 | §1 错误码表更新 `E_IO` 说明（含 `write.minFreeBytes` 低水位写保护拒绝与 WAL 写入 / `fsync` 失败）与 `E_CORRUPT_SEGMENT` 说明（WAL 中间坏行同样报该错误，停服后 `repair --recover-wal` 修复） | DeepSeek-V4.1-Flash |

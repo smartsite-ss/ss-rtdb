@@ -181,6 +181,7 @@ rtdbctl archive plant_a 20261015   # 把该日打包到 {dataDir}/archive/plant_
 systemctl stop ss-rtdb
 rtdbctl repair plant_a            # 整库
 rtdbctl repair plant_a 20261017   # 仅某日
+rtdbctl repair plant_a --recover-wal   # WAL 坏行含内嵌完整记录时显式回收
 systemctl start ss-rtdb
 ```
 
@@ -190,7 +191,18 @@ systemctl start ss-rtdb
 2. 从 `.seg` 文件重建缺失 / 过期的 `.idx` 镜像；
 3. 重放 WAL，并丢弃无法解析的 WAL 尾部。
 
+默认模式对 WAL 中间坏行保持严格：直接返回 `E_CORRUPT_SEGMENT` 并提示使用 `--recover-wal`，不静默丢数据。
+只有显式加 `--recover-wal` 时才会逐行扫描坏行，回收其中可完整解析的合法记录并原子重写文件
+（报告 `recoveredWalEntries` / `discardedCorruptWalBytes`，语义见 `spec/format/walfile-v1.md` §4.1）。
+
 校验和与 CRC 保证损坏被限制在受损块内；已封存的段不可变，因此已写入的数据永不被重写。
+
+### 磁盘写满后的处理
+
+1. 立即停服（`systemctl stop ss-rtdb`），避免写侧在磁盘满时继续失败或重启风暴；
+2. 清理 / 扩容释放空间，确认可用空间高于预留阈值；
+3. 若启动曾报 `E_CORRUPT_SEGMENT`（WAL 坏行），先执行 `rtdbctl repair <db> --recover-wal` 回收坏行内嵌的完整记录（必要时对每个受影响库执行），再启动服务；
+4. 长期开启 `write.minFreeBytes`（如数 GB）作为低水位写保护，使写入在磁盘真正写满之前返回 `500 E_IO` 并由客户端重试，而不是产生写失败残片。
 
 ## 8. 崩溃恢复
 
@@ -204,6 +216,10 @@ systemctl start ss-rtdb
 要么仍在 WAL 中（每次追加后成组 `fsync`）。`fsyncPolicy='wal'`（默认）下进程崩溃与断电都不丢点；
 `fsyncPolicy='none'` 仅适用于数据可重灌的场景。已封存的段数据永久安全。
 客户端只需重试失败的批次 —— 写入按 `(指标, 时间戳)` 幂等。
+
+WAL 追加或 `fsync` 失败时，写入方会把本批次触及的全部日期文件截回追加前长度（移除本批次行），因此
+磁盘写满不会留下半行残片；若回滚本身失败，实例进入中毒状态拒绝后续写入直至重启。若仍因进程被强杀等原因
+留下 WAL 坏行，默认启动恢复返回 `E_CORRUPT_SEGMENT` 并按 §7 用 `rtdbctl repair <db> --recover-wal` 显式修复。
 
 窗口外的写入（乱序回补）不会修改已封存的段：写入侧按数据日把待落盘点拆成单日块，
 历史日的点落在该日目录下的新容量段中；查询按时间戳范围剪枝日目录并归并各段，
@@ -250,9 +266,13 @@ scrape_configs:
     metrics_path: /metrics
 ```
 
-systemd 存活配置：
+systemd 存活配置（含启动失败次数上限，避免启动即失败时无限重启刷屏）：
 
 ```ini
+[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
 [Service]
 ExecStart=/usr/bin/node packages/server/src/main.ts
 ExecStop=/bin/kill -TERM $MAINPID
@@ -269,6 +289,7 @@ WatchdogSec=0
 | `monitor.diskPath` | `""` | 监控路径；留空 = `dataDir` 所在文件系统（线上 `dataDir=/home/ss-rtdb/rtdb-data` 即 `/home` 分区） |
 | `monitor.diskWarnPercent` | `70` | 使用率达到即 `status.disk.state='warning'`，`/metrics` 的 `rtdb_disk_state=1` |
 | `monitor.diskCriticalPercent` | `80` | 使用率达到即 `status.disk.state='critical'`，`rtdb_disk_state=2`；路径不可测为 `rtdb_disk_state=3` |
+| `write.minFreeBytes` | `0` | 独立的写入硬阈值（默认关闭）：> 0 时，数据根文件系统可用空间低于该值即在进入 WAL 前拒绝写入批次（`500 E_IO`），让客户端在磁盘真正写满前收到失败并重试 |
 
 `usedPercent` 按 `usedBytes / (usedBytes + availableBytes)` 计算（与 `df Use%` 同口径）。
 
@@ -389,3 +410,4 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-19 | §1 更新侧车落盘规则：当天/活跃日在新 key 出现或文件缺失时写盘；元数据体只含稳定指标名，已知 key 的写入不会重写 | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 两级指标元数据改为 `open()` 启动严格预加载：WAL 重放条目按本地目标日分组、仅取稳定指标名合并为覆盖层刷新两级元数据（含仅有 WAL 的日期），失败降级为告警并由 `metricCount` 重试 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 补充 v2 库级清单的逐指标 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签）与 `GET`/`PUT /api/v1/metrics/{db}/metadata` 读写端点（见 04 §5.1）；契约指针指向 `spec/format/database-metrics-v1.md` v2.0 | Tencent Hunyuan Hy |
+| 2026-12-24 | §7 / §8 / §9.1 补充磁盘满治理：WAL 追加失败回滚与中毒语义、`repair --recover-wal` 显式回收与「磁盘写满后的处理」步骤、`write.minFreeBytes` 低水位写保护、systemd 单元补 `StartLimitIntervalSec=300` / `StartLimitBurst=5` | DeepSeek-V4.1-Flash |

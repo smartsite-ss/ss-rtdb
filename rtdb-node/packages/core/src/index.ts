@@ -167,6 +167,7 @@ export {
   WAL_ADOPTED_BATCH_ID,
   WriteAheadLog,
   readWalFileEntries,
+  recoverWalFile,
   repairWalFileTail,
 } from './wal.ts';
 export type {

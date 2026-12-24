@@ -16,7 +16,7 @@
  */
 
 /** Flags that never consume the next token */
-const BOOLEAN_FLAGS = new Set(['json', 'by-day', 'help', 'version', 'disabled']);
+const BOOLEAN_FLAGS = new Set(['json', 'by-day', 'help', 'version', 'disabled', 'recover-wal']);
 
 export interface ParsedArgs {
   /** Subcommand name (empty when not provided) */
@@ -97,7 +97,7 @@ export const USAGE_TEXT = [
   '  retention <db> [days]                   Print (no days) or set the retention policy',
   '  metrics <db> [--prefix <text>]          List metric summaries',
   '  size <db> [--by-day]                    Report the on-disk size of a database',
-  '  repair <db> [<date>]                    Rebuild indexes / truncate corrupt block tails',
+  '  repair <db> [<date>] [--recover-wal]      Rebuild indexes / truncate block tails; --recover-wal salvages embedded WAL records',
   '  user add <name> --password <pw> [--role <role>] [--disabled]  Create a user',
   '  user list                               List users',
   '  user remove <name>                      Remove a user',
@@ -121,6 +121,7 @@ export const USAGE_TEXT = [
   '  --disabled          Create the user in a disabled state (user add)',
   '  --json              Emit machine-readable JSON',
   '  --by-day            Include the per-day detail (size)',
+  '  --recover-wal       Salvage embedded complete records from malformed WAL lines (repair)',
   '  -h, --help          Show this help',
   '  -v, --version       Show the CLI version',
   '',

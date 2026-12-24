@@ -49,7 +49,8 @@
     "flushIntervalMs": 5000,
     "maxBufferBytes": 268435456,
     "maxPendingPoints": 2000000,
-    "maxBatch": 1000000
+    "maxBatch": 1000000,
+    "minFreeBytes": 0
   },
 
   "storage": {

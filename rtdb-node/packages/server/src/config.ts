@@ -153,6 +153,8 @@ export interface ServerConfig {
     maxPendingPoints: number;
     /** Single-batch point cap (exceeding gives 413 `E_BATCH_TOO_LARGE`, §6.2.3) */
     maxBatch: number;
+    /** Disk low-watermark write guard in bytes; 0 disables it (default 0) */
+    minFreeBytes: number;
   };
   storage: {
     segment: {
@@ -235,6 +237,7 @@ export const SERVER_CONFIG_DEFAULTS: ServerConfig = {
     maxBufferBytes: 268_435_456,
     maxPendingPoints: 2_000_000,
     maxBatch: 1_000_000,
+    minFreeBytes: 0,
   },
   storage: { segment: { maxBytes: 209_715_200, maxPerDay: 1_000 } },
   cache: { blocks: 256, fdGroups: 32 },
@@ -423,6 +426,7 @@ function normalizeServerConfig(raw: JsonObject): ServerConfig {
       maxBufferBytes: asInteger(write.maxBufferBytes, defaults.write.maxBufferBytes),
       maxPendingPoints: asInteger(write.maxPendingPoints, defaults.write.maxPendingPoints),
       maxBatch: asInteger(write.maxBatch, defaults.write.maxBatch),
+      minFreeBytes: Math.max(0, asInteger(write.minFreeBytes, defaults.write.minFreeBytes)),
     },
     storage: {
       segment: {
@@ -516,6 +520,7 @@ export function toEngineOptions(config: ServerConfig): EngineOptions {
     cacheFdGroups: config.cache.fdGroups,
     walEnabled: config.write.walEnabled,
     fsyncPolicy: config.write.fsyncPolicy,
+    minFreeBytes: config.write.minFreeBytes,
   };
 }
 

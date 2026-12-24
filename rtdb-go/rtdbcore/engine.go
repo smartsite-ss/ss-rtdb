@@ -534,6 +534,10 @@ func (e *Engine) WriteBatch(ctx context.Context, database string, points []types
 	if e.isClosed() {
 		return WriteResult{}, rtdberrors.New(rtdberrors.CodeInternal, "engine: write after close")
 	}
+	// Disk low-watermark guard: reject before any state change or WAL append while free space is low.
+	if err := e.assertFreeDiskSpace(); err != nil {
+		return WriteResult{}, err
+	}
 	context, err := e.database(database)
 	if err != nil {
 		return WriteResult{}, err

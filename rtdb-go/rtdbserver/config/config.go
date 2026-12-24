@@ -78,6 +78,7 @@ type Config struct {
 	MaxBufferBytes    int64
 	MaxPendingPoints  int
 	WriteMaxBatch     int
+	WriteMinFreeBytes int64
 
 	SegmentMaxBytes  int64
 	SegmentMaxPerDay int
@@ -141,6 +142,7 @@ var defaults = Config{
 	MaxBufferBytes:    268_435_456,
 	MaxPendingPoints:  2_000_000,
 	WriteMaxBatch:     1_000_000,
+	WriteMinFreeBytes: 0,
 
 	SegmentMaxBytes:  209_715_200,
 	SegmentMaxPerDay: 1000,
@@ -179,6 +181,7 @@ var clamps = map[string]bounds{
 	"compatMaxBodyBytes":  {1, 1 << 31},
 	"monitorDiskWarn":     {1, 100},
 	"monitorDiskCritical": {1, 100},
+	"minFreeBytes":        {0, 1 << 50},
 }
 
 // Default returns a copy of the built-in defaults (the Load starting point).
@@ -295,6 +298,7 @@ type configFile struct {
 		MaxBufferBytes    *int64  `json:"maxBufferBytes"`
 		MaxPendingPoints  *int    `json:"maxPendingPoints"`
 		MaxBatch          *int    `json:"maxBatch"`
+		MinFreeBytes      *int64  `json:"minFreeBytes"`
 	} `json:"write"`
 
 	Storage *struct {
@@ -487,6 +491,9 @@ func applyConfigFile(config *Config, raw []byte) error {
 		if write.MaxBatch != nil {
 			config.WriteMaxBatch = *write.MaxBatch
 		}
+		if write.MinFreeBytes != nil {
+			config.WriteMinFreeBytes = *write.MinFreeBytes
+		}
 	}
 	if file.Storage != nil && file.Storage.Segment != nil {
 		if file.Storage.Segment.MaxBytes != nil {
@@ -554,6 +561,7 @@ func (c *Config) normalize(explicitConfig bool) {
 	clampInt64("compatMaxBodyBytes", &c.CompatInfluxMaxBodyBytes)
 	clampInt("monitorDiskWarn", &c.MonitorDiskWarnPercent)
 	clampInt("monitorDiskCritical", &c.MonitorDiskCriticalPct)
+	clampInt64("minFreeBytes", &c.WriteMinFreeBytes)
 }
 
 // validate rejects unknown enum values and conflicting options (CFG-12).

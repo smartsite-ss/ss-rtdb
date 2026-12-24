@@ -203,6 +203,7 @@ there is no compaction pressure.
 systemctl stop ss-rtdb
 rtdbctl repair plant_a            # whole database
 rtdbctl repair plant_a 20261017   # one day
+rtdbctl repair plant_a --recover-wal   # explicitly salvage complete records embedded in malformed WAL lines
 systemctl start ss-rtdb
 ```
 
@@ -212,8 +213,20 @@ systemctl start ss-rtdb
 2. rebuilds missing/stale `.idx` mirrors from the `.seg` files,
 3. re-applies the WAL and discards an unparseable WAL tail.
 
+By default malformed middle WAL lines stay strict: `repair` fails with `E_CORRUPT_SEGMENT` and points at
+`--recover-wal`, dropping no data silently. Only with `--recover-wal` does it scan malformed lines for complete
+valid records, keep them, and rewrite the file atomically (report fields `recoveredWalEntries` /
+`discardedCorruptWalBytes`; contract in `spec/format/walfile-v1.md` §4.1).
+
 Checksums and CRCs mean corruption is confined to the damaged block; sealed segments are immutable, so
 already-written data is never rewritten.
+
+### After the disk filled up
+
+1. Stop the service immediately (`systemctl stop ss-rtdb`) so the write side stops failing or crash-looping.
+2. Free or expand space and verify the available bytes exceed the reserve threshold.
+3. If startup reported `E_CORRUPT_SEGMENT` (malformed WAL line), run `rtdbctl repair <db> --recover-wal` for each affected database to salvage the complete records embedded in the line, then start the service.
+4. For the long term enable `write.minFreeBytes` (for example a few GB) as a low-watermark guard so writes fail with `500 E_IO` and can be retried before the disk is actually full instead of producing failed-write fragments.
 
 ## 8. Crash recovery
 
@@ -229,6 +242,12 @@ before the WAL safe point is advanced) or still inside the WAL (group-`fsync`ed 
 `fsyncPolicy='none'` is only for scenarios where data can be reloaded. Sealed segment data is permanently
 safe. Clients only need to retry a failed batch — writes are idempotent by
 `(metric, timestamp)`.
+
+When a WAL append or `fsync` fails, the write side truncates every day file touched by the batch back to its
+pre-append length (removing the batch lines), so a full disk leaves no half line behind; if that rollback
+itself fails, the instance is poisoned and refuses further writes until restarted. If a malformed WAL line
+still remains (for example after a hard kill), default startup recovery fails with `E_CORRUPT_SEGMENT` and
+§7's `rtdbctl repair <db> --recover-wal` repairs it explicitly.
 
 Out-of-window writes (backfill) never mutate a sealed segment: the write side splits the drained points
 into single-day blocks, and historical points land in a fresh capacity segment in their own day directory;
@@ -280,9 +299,13 @@ scrape_configs:
     metrics_path: /metrics
 ```
 
-systemd liveness:
+systemd liveness (with a start-failure limit so a boot-time failure cannot restart forever and flood the journal):
 
 ```ini
+[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
 [Service]
 ExecStart=/usr/bin/node packages/server/src/main.ts
 ExecStop=/bin/kill -TERM $MAINPID
@@ -299,6 +322,7 @@ Disk alerts come from the `monitor` section (thresholds clamped to 1..100):
 | `monitor.diskPath` | `""` | Monitored path; empty = the filesystem holding `dataDir` (production `dataDir=/home/ss-rtdb/rtdb-data` monitors the `/home` partition) |
 | `monitor.diskWarnPercent` | `70` | Reaching this usage yields `status.disk.state='warning'` and `rtdb_disk_state=1` on `/metrics` |
 | `monitor.diskCriticalPercent` | `80` | Reaching this usage yields `status.disk.state='critical'` and `rtdb_disk_state=2`; an unmeasurable path reports `rtdb_disk_state=3` |
+| `write.minFreeBytes` | `0` | Independent hard write threshold (disabled by default): when > 0, a write batch is rejected with `500 E_IO` before touching the WAL while the data-root filesystem has less free space, so clients see a retryable failure before the disk is actually full |
 
 `usedPercent` is `usedBytes / (usedBytes + availableBytes)` (the same convention as `df Use%`).
 
@@ -421,3 +445,4 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-12-19 | §1 updates the sidecar persistence rule: today / active days are written when a new key appears or the file is missing; metadata bodies hold only stable keys, so writes of known keys do not rewrite them | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 two-level metadata is now strictly preloaded during `open()`: WAL replay entries are grouped by local target day and merged as stable-key overlays into both metadata levels (including WAL-only days); failures degrade to a warning and are retried by `metricCount` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 adds the v2 per-metric `metricInfo` (name / probed value type / label / unit / tags) and the `GET` / `PUT /api/v1/metrics/{db}/metadata` endpoints (see 04 §5.1); contract pointer updated to `spec/format/database-metrics-v1.md` v2.0 | Tencent Hunyuan Hy |
+| 2026-12-24 | §7 / §8 / §9.1 add full-disk handling: WAL append-failure rollback and poisoning semantics, explicit `repair --recover-wal` salvage with the "after the disk filled up" steps, the `write.minFreeBytes` low-watermark guard, and `StartLimitIntervalSec=300` / `StartLimitBurst=5` in the systemd unit | DeepSeek-V4.1-Flash |

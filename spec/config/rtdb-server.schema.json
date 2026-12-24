@@ -378,6 +378,15 @@
           "minimum": 1,
           "x-unit": "points",
           "description": "Single-batch point cap; exceeding it returns 413 E_BATCH_TOO_LARGE."
+        },
+        "minFreeBytes": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1125899906842624,
+          "x-clamp": true,
+          "x-unit": "bytes",
+          "description": "Disk low-watermark write guard: while free bytes on the data-root filesystem stay below this threshold, write batches are rejected with 500 E_IO before touching the WAL. 0 disables the guard (default)."
         }
       }
     },

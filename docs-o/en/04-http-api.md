@@ -68,8 +68,8 @@ Every non-2xx response is JSON:
 | `E_USER_EXISTS` | 409 | User name already taken |
 | `E_BATCH_TOO_LARGE` | 413 | Batch points or body bytes over the cap |
 | `E_RATE_LIMITED` | 429 | Backpressure (buffer / pending watermark) — retry after ≥1 s |
-| `E_IO` | 500 | Filesystem failure |
-| `E_CORRUPT_BLOCK` / `E_CORRUPT_SEGMENT` | 500 | Block or segment CRC / structure failure |
+| `E_IO` | 500 | Filesystem failure; includes `write.minFreeBytes` low-watermark write rejection and WAL write / `fsync` failures |
+| `E_CORRUPT_BLOCK` / `E_CORRUPT_SEGMENT` | 500 | Block or segment CRC / structure failure; a malformed middle WAL line also reports `E_CORRUPT_SEGMENT` (repair offline with `rtdbctl repair <db> --recover-wal`) |
 | `E_INTERNAL` | 500 | Unclassified internal error |
 
 ---
@@ -928,3 +928,4 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 database detail adds `metadataFiles[]` (`name` / `bytes` / `modifiedAt` for the root-level `metrics.json` / `quality.json` / `retention.json`, identical on Node and Go); the example and `spec/api/api-docs.json` summary were updated | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 adds the `GET /api/v1/databases/:db/metadata/:file` attachment-download endpoint (three-file whitelist, `query` scope, 404/400 semantics); the endpoint catalogue and `spec/api/api-docs.json` were updated | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 adds the per-metric metadata API (`GET` / `PUT /api/v1/metrics/:db/metadata`): `metrics.json` v2 adds `metricInfo` (name / probed valueType / label / unit / tags, fingerprint-bound); Node / Go dual-runtime sync, API contract endpoints 39 → 41, `spec/format/database-metrics-v1.md` upgraded to v2.0 | Tencent Hunyuan Hy |
+| 2026-12-24 | §1 error table updates `E_IO` (now also covers `write.minFreeBytes` low-watermark write rejection and WAL write / `fsync` failures) and `E_CORRUPT_SEGMENT` (a malformed middle WAL line reports it too; repair offline with `repair --recover-wal`) | DeepSeek-V4.1-Flash |

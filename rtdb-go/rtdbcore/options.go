@@ -61,8 +61,12 @@ type Options struct {
 	CacheFdGroups       int
 	// WALDisabled turns the write-ahead log off (only for scenarios where data can be reloaded).
 	// The zero value keeps the WAL enabled, matching the reference default.
-	WALDisabled     bool
-	FsyncPolicy     FsyncPolicy
+	WALDisabled bool
+	FsyncPolicy FsyncPolicy
+	// MinFreeBytes is the disk low-watermark write guard in bytes: while the free space of the
+	// data-root filesystem stays below this threshold, WriteBatch fails with E_IO before touching
+	// the WAL. 0 disables the guard (default 0).
+	MinFreeBytes    int64
 	QualityStore    QualityStorePolicy
 	QualityOnReject QualityOnReject
 }
@@ -102,6 +106,7 @@ var clamps = map[string]clampRange{
 	"cacheFdGroups":     {Min: 4, Max: 256},
 	"retentionDays":     {Min: 0, Max: 3_650},
 	"segmentMaxPerDay":  {Min: 1, Max: 1_000},
+	"minFreeBytes":      {Min: 0, Max: 1_125_899_906_842_624},
 }
 
 // ClampWarning records one out-of-range option that was clamped instead of rejected.
@@ -193,6 +198,7 @@ func (o Options) Normalize() (Options, []ClampWarning, error) {
 	options.CacheBlocks = int(clamp("cacheBlocks", int64(options.CacheBlocks)))
 	options.CacheFdGroups = int(clamp("cacheFdGroups", int64(options.CacheFdGroups)))
 	options.RetentionDays = int(clamp("retentionDays", int64(options.RetentionDays)))
+	options.MinFreeBytes = clamp("minFreeBytes", options.MinFreeBytes)
 
 	switch options.FsyncPolicy {
 	case FsyncPolicyWAL, FsyncPolicyNone:
@@ -214,7 +220,7 @@ func (o Options) Normalize() (Options, []ClampWarning, error) {
 
 // String renders the effective options for a startup log line.
 func (o Options) String() string {
-	return fmt.Sprintf("dataDir=%s segmentMaxBytes=%d blockTargetPoints=%d blockMinPoints=%d flushIntervalMs=%d cacheBlocks=%d cacheFdGroups=%d retentionDays=%d walEnabled=%t fsync=%s quality.store=%s quality.onReject=%s",
+	return fmt.Sprintf("dataDir=%s segmentMaxBytes=%d blockTargetPoints=%d blockMinPoints=%d flushIntervalMs=%d cacheBlocks=%d cacheFdGroups=%d retentionDays=%d walEnabled=%t fsync=%s minFreeBytes=%d quality.store=%s quality.onReject=%s",
 		o.DataDir, o.SegmentMaxBytes, o.BlockTargetPoints, o.BlockMinPoints, o.FlushIntervalMs,
-		o.CacheBlocks, o.CacheFdGroups, o.RetentionDays, !o.WALDisabled, o.FsyncPolicy, o.QualityStore, o.QualityOnReject)
+		o.CacheBlocks, o.CacheFdGroups, o.RetentionDays, !o.WALDisabled, o.FsyncPolicy, o.MinFreeBytes, o.QualityStore, o.QualityOnReject)
 }

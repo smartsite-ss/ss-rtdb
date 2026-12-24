@@ -131,7 +131,7 @@ rtdbctl <命令> [参数] [选项]
 | `backup <db> <dir> [--from <day>] [--to <day>]` | HTTP `POST /api/v1/backup/:db` | 把某库备份到 `<dir>/<db>`；`--from`/`--to` 限定日期范围（`yyyyMMdd`，含首末） |
 | `retention <db> [days]` | HTTP `PUT` / 本地读取 | 打印（不传 `days`）或设置保留策略 |
 | `size <db> [--by-day]` | 离线 | 某库的磁盘占用 |
-| `repair <db> [<yyyyMMdd>]` | 离线 | 重建索引、截断损坏的块尾 |
+| `repair <db> [<yyyyMMdd>] [--recover-wal]` | 离线 | 重建索引、截断损坏的块尾；`--recover-wal` 回收坏行内嵌的 WAL 记录 |
 | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 离线 | 重建日级与库级指标清单（派生缓存） |
 | `restore <db> <dir>` | 离线 | 从 `<dir>/<db>` 恢复某库 |
 | `restore <db> --archive <yyyyMMdd>` | 离线 | 恢复某个已归档日 |
@@ -283,11 +283,18 @@ Day         Files  Size
 ```bash
 rtdbctl repair plant_a             # 整库
 rtdbctl repair plant_a 20261017    # 仅某日
+rtdbctl repair plant_a --recover-wal   # 额外回收坏行内嵌的完整 WAL 记录
 ```
 
 幂等的离线维护：截断半写的块尾（CRC 校验失败）、从 `.seg` 文件重建 `.idx` 镜像、
 重放或丢弃 WAL 尾部。可安全重复执行。报告项包括 `truncatedSegments`、`rebuiltIndexes`、
 `replayedWalEntries`、`discardedWalTailBytes`。
+
+默认严格模式遇到 WAL 中间坏行会返回 `E_CORRUPT_SEGMENT`（错误信息提示使用 `--recover-wal`），
+不会静默丢数据。显式加 `--recover-wal` 时逐行扫描坏行，把其中能完整解析的合法记录
+（包括多条记录粘连、或前后带残片）重新编码保留，无法归属的字节丢弃，并在报告
+`recoveredWalEntries` / `discardedCorruptWalBytes` 中给出数量；文件以原子重写方式落盘，
+重复执行幂等（契约见 `spec/format/walfile-v1.md` §4.1）。
 
 ### 2.12 `user`
 
@@ -405,3 +412,4 @@ systemctl start ss-rtdb
 | 2026-12-17 | §2 `--restart` 内置安装器：版本校验等待默认值由 30 秒改为 180 秒（`RTDB_WAIT` 可调，覆盖大库启动 30–60 秒场景）；回滚前先停止仍在启动的新实例再切回旧 release，避免旧软链下残留新进程 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §2 命令表与新增 §2.14 登记离线子命令 `metadata rebuild <db> [--from/--to]`（日级 + 库级指标清单、`--json` 载荷、须停服执行）；修正 08 §1 对该小节的交叉引用 | Tencent Hunyuan Hy |
 | 2026-12-19 | §2.14 改为当天与活跃日同样落盘，并合并缓冲中的新 key | Tencent Hunyuan Hy |
+| 2026-12-24 | §2.2 命令表与 §2.11 `repair` 登记 `--recover-wal` 布尔开关（显式离线回收 WAL 坏行内嵌的完整记录、原子重写、幂等，报告新增 `recoveredWalEntries` / `discardedCorruptWalBytes`；默认仍严格返回 `E_CORRUPT_SEGMENT`） | DeepSeek-V4.1-Flash |

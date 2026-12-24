@@ -153,6 +153,12 @@ export interface EngineOptions {
   /** Default 'wal': group fsync after WAL append */
   fsyncPolicy?: 'wal' | 'none';
   /**
+   * Disk low-watermark write guard (bytes): when > 0, a write batch is rejected with E_IO before touching
+   * the WAL while the free space of the data-root filesystem stays below this threshold. 0 disables it
+   * (default 0; clamped to 0..1 PiB).
+   */
+  minFreeBytes?: number;
+  /**
    * Which quality levels are persisted (buffer -> WAL -> segment); default `'all'` (Good / Uncertain / Bad).
    * A per-database `{database}/quality.json` overrides it (Storage Design §3.1.5).
    */
@@ -176,6 +182,7 @@ export const ENGINE_DEFAULTS = {
   cacheFdGroups: 32,
   walEnabled: true,
   fsyncPolicy: 'wal',
+  minFreeBytes: 0,
   qualityStore: 'all',
   qualityOnReject: 'reject',
 } as const;
@@ -192,6 +199,7 @@ export const ENGINE_CLAMPS = {
   cacheFdGroups: { min: 4, max: 256 },
   retentionDays: { min: 0, max: 3_650 },
   segmentMaxPerDay: { min: 1, max: 1_000 },
+  minFreeBytes: { min: 0, max: 1_125_899_906_842_624 },
 } as const;
 
 /** Names of clampable config items (= keys of ENGINE_CLAMPS) */

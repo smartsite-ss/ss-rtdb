@@ -37,7 +37,7 @@ import { truncateSync } from 'node:fs';
 import { ERROR_CODE, RtdbError } from './errors.ts';
 import { SegmentReader } from './segment-reader.ts';
 import type { SegmentStore } from './segment-store.ts';
-import { readWalFileEntries, repairWalFileTail } from './wal.ts';
+import { readWalFileEntries, recoverWalFile, repairWalFileTail } from './wal.ts';
 import type { WalEntry } from './wal.ts';
 
 /* ---------- Public types ---------- */
@@ -51,6 +51,11 @@ export interface RecoveryOptions {
   databases?: readonly string[];
   /** Whether to verify and rebuild the `.idx` mirror when inconsistent; default true */
   verifyIndexMirror?: boolean;
+  /**
+   * Explicit WAL salvage (`rtdbctl repair --recover-wal`): malformed WAL lines are scanned for embedded
+   * complete records instead of aborting with E_CORRUPT_SEGMENT. Default false keeps startup strict.
+   */
+  recoverWal?: boolean;
 }
 
 export interface SegmentRecoveryReport {
@@ -76,6 +81,10 @@ export interface WalRecoveryReport {
   entryCount: number;
   /** Bytes of the trailing partial line that were truncated */
   discardedTailBytes: number;
+  /** Complete records salvaged from malformed lines (`recoverWal` only) */
+  recoveredEntryCount: number;
+  /** Bytes of malformed lines dropped (`recoverWal` only) */
+  discardedCorruptBytes: number;
   fileBytes: number;
 }
 
@@ -101,6 +110,10 @@ export interface RecoveryReport {
   replayedEntryCount: number;
   /** Total discarded WAL trailing partial-line bytes */
   discardedWalTailBytes: number;
+  /** Total WAL records salvaged from malformed lines (`recoverWal` only) */
+  recoveredWalEntryCount: number;
+  /** Total bytes of malformed WAL lines dropped (`recoverWal` only) */
+  discardedCorruptWalBytes: number;
 }
 
 /* ---------- Recovery entry point ---------- */
@@ -114,6 +127,7 @@ export function recoverDataRoot(options: RecoveryOptions): RecoveryReport {
   const store = options.store;
   const reader = options.reader ?? new SegmentReader({ store });
   const verifyIndexMirror = options.verifyIndexMirror ?? true;
+  const recoverWal = options.recoverWal ?? false;
   const databases = options.databases === undefined ? store.listDatabases() : [...options.databases];
 
   const report: RecoveryReport = {
@@ -124,6 +138,8 @@ export function recoverDataRoot(options: RecoveryOptions): RecoveryReport {
     rebuiltIndexCount: 0,
     replayedEntryCount: 0,
     discardedWalTailBytes: 0,
+    recoveredWalEntryCount: 0,
+    discardedCorruptWalBytes: 0,
   };
 
   for (const database of databases) {
@@ -175,16 +191,23 @@ export function recoverDataRoot(options: RecoveryOptions): RecoveryReport {
       }
 
       const walFilePath = store.walFilePath(database, dateNumber);
-      const walReport = readWalFileEntries(walFilePath, dateNumber);
+      const walReport = recoverWal
+        ? recoverWalFile(walFilePath, dateNumber)
+        : readWalFileEntries(walFilePath, dateNumber);
       if (walReport.fileBytes === 0) continue;
 
-      const discardedTailBytes = repairWalFileTail(walFilePath, walReport.validBytes);
+      // When recoverWal rewrote a corrupt file the trailing half line is already gone; the report still
+      // carries the original trailing byte count so both paths agree.
+      repairWalFileTail(walFilePath, walReport.validBytes);
+      const discardedTailBytes = walReport.discardedTailBytes;
       databaseReport.walFiles.push({
         database,
         dateNumber,
         walFilePath,
         entryCount: walReport.entries.length,
         discardedTailBytes,
+        recoveredEntryCount: walReport.recoveredEntries,
+        discardedCorruptBytes: walReport.discardedCorruptBytes,
         fileBytes: walReport.fileBytes,
       });
       // Append one by one instead of `push(...entries)`: a 5 s WAL window at a few tens of
@@ -193,6 +216,8 @@ export function recoverDataRoot(options: RecoveryOptions): RecoveryReport {
       for (const entry of walReport.entries) databaseReport.replayedEntries.push(entry);
       report.replayedEntryCount += walReport.entries.length;
       report.discardedWalTailBytes += discardedTailBytes;
+      report.recoveredWalEntryCount += walReport.recoveredEntries;
+      report.discardedCorruptWalBytes += walReport.discardedCorruptBytes;
     }
 
     report.databases.push(databaseReport);

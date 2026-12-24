@@ -156,7 +156,9 @@ func serveCommand(environment *Environment) (int, error) {
 	cfg := environment.Config
 	ctx, cancel := context.WithCancel(environment.Context())
 	defer cancel()
-	engine, err := rtdbcore.Open(ctx, rtdbcore.DefaultOptions(cfg.DataDir))
+	engineOptions := rtdbcore.DefaultOptions(cfg.DataDir)
+	engineOptions.MinFreeBytes = cfg.WriteMinFreeBytes
+	engine, err := rtdbcore.Open(ctx, engineOptions)
 	if err != nil {
 		return 1, err
 	}
@@ -708,7 +710,7 @@ func repairCommand(environment *Environment) (int, error) {
 		}
 		dateNumber = &parsed
 	}
-	summary, err := RepairDatabase(environment.DataDir, database, dateNumber)
+	summary, err := RepairDatabase(environment.DataDir, database, dateNumber, environment.Args.FlagBool("recover-wal"))
 	if err != nil {
 		return 1, err
 	}
@@ -725,6 +727,8 @@ func repairCommand(environment *Environment) (int, error) {
 		{"rebuiltIndexes", strconv.Itoa(summary.RebuiltIndexCount)},
 		{"replayedWalEntries", strconv.Itoa(summary.ReplayedEntryCount)},
 		{"discardedWalTailBytes", formatBytes(summary.DiscardedWalTailBytes)},
+		{"recoveredWalEntries", strconv.Itoa(summary.RecoveredWalEntries)},
+		{"discardedCorruptWalBytes", formatBytes(summary.DiscardedCorruptWalBytes)},
 	}
 	printRecord(environment.Out, environment.JSON, lines, summary)
 	return 0, nil

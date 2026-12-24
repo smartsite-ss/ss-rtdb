@@ -28,6 +28,8 @@ await rtdb.close();   // 刷盘、封存活动段、截断 WAL、释放锁
 未调用 `close()` 就崩溃也是安全的 —— 恢复时会重放 WAL。`fsyncPolicy='wal'`（默认）下**不丢点**：
 持久化顺序是「块写入段文件 → fsync 段文件 → 推进 WAL 安全点」，因此任意时刻，点要么已在段文件中
 （已 fsync），要么仍在 WAL 中（每次追加后成组 fsync）——WAL 被截断前，它承载的点必然已落段并落盘。
+WAL 追加或 fsync 失败时，引擎先把本次批次已触及的日期文件截回追加前长度再返回错误（失败批次不进缓冲、
+不锁指标类型）；若回滚本身失败，该引擎实例拒绝后续写入（`E_IO`）直到重新打开。
 
 ### 数据根锁
 
@@ -60,6 +62,7 @@ await rtdb.close();   // 刷盘、封存活动段、截断 WAL、释放锁
 | `cacheFdGroups` | `32` | 打开的段文件句柄的 LRU 条目数。 |
 | `walEnabled` | `true` | 仅当数据可重新生成时才关闭。 |
 | `fsyncPolicy` | `wal` | `wal` = 每次 WAL 追加后成组 fsync，且块落段后先 fsync 段文件再推进 WAL 安全点；`none` = 依赖操作系统（仅限可重灌数据）。 |
+| `minFreeBytes` | `0` | 磁盘低水位写保护（字节，钳制 0..1 PiB）：> 0 时数据根文件系统可用空间低于该阈值即在进入 WAL 前拒绝整批（`E_IO`）；`0` 关闭（默认）。 |
 | `qualityStore` | `all` | 质量落盘阈值：`all`（好/不确定/坏全存）\| `good-uncertain`（丢 Bad）\| `good`（只存 Good）。库级 `{database}/quality.json` 优先于该全局值（与 `retention.json` 同风格，启动时读取）。 |
 | `qualityOnReject` | `reject` | 低于阈值时：`reject` 整批抛 `E_QUALITY_REJECTED`（不进 WAL）；`drop` 丢弃该点并累加 `stats.write.qualityDropped`。 |
 
@@ -68,6 +71,9 @@ await rtdb.close();   // 刷盘、封存活动段、截断 WAL、释放锁
 ---
 
 ## 3. 写入
+
+`writeBatch` 在改变任何状态之前先执行整批校验、磁盘低水位检查（`minFreeBytes`）与背压检查：任一项不通过
+即整批拒绝（不写 WAL、不锁指标类型、不计入统计）。
 
 ```ts
 const { accepted } = await rtdb.writeBatch('plant_a', [
@@ -287,3 +293,4 @@ main()
 | 2026-12-19 | §5 补充 `rebuildMetricMetadata`（Go `Engine.RebuildMetricMetadata`）范围重建 API 与两级元数据说明；契约见 `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` 改为今天与活动日也落盘；新 key 触发一次派生文件刷新，且只存稳定指标名 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5 说明两级指标元数据在 `open()` 期间预加载（含 WAL 重放稳定指标名与仅有 WAL 的日期），`metricCount` 快速路径随之更新 | DeepSeek-V4.1-Flash |
+| 2026-12-24 | §1 / §2 / §3 补充 WAL 追加失败回滚（失败回滚全部已触及日期文件，回滚失败则实例拒绝后续写入）与 `minFreeBytes` 磁盘低水位写保护（默认 0 关闭，可用空间不足时整批 `E_IO` 且无任何状态变更） | DeepSeek-V4.1-Flash |

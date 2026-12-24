@@ -40,7 +40,7 @@
  * with the 5s timer); the public API is uniformly wrapped as `Promise` (§2.2).
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PerformanceObserver } from 'node:perf_hooks';
@@ -510,6 +510,8 @@ export class RtdbEngine {
   readonly cacheFdGroups: number;
   readonly walEnabled: boolean;
   readonly fsyncPolicy: 'wal' | 'none';
+  /** Disk low-watermark write guard in bytes (already clamped; 0 = disabled) */
+  readonly minFreeBytes: number;
   /** Archive landing directory (absolute path; default `{dataDir}/archive`) */
   readonly archiveDir: string;
   /** Whether to archive each whole day as tar.gz before expiration deletion */
@@ -594,6 +596,7 @@ export class RtdbEngine {
     this.cacheFdGroups = clampAndWarn('cacheFdGroups', options.cacheFdGroups ?? ENGINE_DEFAULTS.cacheFdGroups);
     this.walEnabled = options.walEnabled ?? ENGINE_DEFAULTS.walEnabled;
     this.fsyncPolicy = options.fsyncPolicy ?? ENGINE_DEFAULTS.fsyncPolicy;
+    this.minFreeBytes = clampAndWarn('minFreeBytes', options.minFreeBytes ?? ENGINE_DEFAULTS.minFreeBytes);
     this.archiveBeforeDelete = options.archiveBeforeDelete ?? ENGINE_DEFAULTS.archiveBeforeDelete;
     this.archiveDir = resolve(options.archiveDir ?? join(this.dataDir, ARCHIVE_DIRECTORY_NAME));
     // Unknown values fall back to the defaults (same loose parser the server config uses; Storage Design §3.1.5)
@@ -730,6 +733,8 @@ export class RtdbEngine {
   async writeBatch(database: string, points: WritePoint[]): Promise<{ accepted: number }> {
     this.requireOpen();
     if (points.length === 0) return { accepted: 0 };
+    // 0. Disk low-watermark guard: reject before any state change or WAL append while free space is low
+    this.assertFreeDiskSpace();
 
     const context = this.requireContext(database);
     // 1. Whole-batch validation + two-watermark backpressure (zero state change; a rejected batch never enters the WAL)
@@ -753,6 +758,31 @@ export class RtdbEngine {
     this.markMetricMetadataDirtyForNonTodayWrite(database, deduped);
     this.tryCompleteBatches(context);
     return { accepted: result.accepted };
+  }
+
+  /**
+   * Disk low-watermark write guard (`write.minFreeBytes`): when configured > 0, compare the unprivileged
+   * available bytes of the data-root filesystem with the threshold and throw E_IO while it is lower.
+   * Unmeasurable filesystems fail open so writes are never blocked by a statfs limitation.
+   */
+  private assertFreeDiskSpace(): void {
+    if (this.minFreeBytes <= 0) return;
+    let stats: ReturnType<typeof statfsSync>;
+    try {
+      stats = statfsSync(this.dataDir);
+    } catch {
+      return;
+    }
+    const blockSize = Number(stats.bsize);
+    const availableBlocks = Number(stats.bavail);
+    if (!Number.isFinite(blockSize) || !Number.isFinite(availableBlocks) || blockSize <= 0) return;
+    const availableBytes = Math.max(0, availableBlocks * blockSize);
+    if (availableBytes < this.minFreeBytes) {
+      throw new RtdbError(
+        ERROR_CODE.Io,
+        `Insufficient free disk space at ${this.dataDir}: ${availableBytes} bytes available is below write.minFreeBytes (${this.minFreeBytes})`,
+      );
+    }
   }
 
   /**

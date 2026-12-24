@@ -30,7 +30,9 @@ without `close()` is safe — recovery replays the WAL. With `fsyncPolicy='wal'`
 are lost**: the durability order is "blocks written to the segment → `fsync` the segment → advance the WAL
 safe point", so at any instant a point is either inside a segment file (already fsynced) or still inside
 the WAL (group-fsynced on every append) — the WAL is only truncated after the points it carried are durable
-in a segment.
+in a segment. If a WAL append or `fsync` fails, the engine truncates every day file touched by the batch back
+to its pre-append length before returning the error (the failed batch enters no buffer and locks no metric
+type); if that rollback itself fails, the instance refuses further writes (`E_IO`) until reopened.
 
 ### Data-root lock
 
@@ -64,6 +66,7 @@ All options are optional except `dataDir`.
 | `cacheFdGroups` | `32` | LRU entries for open segment handles. |
 | `walEnabled` | `true` | Disable only for reloadable data. |
 | `fsyncPolicy` | `wal` | `wal` = group fsync per WAL append, plus a segment fsync before the WAL safe point is advanced; `none` = rely on the OS (reloadable data only). |
+| `minFreeBytes` | `0` | Disk low-watermark write guard (bytes, clamped to 0..1 PiB): when > 0, a batch is rejected with `E_IO` before touching the WAL while the data-root filesystem has less free space; `0` disables it (default). |
 | `qualityStore` | `all` | Quality store threshold: `all` (Good/Uncertain/Bad all stored) \| `good-uncertain` (drop Bad) \| `good` (Good only). A per-database `{database}/quality.json` wins over this global value (read at startup, same style as `retention.json`). |
 | `qualityOnReject` | `reject` | Below the threshold: `reject` fails the whole batch with `E_QUALITY_REJECTED` (nothing reaches the WAL); `drop` discards the point and increments `stats.write.qualityDropped`. |
 
@@ -73,6 +76,10 @@ the clamp table).
 ---
 
 ## 3. Writing
+
+Before changing any state, `writeBatch` runs whole-batch validation, the disk low-watermark check
+(`minFreeBytes`) and the backpressure checks: any failure rejects the whole batch (nothing reaches the WAL,
+no metric type is locked, no counters change).
 
 ```ts
 const { accepted } = await rtdb.writeBatch('plant_a', [
@@ -298,3 +305,4 @@ main()
 | 2026-12-19 | §5 adds the `rebuildMetricMetadata` (Go `Engine.RebuildMetricMetadata`) range-rebuild API and the two-level metadata description; contract in `spec/format/database-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` now persist today and the active day; a new metric key refreshes the derived files once, with only stable keys stored | Tencent Hunyuan Hy |
 | 2026-12-19 | §5 documents that the two metadata levels are preloaded during `open()` (including WAL-replayed stable keys and WAL-only days); the `metricCount` fast-path wording follows | DeepSeek-V4.1-Flash |
+| 2026-12-24 | §1 / §2 / §3 add WAL append-failure rollback (all touched day files are truncated back; a failed rollback makes the instance refuse further writes) and the `minFreeBytes` disk low-watermark write guard (default 0 disabled; below the threshold a batch fails with `E_IO` and no state changes) | DeepSeek-V4.1-Flash |

@@ -76,7 +76,8 @@ ss-rtdb/            （仓库根目录，或发布包的根目录）
     "flushIntervalMs": 5000,
     "maxBufferBytes": 268435456,
     "maxPendingPoints": 2000000,
-    "maxBatch": 1000000
+    "maxBatch": 1000000,
+    "minFreeBytes": 0
   },
 
   "storage": { "segment": { "maxBytes": 209715200, "maxPerDay": 1000 } },
@@ -148,6 +149,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `write.maxBufferBytes` | `268435456` | 尚未成块的点所占内存水位；超限 → `429`。 |
 | `write.maxPendingPoints` | `2000000` | 未落盘点数水位；超限 → `429`。 |
 | `write.maxBatch` | `1000000` | 单次写入请求的最大点数；超限 → `413`。 |
+| `write.minFreeBytes` | `0` | 磁盘低水位写保护（字节）：> 0 时，数据根文件系统可用空间低于该值时写入批次在进入 WAL 前被拒绝，返回 `500 E_IO`；`0` 关闭（默认）。文件系统不可测时放行。 |
 | `storage.segment.maxBytes` | `209715200` | 段文件软上限（200 MiB）；滚动只在块边界发生。 |
 | `storage.segment.maxPerDay` | `1000` | 单个日目录内最大段文件数。 |
 | `cache.blocks` | `256` | 已解码块的 LRU 条目数。 |
@@ -172,6 +174,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `storage.segment.maxPerDay` | 1 | 1 000 |
 | `monitor.diskWarnPercent` | 1 | 100 |
 | `monitor.diskCriticalPercent` | 1 | 100 |
+| `write.minFreeBytes` | 0 | 1 PiB（`1125899906842624`） |
 
 ### 兼容层（`compat.influx`）
 
@@ -344,3 +347,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；相关命令与路径同步更新 | DeepSeek-V4.1-Flash |
 | 2026-12-06 | `auth.enabled` 默认改为 `false`（Web 控制台免登录进入 `open access`），引导管理员口令统一为 `admin` / `admin`；同步配置示例、§3 键表、§6.4 与 Node/Go 内置默认值 | Tencent Hunyuan Hy |
 | 2026-12-15 | §2 / §3 新增 `monitor` 配置段：`diskPath`（留空 = `dataDir` 所在文件系统）、`diskWarnPercent`（默认 70）、`diskCriticalPercent`（默认 80），并补钳制范围 1..100；磁盘监控接口见 04 §8、运维基线见 08 §9 | DeepSeek-V4.1-Flash |
+| 2026-12-24 | §2 示例 / §3 键表与钳制范围新增 `write.minFreeBytes`（磁盘低水位写保护，默认 `0` 关闭；> 0 时可用空间低于阈值在进入 WAL 前返回 `500 E_IO`，`0..1 PiB` 钳制）；同步 `spec/config/rtdb-server.schema.json` 与 `conf/rtdb-server.json` | DeepSeek-V4.1-Flash |

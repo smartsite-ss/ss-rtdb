@@ -33,6 +33,9 @@ type Options struct {
 	Databases []string
 	// SkipIndexMirror disables `.idx` verification/rebuild.
 	SkipIndexMirror bool
+	// RecoverWal enables explicit WAL salvage: malformed lines are scanned for embedded complete records
+	// instead of aborting startup. Default false keeps the strict E_CORRUPT_SEGMENT rule.
+	RecoverWal bool
 }
 
 // SegmentReport describes one inspected segment.
@@ -49,12 +52,14 @@ type SegmentReport struct {
 
 // WalReport describes one recovered day file.
 type WalReport struct {
-	Database           string
-	DateNumber         uint32
-	Path               string
-	EntryCount         int
-	DiscardedTailBytes int64
-	FileBytes          int64
+	Database              string
+	DateNumber            uint32
+	Path                  string
+	EntryCount            int
+	RecoveredEntryCount   int
+	DiscardedCorruptBytes int64
+	DiscardedTailBytes    int64
+	FileBytes             int64
 }
 
 // DatabaseReport groups one database's recovery outcome.
@@ -68,13 +73,15 @@ type DatabaseReport struct {
 
 // Report is the result of one recovery pass.
 type Report struct {
-	Databases             []DatabaseReport
-	SegmentCount          int
-	TruncatedSegmentCount int
-	TruncatedBytes        int64
-	RebuiltIndexCount     int
-	ReplayedEntryCount    int
-	DiscardedWalTailBytes int64
+	Databases                []DatabaseReport
+	SegmentCount             int
+	TruncatedSegmentCount    int
+	TruncatedBytes           int64
+	RebuiltIndexCount        int
+	ReplayedEntryCount       int
+	RecoveredWalEntryCount   int
+	DiscardedWalTailBytes    int64
+	DiscardedCorruptWalBytes int64
 }
 
 var (
@@ -148,29 +155,40 @@ func Recover(options Options) (Report, error) {
 			}
 
 			walPath := filepath.Join(dayDirectory, fmt.Sprintf("%08d.wal", dateNumber))
-			walRead, err := wal.ReadFile(walPath, dateNumber)
+			var walRead wal.Report
+			if options.RecoverWal {
+				walRead, err = wal.RecoverFile(walPath, dateNumber)
+			} else {
+				walRead, err = wal.ReadFile(walPath, dateNumber)
+			}
 			if err != nil {
 				return report, err
 			}
 			if walRead.FileBytes == 0 {
 				continue
 			}
-			discarded, err := wal.RepairTail(walPath, walRead.ValidBytes)
-			if err != nil {
+			if _, err := wal.RepairTail(walPath, walRead.ValidBytes); err != nil {
 				return report, err
 			}
+			// RecoverFile may have rewritten the file (already dropping the tail); the report always
+			// carries the original trailing-half-line byte count so both paths agree.
+			discarded := walRead.DiscardedTailBytes
 			databaseReport.WalFiles = append(databaseReport.WalFiles, WalReport{
-				Database:           database,
-				DateNumber:         dateNumber,
-				Path:               walPath,
-				EntryCount:         len(walRead.Entries),
-				DiscardedTailBytes: discarded,
-				FileBytes:          walRead.FileBytes,
+				Database:              database,
+				DateNumber:            dateNumber,
+				Path:                  walPath,
+				EntryCount:            len(walRead.Entries),
+				RecoveredEntryCount:   walRead.RecoveredEntries,
+				DiscardedCorruptBytes: walRead.DiscardedCorruptBytes,
+				DiscardedTailBytes:    discarded,
+				FileBytes:             walRead.FileBytes,
 			})
 			for _, entry := range walRead.Entries {
 				databaseReport.ReplayedEntries = append(databaseReport.ReplayedEntries, entry)
 			}
 			report.ReplayedEntryCount += len(walRead.Entries)
+			report.RecoveredWalEntryCount += walRead.RecoveredEntries
+			report.DiscardedCorruptWalBytes += walRead.DiscardedCorruptBytes
 			report.DiscardedWalTailBytes += discarded
 		}
 		report.Databases = append(report.Databases, databaseReport)

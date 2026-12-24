@@ -416,7 +416,12 @@ async function repairCommand(environment: CliEnvironment): Promise<number> {
     if (dateNumber === null) throw new UsageError(`date must use the yyyyMMdd form: ${dateArgument}`);
   }
 
-  const summary = repairDatabase(environment.dataDir, database, dateNumber);
+  const summary = repairDatabase(
+    environment.dataDir,
+    database,
+    dateNumber,
+    flagBoolean(environment.parsed, 'recover-wal'),
+  );
   printRecord(
     environment,
     [
@@ -428,6 +433,8 @@ async function repairCommand(environment: CliEnvironment): Promise<number> {
       ['rebuiltIndexes', String(summary.rebuiltIndexCount)],
       ['replayedWalEntries', String(summary.replayedEntryCount)],
       ['discardedWalTailBytes', formatBytes(summary.discardedWalTailBytes)],
+      ['recoveredWalEntries', String(summary.recoveredWalEntries)],
+      ['discardedCorruptWalBytes', formatBytes(summary.discardedCorruptWalBytes)],
     ],
     summary,
   );

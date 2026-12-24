@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"smartsite.top/ss-rtdb/rtdb-go/internal/atomicfile"
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 )
 
@@ -37,6 +38,10 @@ type Report struct {
 	// DiscardedTailBytes belongs to a trailing line without `\n` (power-loss half line).
 	DiscardedTailBytes int64
 	FileBytes          int64
+	// RecoveredEntries counts complete records salvaged from malformed lines by RecoverFile.
+	RecoveredEntries int
+	// DiscardedCorruptBytes counts malformed fragments dropped by RecoverFile.
+	DiscardedCorruptBytes int64
 }
 
 var decimalIntegerPattern = regexp.MustCompile(`^-?\d+$`)
@@ -66,7 +71,8 @@ func ReadFile(path string, dateNumber uint32) (Report, error) {
 		if len(line) > 0 {
 			entry, parseErr := parseLine(line)
 			if parseErr != nil {
-				return report, rtdberrors.Wrap(rtdberrors.CodeCorruptSegment, parseErr, "wal: %s line %d", path, lineNumber)
+				return report, rtdberrors.Wrap(rtdberrors.CodeCorruptSegment, parseErr,
+					"wal: %s line %d (run 'rtdbctl repair <db> --recover-wal' offline to salvage embedded records)", path, lineNumber)
 			}
 			report.Entries = append(report.Entries, entry)
 		}
@@ -225,19 +231,148 @@ func appendJSONString(dst []byte, value string) []byte {
 }
 
 // parseLine decodes one line with JSON-number precision preserved (timestamps and i64 values never pass
-// through float64 unless the text itself is fractional).
+// through float64 unless the text itself is fractional). Trailing non-whitespace after the object is
+// rejected so two glued records can never make the reader silently keep only the first one.
 func parseLine(line []byte) (Entry, error) {
-	decoder := json.NewDecoder(bytes.NewReader(line))
+	entry, consumed, err := decodePrefix(line)
+	if err != nil {
+		return Entry{}, err
+	}
+	if trailing := bytes.TrimSpace(line[consumed:]); len(trailing) > 0 {
+		return Entry{}, fmt.Errorf("line is not valid JSON: trailing data after the object")
+	}
+	return entry, nil
+}
+
+// decodePrefix decodes one JSON record from the start of data and returns the number of bytes consumed.
+func decodePrefix(data []byte) (Entry, int, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var decoded any
 	if err := decoder.Decode(&decoded); err != nil {
-		return Entry{}, fmt.Errorf("line is not valid JSON: %w", err)
+		return Entry{}, 0, fmt.Errorf("line is not valid JSON: %w", err)
 	}
 	record, ok := decoded.(map[string]any)
 	if !ok {
-		return Entry{}, fmt.Errorf("line is not a JSON object")
+		return Entry{}, 0, fmt.Errorf("line is not a JSON object")
+	}
+	entry, err := decodeRecord(record)
+	if err != nil {
+		return Entry{}, 0, err
+	}
+	return entry, int(decoder.InputOffset()), nil
+}
+
+// recordStart is the canonical first bytes of every WAL line; RecoverFile scans for it inside malformed
+// lines to find complete records that were glued to garbage or to another record.
+var recordStart = []byte(`{"m":`)
+
+// salvageLine extracts every complete, well-formed record embedded in a malformed line. It returns the
+// decoded entries together with the number of bytes those records covered in the original line.
+func salvageLine(line []byte) ([]Entry, int) {
+	var entries []Entry
+	recoveredBytes := 0
+	searchFrom := 0
+	for searchFrom < len(line) {
+		offset := bytes.Index(line[searchFrom:], recordStart)
+		if offset < 0 {
+			break
+		}
+		start := searchFrom + offset
+		entry, consumed, err := decodePrefix(line[start:])
+		if err != nil {
+			searchFrom = start + 1
+			continue
+		}
+		entries = append(entries, entry)
+		recoveredBytes += consumed
+		searchFrom = start + consumed
+	}
+	return entries, recoveredBytes
+}
+
+// RecoverFile is the explicit offline salvage pass behind `rtdbctl repair <db> --recover-wal`. It reads
+// every complete line: well-formed lines are kept verbatim; a malformed line is scanned for complete
+// records (one or more) and those records are re-encoded into the rewritten file; bytes that cannot be
+// attributed to a valid record are dropped. The trailing half line follows the normal repair rule
+// (ValidBytes stops before it; the caller truncates it via RepairTail). When a malformed line was found
+// the file is rewritten atomically, so a power loss during salvage cannot corrupt the retained records.
+func RecoverFile(path string, dateNumber uint32) (Report, error) {
+	report := Report{DateNumber: dateNumber, Path: path}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return report, nil
+		}
+		return report, rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: read %s", path)
+	}
+	report.FileBytes = int64(len(content))
+
+	var rewritten bytes.Buffer
+	completeBytes := 0
+	corruptFound := false
+	cursor := 0
+	lineNumber := 0
+	for cursor < len(content) {
+		newline := bytes.IndexByte(content[cursor:], '\n')
+		if newline < 0 {
+			break
+		}
+		lineNumber++
+		rawLine := content[cursor : cursor+newline]
+		cursor += newline + 1
+		completeBytes = cursor
+
+		line := bytes.TrimSpace(rawLine)
+		if len(line) == 0 {
+			rewritten.Write(rawLine)
+			rewritten.WriteByte('\n')
+			continue
+		}
+		entry, parseErr := parseLine(line)
+		if parseErr == nil {
+			report.Entries = append(report.Entries, entry)
+			rewritten.Write(rawLine)
+			rewritten.WriteByte('\n')
+			continue
+		}
+
+		corruptFound = true
+		salvaged, recoveredBytes := salvageLine(line)
+		report.RecoveredEntries += len(salvaged)
+		if discarded := len(line) - recoveredBytes; discarded > 0 {
+			report.DiscardedCorruptBytes += int64(discarded)
+		}
+		for _, salvagedEntry := range salvaged {
+			encoded, encodeErr := appendLine(nil, Point{
+				MetricName: salvagedEntry.MetricName,
+				Timestamp:  salvagedEntry.Timestamp,
+				Value:      salvagedEntry.Value,
+				Quality:    salvagedEntry.Quality,
+			})
+			if encodeErr != nil {
+				return report, rtdberrors.Wrap(rtdberrors.CodeInternal, encodeErr,
+					"wal: re-encode a salvaged record of %s line %d", path, lineNumber)
+			}
+			rewritten.Write(encoded)
+			report.Entries = append(report.Entries, salvagedEntry)
+		}
 	}
 
+	report.DiscardedTailBytes = report.FileBytes - int64(completeBytes)
+	if !corruptFound {
+		report.ValidBytes = int64(completeBytes)
+		return report, nil
+	}
+	if err := atomicfile.Write(path, rewritten.Bytes(), 0o644); err != nil {
+		return report, rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: rewrite %s", path)
+	}
+	report.ValidBytes = int64(rewritten.Len())
+	return report, nil
+}
+
+// decodeRecord validates the fields of one decoded JSON object.
+func decodeRecord(record map[string]any) (Entry, error) {
 	metricName, ok := record["m"].(string)
 	if !ok || metricName == "" {
 		return Entry{}, fmt.Errorf("line has an illegal metric name")

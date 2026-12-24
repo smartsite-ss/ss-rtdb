@@ -136,7 +136,7 @@ rtdbctl <command> [arguments] [options]
 | `backup <db> <dir> [--from <day>] [--to <day>]` | HTTP `POST /api/v1/backup/:db` | Back a database up to `<dir>/<db>`; `--from`/`--to` restrict the day range (`yyyyMMdd`, inclusive) |
 | `retention <db> [days]` | HTTP `PUT` / local read | Print (no `days`) or set the retention policy |
 | `size <db> [--by-day]` | offline | On-disk size of a database |
-| `repair <db> [<yyyyMMdd>]` | offline | Rebuild indexes, truncate corrupt block tails |
+| `repair <db> [<yyyyMMdd>] [--recover-wal]` | offline | Rebuild indexes, truncate corrupt block tails; `--recover-wal` salvages WAL records embedded in malformed lines |
 | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | offline | Rebuild the day and database metric inventories (derived caches) |
 | `restore <db> <dir>` | offline | Restore a database from `<dir>/<db>` |
 | `restore <db> --archive <yyyyMMdd>` | offline | Restore one archived day |
@@ -293,11 +293,19 @@ aggregate-only.
 ```bash
 rtdbctl repair plant_a             # whole database
 rtdbctl repair plant_a 20261017    # one day only
+rtdbctl repair plant_a --recover-wal   # also salvage complete records embedded in malformed WAL lines
 ```
 
 Idempotent offline maintenance: truncates half-written block tails (CRC failure), rebuilds `.idx`
 mirrors from the `.seg` files, and replays/discards the WAL tail. Safe to re-run. Reports
 `truncatedSegments`, `rebuiltIndexes`, `replayedWalEntries`, `discardedWalTailBytes`.
+
+In the default strict mode a malformed middle WAL line fails with `E_CORRUPT_SEGMENT` (the error
+message points at `--recover-wal`); no data is dropped silently. With `--recover-wal`, each malformed
+line is scanned for complete valid records (glued records or records wrapped in fragments), which are
+re-encoded and kept, while bytes that cannot be attributed to a valid record are dropped; the report
+carries `recoveredWalEntries` / `discardedCorruptWalBytes`. The file is rewritten atomically and the
+operation is idempotent (contract in `spec/format/walfile-v1.md` §4.1).
 
 ### 2.12 `user`
 
@@ -425,3 +433,4 @@ systemctl start ss-rtdb
 | 2026-12-17 | §2 `--restart` built-in installer: the version-check wait defaults to 180 s instead of 30 s (`RTDB_WAIT` overrides; large data roots take 30–60 s to start); rollback now stops a still-starting new instance before restoring the previous release, so no new process lingers under the old symlink | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §2 adds the offline `metadata rebuild <db> [--from/--to]` subcommand to the command table and §2.14 (day + database metric inventories, `--json` payload, server-stopped requirement); 08 §1 now cross-references §2.14 | Tencent Hunyuan Hy |
 | 2026-12-19 | §2.14 now states that today and the active day are persisted too, with buffered metric keys merged in | Tencent Hunyuan Hy |
+| 2026-12-24 | §2.2 command table and §2.11 `repair` document the `--recover-wal` boolean switch (explicit offline salvage of complete WAL records embedded in malformed lines, atomic rewrite, idempotent; the report adds `recoveredWalEntries` / `discardedCorruptWalBytes`; the default stays strict with `E_CORRUPT_SEGMENT`) | DeepSeek-V4.1-Flash |

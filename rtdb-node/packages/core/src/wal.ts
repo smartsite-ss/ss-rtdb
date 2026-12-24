@@ -31,7 +31,7 @@
  * continues writing advances the safe point correctly (otherwise the leftover lines would never be released).
  */
 
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, statSync, truncateSync, unlinkSync, writeSync } from 'node:fs';
+import fs, { closeSync, openSync, readFileSync, renameSync, statSync, truncateSync, unlinkSync } from 'node:fs';
 
 import { ERROR_CODE, RtdbError, isRtdbError } from './errors.ts';
 import { dateNumberFromTimestamp } from './format.ts';
@@ -113,6 +113,10 @@ export interface WalReadReport {
   /** Byte count of the trailing partial line (a half line from a power loss without a trailing `\n`) */
   discardedTailBytes: number;
   fileBytes: number;
+  /** Complete records salvaged from malformed lines by `recoverWalFile` (0 for the strict reader) */
+  recoveredEntries: number;
+  /** Bytes of malformed lines dropped by `recoverWalFile` (0 for the strict reader) */
+  discardedCorruptBytes: number;
 }
 
 /* ---------- WAL ---------- */
@@ -144,6 +148,11 @@ export class WriteAheadLog {
   private nextBatchId = WAL_ADOPTED_BATCH_ID + 1;
   /** Epoch ms of the last group fsync (0 = no fsync yet; stays 0 when `fsyncPolicy != 'wal'`) */
   private lastFsyncEpochMs = 0;
+  /**
+   * Set when a failed append could not be rolled back; later appends are refused so the file is never
+   * extended after a partial line.
+   */
+  private poisonedError: RtdbError | null = null;
 
   constructor(options: WriteAheadLogOptions) {
     this.store = options.store;
@@ -162,8 +171,13 @@ export class WriteAheadLog {
    * type); the WAL does not re-validate.
    * Returns a batch receipt; the caller invokes `completeBatch(receipt.batchId)` after all points of the
    * batch have been persisted to segments.
+   *
+   * A write or fsync failure rolls every day file touched by the batch back to its pre-append length
+   * (removing the batch records), so a retry cannot glue a new line onto a partial one; when that
+   * rollback itself fails the log is poisoned and refuses further appends until reopened.
    */
   append(points: readonly WritePoint[]): WalAppendReceipt {
+    if (this.poisonedError !== null) throw this.poisonedError;
     const receipt: WalAppendReceipt = {
       batchId: this.nextBatchId,
       pointCount: points.length,
@@ -183,26 +197,58 @@ export class WriteAheadLog {
     }
 
     const touched: WalFileState[] = [];
-    for (const [dateNumber, lines] of lineGroups) {
-      const state = this.requireFileState(dateNumber);
-      const bytes = UTF8_ENCODER.encode(lines.join(''));
-      const startOffset = state.bytes;
-      writeAppend(state.fileDescriptor, bytes, state.filePath);
-      state.bytes += bytes.length;
-      state.records.push({
-        batchId: receipt.batchId,
-        startOffset,
-        endOffset: state.bytes,
-        completed: false,
-      });
-      receipt.fileRanges.push({ dateNumber, startOffset, endOffset: state.bytes });
-      touched.push(state);
-    }
+    const appended: Array<{ state: WalFileState; startOffset: number }> = [];
+    const rollback = (): RtdbError | null => {
+      let firstFailure: RtdbError | null = null;
+      for (let index = appended.length - 1; index >= 0; index -= 1) {
+        const entry = appended[index];
+        try {
+          fs.truncateSync(entry.state.filePath, entry.startOffset);
+        } catch (error) {
+          if (firstFailure === null) {
+            firstFailure = new RtdbError(
+              ERROR_CODE.Io,
+              `Failed to roll back the WAL file after a write failure: ${entry.state.filePath} (${(error as Error).message})`,
+            );
+          }
+          continue;
+        }
+        entry.state.bytes = entry.startOffset;
+        entry.state.records = entry.state.records.filter((record) => record.batchId !== receipt.batchId);
+      }
+      return firstFailure;
+    };
 
-    if (this.fsyncPolicy === 'wal') {
-      for (const state of touched) syncFile(state.fileDescriptor, state.filePath);
-      receipt.synced = true;
-      this.lastFsyncEpochMs = Date.now();
+    try {
+      for (const [dateNumber, lines] of lineGroups) {
+        const state = this.requireFileState(dateNumber);
+        const bytes = UTF8_ENCODER.encode(lines.join(''));
+        const startOffset = state.bytes;
+        appended.push({ state, startOffset });
+        writeAppend(state.fileDescriptor, bytes, state.filePath);
+        state.bytes += bytes.length;
+        state.records.push({
+          batchId: receipt.batchId,
+          startOffset,
+          endOffset: state.bytes,
+          completed: false,
+        });
+        receipt.fileRanges.push({ dateNumber, startOffset, endOffset: state.bytes });
+        touched.push(state);
+      }
+
+      if (this.fsyncPolicy === 'wal') {
+        for (const state of touched) syncFile(state.fileDescriptor, state.filePath);
+        receipt.synced = true;
+        this.lastFsyncEpochMs = Date.now();
+      }
+    } catch (error) {
+      const rollbackFailure = rollback();
+      if (rollbackFailure !== null) {
+        this.poisonedError = rollbackFailure;
+        throw rollbackFailure;
+      }
+      throw error;
     }
     return receipt;
   }
@@ -481,6 +527,99 @@ export function readWalFileEntries(walFilePath: string, dateNumber: number): Wal
     validBytes,
     discardedTailBytes: fileBytes - validBytes,
     fileBytes,
+    recoveredEntries: 0,
+    discardedCorruptBytes: 0,
+  };
+}
+
+/**
+ * Explicit offline WAL salvage behind `rtdbctl repair <db> --recover-wal`
+ *
+ * Well-formed complete lines are kept verbatim. A malformed complete line is scanned for embedded complete
+ * records: each valid record is re-encoded and kept, and the bytes that cannot be attributed to a valid
+ * record are dropped (`discardedCorruptBytes`). The trailing half line follows the normal repair rule
+ * (`discardedTailBytes`; the caller truncates it). When any malformed line was found the file is rewritten
+ * atomically, so a power loss during salvage cannot corrupt the retained records.
+ */
+export function recoverWalFile(walFilePath: string, dateNumber: number): WalReadReport {
+  let fileBytes = 0;
+  let bytes = new Uint8Array(0);
+  try {
+    const buffer = readFileSync(walFilePath);
+    bytes = new Uint8Array(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
+    fileBytes = bytes.length;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new RtdbError(
+        ERROR_CODE.Io,
+        `Failed to read the WAL file: ${walFilePath} (${(error as Error).message})`,
+      );
+    }
+  }
+
+  const entries: WalEntry[] = [];
+  const rewrittenChunks: Uint8Array[] = [];
+  const newlineBytes = new Uint8Array([LINE_SEPARATOR]);
+  let cursor = 0;
+  let completeBytes = 0;
+  let corruptFound = false;
+  let recoveredEntries = 0;
+  let discardedCorruptBytes = 0;
+
+  while (cursor < fileBytes) {
+    const newlineIndex = bytes.indexOf(LINE_SEPARATOR, cursor);
+    if (newlineIndex < 0) break;
+    const rawLineBytes = bytes.subarray(cursor, newlineIndex);
+    cursor = newlineIndex + 1;
+    completeBytes = cursor;
+
+    const rawLine = UTF8_DECODER.decode(rawLineBytes);
+    const line = rawLine.trim();
+    if (line.length === 0) {
+      rewrittenChunks.push(rawLineBytes, newlineBytes);
+      continue;
+    }
+
+    try {
+      const entry = parseWalLine(line, entries.length, walFilePath);
+      entries.push(entry);
+      rewrittenChunks.push(rawLineBytes, newlineBytes);
+    } catch {
+      corruptFound = true;
+      const salvaged = salvageWalLine(line);
+      recoveredEntries += salvaged.entries.length;
+      discardedCorruptBytes += salvaged.discardedBytes;
+      for (const entry of salvaged.entries) {
+        entries.push(entry);
+        // encodeWalLine already terminates the line with `\n`.
+        rewrittenChunks.push(UTF8_ENCODER.encode(encodeWalLine(entry)));
+      }
+    }
+  }
+
+  let validBytes = completeBytes;
+  if (corruptFound) {
+    let totalLength = 0;
+    for (const chunk of rewrittenChunks) totalLength += chunk.length;
+    const content = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const chunk of rewrittenChunks) {
+      content.set(chunk, offset);
+      offset += chunk.length;
+    }
+    writeWalFileAtomic(walFilePath, content);
+    validBytes = content.length;
+  }
+
+  return {
+    dateNumber,
+    walFilePath,
+    entries,
+    validBytes,
+    discardedTailBytes: fileBytes - completeBytes,
+    fileBytes,
+    recoveredEntries,
+    discardedCorruptBytes,
   };
 }
 
@@ -500,6 +639,75 @@ export function repairWalFileTail(walFilePath: string, validBytes: number): numb
     throw new RtdbError(ERROR_CODE.Io, `Failed to truncate the WAL partial line: ${walFilePath} (${(error as Error).message})`);
   }
   return fileBytes - validBytes;
+}
+
+/* ---------- Salvage helpers (recoverWalFile) ---------- */
+
+/** The canonical first bytes of every WAL line; recovery scans malformed lines for it */
+const WAL_RECORD_START = '{"m":';
+
+/** Result of salvaging one malformed line */
+interface SalvagedWalLine {
+  entries: WalEntry[];
+  /** UTF-8 bytes of the malformed line that could not be attributed to a valid record */
+  discardedBytes: number;
+}
+
+/** Index right after the JSON object starting at `start`, or -1 when the object is unbalanced */
+function scanJsonObjectEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < text.length; index += 1) {
+    const character = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === '\\') {
+        escaped = true;
+      } else if (character === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (character === '"') {
+      inString = true;
+    } else if (character === '{') {
+      depth += 1;
+    } else if (character === '}') {
+      depth -= 1;
+      if (depth === 0) return index + 1;
+      if (depth < 0) return -1;
+    }
+  }
+  return -1;
+}
+
+/** Extract every complete, well-formed record embedded in a malformed line */
+function salvageWalLine(line: string): SalvagedWalLine {
+  const entries: WalEntry[] = [];
+  let recoveredBytes = 0;
+  let searchFrom = 0;
+  while (searchFrom < line.length) {
+    const start = line.indexOf(WAL_RECORD_START, searchFrom);
+    if (start < 0) break;
+    const end = scanJsonObjectEnd(line, start);
+    if (end < 0) {
+      searchFrom = start + 1;
+      continue;
+    }
+    const candidate = line.slice(start, end);
+    try {
+      const entry = parseWalLine(candidate, entries.length, '');
+      entries.push(entry);
+      recoveredBytes += UTF8_ENCODER.encode(candidate).length;
+      searchFrom = end;
+    } catch {
+      searchFrom = start + 1;
+    }
+  }
+  const lineBytes = UTF8_ENCODER.encode(line).length;
+  return { entries, discardedBytes: Math.max(0, lineBytes - recoveredBytes) };
 }
 
 /* ---------- Line encoding/decoding ---------- */
@@ -577,7 +785,7 @@ function writeAppend(fileDescriptor: number, bytes: Uint8Array, filePath: string
   while (written < bytes.length) {
     let chunk: number;
     try {
-      chunk = writeSync(fileDescriptor, bytes, written, bytes.length - written, null);
+      chunk = fs.writeSync(fileDescriptor, bytes, written, bytes.length - written, null);
     } catch (error) {
       throw new RtdbError(ERROR_CODE.Io, `Failed to write the WAL file: ${filePath} (${(error as Error).message})`);
     }
@@ -590,7 +798,7 @@ function writeAppend(fileDescriptor: number, bytes: Uint8Array, filePath: string
 
 function syncFile(fileDescriptor: number, filePath: string): void {
   try {
-    fsyncSync(fileDescriptor);
+    fs.fsyncSync(fileDescriptor);
   } catch (error) {
     throw new RtdbError(ERROR_CODE.Io, `Failed to fsync the WAL file: ${filePath} (${(error as Error).message})`);
   }
@@ -604,13 +812,13 @@ function writeWalFileAtomic(filePath: string, bytes: Uint8Array): void {
     try {
       let written = 0;
       while (written < bytes.length) {
-        const chunk = writeSync(fileDescriptor, bytes, written, bytes.length - written, null);
+        const chunk = fs.writeSync(fileDescriptor, bytes, written, bytes.length - written, null);
         if (chunk <= 0) {
           throw new RtdbError(ERROR_CODE.Io, `WAL temporary file write made no progress: ${temporaryFilePath}`);
         }
         written += chunk;
       }
-      fsyncSync(fileDescriptor);
+      fs.fsyncSync(fileDescriptor);
     } finally {
       closeSync(fileDescriptor);
     }

@@ -80,6 +80,11 @@ type batchRecord struct {
 	completed bool
 }
 
+type appendedFile struct {
+	state *fileState
+	start int64
+}
+
 type fileState struct {
 	dateNumber uint32
 	path       string
@@ -94,6 +99,9 @@ type Log struct {
 	files       map[uint32]*fileState
 	nextBatchID int
 	lastFsyncMs int64
+	// poisoned is set when a failed append could not be rolled back; later appends are refused so the
+	// file is never extended after a partial line.
+	poisoned error
 }
 
 // Open creates the WAL handle. When the day directory already holds content it is registered as the
@@ -112,8 +120,14 @@ func Open(options Options) (*Log, error) {
 }
 
 // Append writes one batch and returns its receipt. Points are grouped by local day; every touched file
-// is fsynced once when the fsync policy is enabled.
+// is fsynced once when the fsync policy is enabled. A write or fsync failure rolls every file touched
+// by the batch back to its pre-append length (removing the batch records) so a retry cannot glue a
+// new line onto a partial one; when that rollback itself fails the log is poisoned and refuses further
+// appends until reopened.
 func (l *Log) Append(points []Point) (Receipt, error) {
+	if l.poisoned != nil {
+		return Receipt{}, l.poisoned
+	}
 	receipt := Receipt{BatchID: l.nextBatchID, PointCount: len(points)}
 	l.nextBatchID++
 	if l.options.Disabled || len(points) == 0 {
@@ -147,15 +161,46 @@ func (l *Log) Append(points []Point) (Receipt, error) {
 	}
 
 	touched := make([]*fileState, 0, len(order))
+	appended := make([]appendedFile, 0, len(order))
+	rollback := func() error {
+		var firstErr error
+		for index := len(appended) - 1; index >= 0; index-- {
+			entry := appended[index]
+			if err := rollbackTruncate(entry.state.path, entry.start); err != nil {
+				if firstErr == nil {
+					firstErr = rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: roll back %s to %d bytes", entry.state.path, entry.start)
+				}
+				continue
+			}
+			entry.state.bytes = entry.start
+			kept := entry.state.records[:0]
+			for _, record := range entry.state.records {
+				if record.batchID != receipt.BatchID {
+					kept = append(kept, record)
+				}
+			}
+			entry.state.records = kept
+		}
+		return firstErr
+	}
+	fail := func(cause error) error {
+		if rollbackErr := rollback(); rollbackErr != nil {
+			l.poisoned = rtdberrors.Wrap(rtdberrors.CodeIO, rollbackErr, "wal: rollback failed after append failure; further writes are refused until reopen")
+			return l.poisoned
+		}
+		return cause
+	}
+
 	for _, dateNumber := range order {
 		state, err := l.requireFileState(dateNumber)
 		if err != nil {
-			return Receipt{}, err
+			return Receipt{}, fail(err)
 		}
 		start := state.bytes
 		payload := payloads[dateNumber]
-		if err := writeAll(state.file, payload); err != nil {
-			return Receipt{}, rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: append %s", state.path)
+		appended = append(appended, appendedFile{state: state, start: start})
+		if err := writeAllFunc(state.file, payload); err != nil {
+			return Receipt{}, fail(rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: append %s", state.path))
 		}
 		state.bytes += int64(len(payload))
 		state.records = append(state.records, batchRecord{batchID: receipt.BatchID, start: start, end: state.bytes})
@@ -165,8 +210,8 @@ func (l *Log) Append(points []Point) (Receipt, error) {
 
 	if !l.options.FsyncNone {
 		for _, state := range touched {
-			if err := state.file.Sync(); err != nil {
-				return Receipt{}, rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: fsync %s", state.path)
+			if err := syncFileFunc(state.file); err != nil {
+				return Receipt{}, fail(rtdberrors.Wrap(rtdberrors.CodeIO, err, "wal: fsync %s", state.path))
 			}
 		}
 		receipt.Synced = true
@@ -296,6 +341,14 @@ func (l *Log) ReleaseDay(dateNumber uint32) error {
 	}
 	return nil
 }
+
+// Indirections over the OS primitives so failure-injection tests can exercise rollback paths without
+// changing the public API.
+var (
+	writeAllFunc     = writeAll
+	syncFileFunc     = func(file *os.File) error { return file.Sync() }
+	rollbackTruncate = os.Truncate
+)
 
 // writeAll writes payload to file completely. os.File.Write reports a short count only together with
 // an error, but looping keeps the helper correct on every platform.

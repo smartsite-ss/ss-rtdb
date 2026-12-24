@@ -1,6 +1,6 @@
 # `rtdbctl` 命令契约（`cliVersion` = 1）
 
-> 版本 v1.2 · 2026-12-19 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现）
+> 版本 v1.3 · 2026-12-24 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现）
 >
 > 本文件定义 `rtdbctl` 的**外部可观察行为**：语法、参数、传输方式、退出码、`--json` 载荷结构。
 > 两个实现必须逐项一致；文本排版的空格与列宽不属于契约，`--json` 的键名与类型属于契约。
@@ -60,7 +60,7 @@ rtdbctl <command> [arguments] [options]
 | `retention`（读） | `retention <db>` | 直接读 `retention.json` | — | **是** |
 | `retention`（写） | `retention <db> <days>` | `PUT /api/v1/retention/{db}` | write | 否 |
 | `size` | `size <db> [--by-day]` | 直接统计数据根 | — | **是** |
-| `repair` | `repair <db> [<yyyyMMdd>]` | 直接读写数据根 | — | **是** |
+| `repair` | `repair <db> [<yyyyMMdd>] [--recover-wal]` | 直接读写数据根 | — | **是** |
 | `metadata rebuild` | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 直接读写数据根；重建日级 `.metrics` 与库级 `metrics.json` | — | **是** |
 | `user add` | `user add <name> --password <pw> [--role <role>] [--disabled]` | `POST /api/v1/admin/users` | admin | 否 |
 | `user list` | `user list [--json]` | `GET /api/v1/admin/users` | admin | 否 |
@@ -71,6 +71,11 @@ rtdbctl <command> [arguments] [options]
 | `token revoke` | `token revoke <tokenId>` | `DELETE /api/v1/admin/tokens/{tokenId}` | admin | 否 |
 
 `--role` 取值 `admin` / `write` / `readonly`；`user add` 缺省 `write`，`token issue` 缺省沿用用户角色。
+
+`--recover-wal` 是 `repair` 的**布尔开关**（离线，不带值）：缺省时 `repair` 只截断 WAL 尾部半行，遇到中间
+坏行按启动恢复规则返回 `E_CORRUPT_SEGMENT`（退出码 `1`）；加 `--recover-wal` 时改为逐行回收坏行内嵌的完整
+合法记录并原子重写文件，同时通过报告字段 `recoveredWalEntries` 与 `discardedCorruptWalBytes` 暴露回收量
+（语义见 [`../format/walfile-v1.md`](../format/walfile-v1.md) §4.1）。
 
 ### 4.1 离线命令的锁约束
 
@@ -100,7 +105,7 @@ rtdbctl <command> [arguments] [options]
 | `retention`（读） | `{"database","retentionDays"}`，`null` 表示未设置（沿用全局默认） |
 | `retention`（写） | `{"database","retentionDays","ok":true}` |
 | `size` | 不带 `--by-day`：`{"database","directory","fileCount","totalBytes","retentionDays"}`；带 `--by-day` 时追加 `"breakdown":{"segmentBytes","indexBytes","walBytes","otherBytes"}` 与 `"days":[{"dateNumber","dayLabel","fileCount","totalBytes","files":[{"name","bytes"}]}]`（`files` 中的 `name` 为相对日目录的路径，按名称排序） |
-| `repair` | `{"database","dateNumber","segmentCount","truncatedSegmentCount","truncatedBytes","rebuiltIndexCount","rebuiltSegmentIndexes","replayedEntryCount","discardedWalTailBytes"}`，`dateNumber` 为 `null` 表示整库 |
+| `repair` | `{"database","dateNumber","segmentCount","truncatedSegmentCount","truncatedBytes","rebuiltIndexCount","rebuiltSegmentIndexes","replayedEntryCount","discardedWalTailBytes","recoveredWalEntries","discardedCorruptWalBytes"}`，`dateNumber` 为 `null` 表示整库；`recoveredWalEntries` / `discardedCorruptWalBytes` 仅在 `--recover-wal` 时可能非零，缺省 `0` |
 | `metadata rebuild` | `{"database","startDay","endDay","rebuiltDays","metricCount"}`，`startDay` / `endDay` 为 `null` 或 `yyyyMMdd` 数值，`rebuiltDays` 为升序数值数组 |
 | `user add` / `user passwd` | `{"username","role","enabled","createdAt","updatedAt"}`（不含口令或哈希） |
 | `user list` | `{"users":[ …同上… ]}` |
@@ -134,3 +139,4 @@ rtdbctl <command> [arguments] [options]
 | v1.0 | 2026-12-05 | 首版：11 个子命令的语法、全局选项、配置/凭据解析顺序、退出码（0/1/2）、传输方式与所需 scope、离线命令的锁约束、`--json` 顶层结构（含 `status` 与 HTTP 响应同构）、文本输出与错误渲染约定 | DeepSeek-V4.1-Flash |
 | v1.1 | 2026-12-05 | 修正 `user passwd` 的传输方法笔误：`PATCH` → `PUT`（与 `spec/http/openapi.yaml` 及 Node/Go 两端服务端、SDK 实现一致） | GLM-5.3-Flash |
 | v1.2 | 2026-12-19 | 新增离线子命令 `metadata rebuild <db> [--from/--to]`：命令表、离线锁约束、日期取值规则与 `--json` 载荷（`database/startDay/endDay/rebuiltDays/metricCount`）登记 | DeepSeek-V4.1-Flash |
+| v1.3 | 2026-12-24 | `repair` 新增布尔开关 `--recover-wal`（显式离线回收坏行内嵌的完整 WAL 记录并原子重写，缺省保持严格），`--json` 载荷追加 `recoveredWalEntries` 与 `discardedCorruptWalBytes` 两个字段 | DeepSeek-V4.1-Flash |

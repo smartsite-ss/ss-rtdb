@@ -24,15 +24,17 @@ import (
 
 // RepairSummary is the repair payload (spec/cli/commands.md §5, `repair` row).
 type RepairSummary struct {
-	Database              string  `json:"database"`
-	DateNumber            *uint32 `json:"dateNumber"`
-	SegmentCount          int     `json:"segmentCount"`
-	TruncatedSegmentCount int     `json:"truncatedSegmentCount"`
-	TruncatedBytes        int64   `json:"truncatedBytes"`
-	RebuiltIndexCount     int     `json:"rebuiltIndexCount"`
-	RebuiltSegmentIndexes []int   `json:"rebuiltSegmentIndexes"`
-	ReplayedEntryCount    int     `json:"replayedEntryCount"`
-	DiscardedWalTailBytes int64   `json:"discardedWalTailBytes"`
+	Database                 string  `json:"database"`
+	DateNumber               *uint32 `json:"dateNumber"`
+	SegmentCount             int     `json:"segmentCount"`
+	TruncatedSegmentCount    int     `json:"truncatedSegmentCount"`
+	TruncatedBytes           int64   `json:"truncatedBytes"`
+	RebuiltIndexCount        int     `json:"rebuiltIndexCount"`
+	RebuiltSegmentIndexes    []int   `json:"rebuiltSegmentIndexes"`
+	ReplayedEntryCount       int     `json:"replayedEntryCount"`
+	DiscardedWalTailBytes    int64   `json:"discardedWalTailBytes"`
+	RecoveredWalEntries      int     `json:"recoveredWalEntries"`
+	DiscardedCorruptWalBytes int64   `json:"discardedCorruptWalBytes"`
 }
 
 // RestoreSummary is the whole-database restore payload.
@@ -115,7 +117,8 @@ func ReadRetentionDaysOffline(dataDir string, database string) (int, bool, error
 
 // RepairDatabase runs a startup-style recovery pass on one database under the data root lock.
 // `dateNumber` only narrows the reported detail (recovery itself is database-scoped and idempotent).
-func RepairDatabase(dataDir string, database string, dateNumber *uint32) (RepairSummary, error) {
+// `recoverWal` enables the explicit malformed-WAL-line salvage pass (offline only).
+func RepairDatabase(dataDir string, database string, dateNumber *uint32, recoverWal bool) (RepairSummary, error) {
 	if err := requireDatabaseDirectory(dataDir, database); err != nil {
 		return RepairSummary{}, err
 	}
@@ -128,7 +131,7 @@ func RepairDatabase(dataDir string, database string, dateNumber *uint32) (Repair
 	}
 	defer func() { _ = dataRootLock.Release() }()
 
-	report, err := recovery.Recover(recovery.Options{DataDir: dataDir, Databases: []string{database}})
+	report, err := recovery.Recover(recovery.Options{DataDir: dataDir, Databases: []string{database}, RecoverWal: recoverWal})
 	if err != nil {
 		return RepairSummary{}, err
 	}
@@ -158,6 +161,8 @@ func RepairDatabase(dataDir string, database string, dateNumber *uint32) (Repair
 			}
 			summary.ReplayedEntryCount += walFile.EntryCount
 			summary.DiscardedWalTailBytes += walFile.DiscardedTailBytes
+			summary.RecoveredWalEntries += walFile.RecoveredEntryCount
+			summary.DiscardedCorruptWalBytes += walFile.DiscardedCorruptBytes
 		}
 	}
 	return summary, nil

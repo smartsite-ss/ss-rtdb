@@ -54,6 +54,10 @@ export interface RepairSummary {
   rebuiltSegmentIndexes: number[];
   replayedEntryCount: number;
   discardedWalTailBytes: number;
+  /** Complete records salvaged from malformed WAL lines (`--recover-wal` only) */
+  recoveredWalEntries: number;
+  /** Bytes of malformed WAL lines dropped (`--recover-wal` only) */
+  discardedCorruptWalBytes: number;
 }
 
 export interface RestoreSummary {
@@ -117,7 +121,12 @@ export { measureDatabaseSize } from '../../core/src/size.ts';
  * `dateNumber` only narrows the **reported** detail: recovery itself is database-scoped and idempotent, so a
  * filtered run repairs exactly the same bytes as an unfiltered one.
  */
-export function repairDatabase(dataDir: string, database: string, dateNumber: number | null): RepairSummary {
+export function repairDatabase(
+  dataDir: string,
+  database: string,
+  dateNumber: number | null,
+  recoverWal = false,
+): RepairSummary {
   const store = new SegmentStore({ dataDir });
   const directory = store.databaseDirectoryPath(database);
   if (!directoryExists(directory)) {
@@ -127,7 +136,7 @@ export function repairDatabase(dataDir: string, database: string, dateNumber: nu
   const lock = new DataRootLock({ dataDir: store.dataDir });
   lock.acquire();
   try {
-    const report = recoverDataRoot({ store, databases: [database] });
+    const report = recoverDataRoot({ store, databases: [database], recoverWal });
     const databaseReport = report.databases[0];
     const segments =
       databaseReport === undefined
@@ -157,9 +166,13 @@ export function repairDatabase(dataDir: string, database: string, dateNumber: nu
 
     let replayedEntryCount = 0;
     let discardedWalTailBytes = 0;
+    let recoveredWalEntries = 0;
+    let discardedCorruptWalBytes = 0;
     for (const walFile of walFiles) {
       replayedEntryCount += walFile.entryCount;
       discardedWalTailBytes += walFile.discardedTailBytes;
+      recoveredWalEntries += walFile.recoveredEntryCount;
+      discardedCorruptWalBytes += walFile.discardedCorruptBytes;
     }
 
     return {
@@ -172,6 +185,8 @@ export function repairDatabase(dataDir: string, database: string, dateNumber: nu
       rebuiltSegmentIndexes,
       replayedEntryCount,
       discardedWalTailBytes,
+      recoveredWalEntries,
+      discardedCorruptWalBytes,
     };
   } finally {
     store.close();
