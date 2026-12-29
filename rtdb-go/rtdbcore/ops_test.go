@@ -338,6 +338,56 @@ func TestDatabaseStatsAndEngineStats(t *testing.T) {
 	}
 }
 
+func TestBlockStatsHistogram(t *testing.T) {
+	dataDir := t.TempDir()
+	options := DefaultOptions(dataDir)
+	options.BlockTargetPoints = 4096
+	engine := openEngine(t, options)
+	defer func() { _ = engine.Close(context.Background()) }()
+
+	initial, err := engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("initial stats: %v", err)
+	}
+	if initial.Blocks.Count != 0 || initial.Blocks.SumPoints != 0 || initial.Blocks.AvgPoints != 0 {
+		t.Fatalf("initial blocks = %+v, want zero", initial.Blocks)
+	}
+	if len(initial.Blocks.Buckets) != len(BlockPointBuckets)+1 {
+		t.Fatalf("initial buckets = %v, want length %d", initial.Blocks.Buckets, len(BlockPointBuckets)+1)
+	}
+
+	base := dayTimestamp(9)
+	writeFloatSeries(t, engine, "plant", "blocks", base, 4096)
+	first, err := engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("first stats: %v", err)
+	}
+	if first.Blocks.Count != 1 || first.Blocks.SumPoints != 4096 || first.Blocks.AvgPoints != 4096 {
+		t.Fatalf("first blocks = %+v", first.Blocks)
+	}
+	wantFirst := []int64{0, 0, 0, 1, 1, 1, 1}
+	for index, want := range wantFirst {
+		if first.Blocks.Buckets[index] != want {
+			t.Fatalf("first buckets = %v, want %v", first.Blocks.Buckets, wantFirst)
+		}
+	}
+
+	writeFloatSeries(t, engine, "plant", "blocks", base+10_000, 4096)
+	second, err := engine.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("second stats: %v", err)
+	}
+	if second.Blocks.Count != 2 || second.Blocks.SumPoints != 8192 || second.Blocks.AvgPoints != 4096 {
+		t.Fatalf("second blocks = %+v", second.Blocks)
+	}
+	wantSecond := []int64{0, 0, 0, 2, 2, 2, 2}
+	for index, want := range wantSecond {
+		if second.Blocks.Buckets[index] != want {
+			t.Fatalf("second buckets = %v, want %v", second.Blocks.Buckets, wantSecond)
+		}
+	}
+}
+
 func TestStatsCachesMetricNamesWithoutBuildingBlockMap(t *testing.T) {
 	dataDir := t.TempDir()
 	options := DefaultOptions(dataDir)

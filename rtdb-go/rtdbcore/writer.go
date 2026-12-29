@@ -32,6 +32,10 @@ type writer struct {
 	receivedTime      bool
 	formatVersion     uint16
 
+	// onBlockAppended is invoked once for every block appended to a segment with its point count
+	// (engine observability for the block-size stats).
+	onBlockAppended func(pointCount int)
+
 	buffers          map[string]*metricBuffer
 	lockedValueTypes map[string]types.ValueType
 	appendedByMetric map[string]int64
@@ -382,6 +386,9 @@ func (w *writer) flushStaged() error {
 		w.blocksSinceSync++
 		w.committedBlocks++
 		w.appendedByMetric[item.block.Entry.MetricName] += int64(item.points)
+		if w.onBlockAppended != nil {
+			w.onBlockAppended(item.points)
+		}
 	}
 	for _, truncation := range truncations {
 		buffer := truncation.buffer

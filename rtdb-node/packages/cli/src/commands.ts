@@ -45,6 +45,7 @@ import {
   listDatabaseArchives,
   measureDatabaseSize,
   compactDatabaseOffline,
+  reblockDatabaseOffline,
   listMetricAliases,
   readRetentionDays,
   removeMetricAlias,
@@ -101,6 +102,7 @@ export const COMMANDS: Readonly<Record<string, CommandHandler>> = {
   metadata: metadataCommand,
   alias: aliasCommand,
   compact: compactCommand,
+  reblock: reblockCommand,
   retention: retentionCommand,
   metrics: metricsCommand,
   size: sizeCommand,
@@ -542,6 +544,62 @@ async function compactCommand(environment: CliEnvironment): Promise<number> {
       ['deletedDays', summary.deletedDays.length === 0 ? '(none)' : summary.deletedDays.join(', ')],
       ['skippedDays', summary.skippedDays.length === 0 ? '(none)' : summary.skippedDays.join(', ')],
       ['freedBytes', formatBytes(summary.freedBytes)],
+    ],
+    summary,
+  );
+  return 0;
+}
+
+/* ---------- reblock (offline, rewrite day blocks into target-size blocks) ---------- */
+
+async function reblockCommand(environment: CliEnvironment): Promise<number> {
+  const database = requirePositional(environment, 0, 'database');
+  const dateArgument = environment.parsed.positionals[1];
+  let dateNumber: number | null = null;
+  if (dateArgument !== undefined) {
+    dateNumber = parseDateFolderName(dateArgument);
+    if (dateNumber === null) throw new UsageError(`date must use the yyyyMMdd form: ${dateArgument}`);
+  }
+  const targetArgument = flagString(environment.parsed, 'target-points');
+  let targetPoints: number | undefined;
+  if (targetArgument !== undefined) {
+    targetPoints = Number(targetArgument);
+    if (!Number.isInteger(targetPoints) || targetPoints <= 0) {
+      throw new UsageError(`--target-points must be a positive integer: ${targetArgument}`);
+    }
+  }
+  const versionArgument = flagString(environment.parsed, 'format-version');
+  let formatVersion: 1 | 2 | undefined;
+  if (versionArgument !== undefined) {
+    if (versionArgument !== '1' && versionArgument !== '2') {
+      throw new UsageError(`--format-version must be 1 or 2: ${versionArgument}`);
+    }
+    formatVersion = Number(versionArgument) as 1 | 2;
+  }
+  const summary = reblockDatabaseOffline(environment.dataDir, database, {
+    apply: flagBoolean(environment.parsed, 'apply'),
+    dateNumber,
+    targetPoints,
+    formatVersion,
+  });
+  printRecord(
+    environment,
+    [
+      ['database', summary.database],
+      ['mode', summary.dryRun ? 'dry-run (pass --apply to rewrite)' : 'apply'],
+      ['date', summary.dateNumber === null ? '(all days)' : String(summary.dateNumber)],
+      ['targetPoints', String(summary.targetPoints)],
+      ['scannedDays', String(summary.scannedDays)],
+      ['rewrittenDays', summary.rewrittenDays.length === 0 ? '(none)' : summary.rewrittenDays.join(', ')],
+      ['skippedDays', summary.skippedDays.length === 0 ? '(none)' : summary.skippedDays.join(', ')],
+      ['scannedSegments', String(summary.scannedSegments)],
+      ['scannedBlocks', formatNumber(summary.scannedBlocks)],
+      ['scannedPoints', formatNumber(summary.scannedPoints)],
+      ['writtenSegments', String(summary.writtenSegments)],
+      ['writtenBlocks', formatNumber(summary.writtenBlocks)],
+      ['beforeBytes', formatBytes(summary.beforeBytes)],
+      ['afterBytes', formatBytes(summary.afterBytes)],
+      ['savedBytes', formatBytes(summary.savedBytes)],
     ],
     summary,
   );

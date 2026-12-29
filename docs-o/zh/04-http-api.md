@@ -172,6 +172,7 @@ curl -X POST "http://127.0.0.1:6180/api/v1/write?db=plant_a" \
 | `value` | `v` | 必填 |
 | `vt` | — | 可选类型标记：`1`=f64，`2`=i64，`3`=bool，`4`=string |
 | `quality` | `q` | 可选 u8 质量位；缺省 `0x00` = Good（不存储） |
+| `name` | — | 可选展示名（如 `deviceName.tagName`）；首次写入时自动填充 `metrics.json` 中该指标为空的 `metricInfo[].label`，首个名称生效，不覆盖已有标签或 PUT 元数据设置的展示名 |
 
 > `quality` 是 **u8 位域**：`bit7-6 severity`（00 Good / 01 Uncertain / 10 Bad / 11 Reserved）、
 > `bit5-4 source`（00 Process / 01 Substituted / 10 Interpolated）、`bit3-0 reason`
@@ -433,6 +434,9 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/metrics/plan
 # {"metrics":[{"name":"station01.powerMeter.kwh","valueType":1,"label":"主表","unit":"kWh","tags":{"area":"plant"}}]}
 ```
 
+写入点的 `name` 字段在首次写入某指标时自动填充其空的 `label`（与 `q` 一样经过 JSON 解析，而行协议的
+`tag=value` 仍按单维度规则忽略并计入 `tagsIgnored`）；已被写入或 PUT 设置的 `label` 不会被覆盖。
+
 `PUT /api/v1/metrics/:db/metadata` 将调用方提供的 `label` / `unit` / `tags` 合并进同一文件；仅这三个字段可写，
 未知指标名返回 `404 E_METRIC_NOT_FOUND`。GET 需要 `query` 权限，PUT 需要 `write` 权限。控制台的指标清单表格
 以 **Label** / **Unit** / **Tags** 三列和 **Edit** 弹窗展示这些字段。
@@ -690,6 +694,12 @@ curl http://127.0.0.1:6180/metrics      # Prometheus 文本暴露格式
 含启动时 WAL 重放的回补点），对应 `/metrics` 的 `rtdb_write_backfilled_total`；含回补点的块在块头
 置回补标志、所在段置段头回补标志（见 [11 — 存储格式](./11-segment-format.md) §2.1 / §2.2）。
 
+`/metrics` 的 `rtdb_block_points`（`histogram`，`le` 分桶上界 `64` / `256` / `1024` / `4096` /
+`16384` / `65536` / `+Inf`）与 `rtdb_block_avg_points`（`gauge`）统计引擎本次打开以来追加到段的
+每个块的点数分布与均值：`_sum` 为点数总量、`_count` 为追加块数，块尺寸偏小（例如大量 <1,024 点的块）
+时 `rtdb_block_avg_points` 会明显低于 `write.blockTargetPoints`，用于评估成块策略与压缩率；`/status`
+JSON 不包含该块统计段。
+
 `build` 标识响应这个端点的进程，运维据此即可分辨两套运行时、确认线上部署的是哪个包：
 
 - `build.backend` 为 `node`（rtdb-node）或 `go`（rtdb-go），两者对外契约完全一致。
@@ -907,7 +917,9 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 改为今天/活动日也进入持久化并集；新 key 触发一次级联重建，普通写入不改动元数据文件 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 数据库详情新增 `metadataFiles[]`（库根目录 `metrics.json` / `quality.json` / `retention.json` 的 `name` / `bytes` / `modifiedAt`，Node / Go 双侧一致）；示例与 `spec/api/api-docs.json` 摘要同步 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 新增 `GET /api/v1/databases/:db/metadata/:file` 附件下载端点（白名单三文件、`query` 权限、404/400 语义）；端点目录与 `spec/api/api-docs.json` 同步 | Tencent Hunyuan Hy |
-| 2026-12-19 | §5.1 新增逐指标元数据 API（`GET` / `PUT /api/v1/metrics/:db/metadata`）：`metrics.json` v2 新增 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签，纳入指纹）；Node / Go 双端同步，API 契约端点 39 → 41，`spec/format/database-metrics-v1.md` 升级至 v2.0 | Tencent Hunyuan Hy |
+| 2026-12-29 | §5.1 新增逐指标元数据 API（`GET` / `PUT /api/v1/metrics/:db/metadata`）：`metrics.json` v2 新增 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签，纳入指纹）；Node / Go 双端同步，API 契约端点 39 → 41，`spec/format/database-metrics-v1.md` 升级至 v2.0 | Tencent Hunyuan Hy |
 | 2026-12-24 | §1 错误码表更新 `E_IO` 说明（含 `write.minFreeBytes` 低水位写保护拒绝与 WAL 写入 / `fsync` 失败）与 `E_CORRUPT_SEGMENT` 说明（WAL 中间坏行同样报该错误，停服后 `repair --recover-wal` 修复） | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §1 端点目录与新增 §4.2.2 登记 `POST /api/v1/query/batch`：按 `metricNames` 和/或元数据 `tagFilter` 选择多指标执行同一原语（`range` / `last` / `count` / `aggregate` / `at`），支持 `groupBy`，响应 `{op, groups:[{tags, results}], missing}`；`spec/api/api-docs.json` 端点数 41 → 42 | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §4.2.2 说明纯标签批量查询使用派生缓存 `tag-index.json`（缺失/过期自动重建），以及显式名标签过滤与全部查询原语读时解析 `aliases.json` 指标别名 | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §8 `/metrics` 新增 `rtdb_block_points`（`histogram`，分桶 64/256/1024/4096/16384/65536/+Inf）与 `rtdb_block_avg_points`（`gauge`）块尺寸统计指标族，Node / Go 同步；`spec/api/metrics.json` 指标数 42 → 44（36 项双运行时、8 项 Node 独有） | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §3.2 JSON 写入点新增可选 `name` 字段（如 `deviceName.tagName`），首次写入时自动填充 `metrics.json` 该指标空的 `metricInfo[].label`（首个名称生效、不覆盖既有或 PUT 展示名）；§5.1 同步说明，Node / Go 双端与三端 SDK 一致 | Tencent Hunyuan Hy |

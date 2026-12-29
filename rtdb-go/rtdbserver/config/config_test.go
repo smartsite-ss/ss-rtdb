@@ -455,7 +455,7 @@ func TestWriteFormatVersionConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if defaults.WriteFormatVersion != 1 || !defaults.WriteReceivedTime {
+	if defaults.WriteFormatVersion != 2 || !defaults.WriteReceivedTime {
 		t.Fatalf("write defaults: formatVersion=%d receivedTime=%t",
 			defaults.WriteFormatVersion, defaults.WriteReceivedTime)
 	}
@@ -469,30 +469,30 @@ func TestWriteFormatVersionConfig(t *testing.T) {
 		return path
 	}
 
-	v2, _, err := Load(writeConfig("v2.json", `{"write":{"formatVersion":2,"receivedTime":false}}`))
+	v1, _, err := Load(writeConfig("v1.json", `{"write":{"formatVersion":1,"receivedTime":false}}`))
 	if err != nil {
-		t.Fatalf("Load(v2) error = %v", err)
+		t.Fatalf("Load(v1) error = %v", err)
 	}
-	if v2.WriteFormatVersion != 2 || v2.WriteReceivedTime {
+	if v1.WriteFormatVersion != 1 || v1.WriteReceivedTime {
 		t.Fatalf("write file config: formatVersion=%d receivedTime=%t",
-			v2.WriteFormatVersion, v2.WriteReceivedTime)
+			v1.WriteFormatVersion, v1.WriteReceivedTime)
 	}
 
 	invalid, _, err := Load(writeConfig("invalid.json", `{"write":{"formatVersion":3}}`))
 	if err != nil {
 		t.Fatalf("Load(invalid) error = %v", err)
 	}
-	if invalid.WriteFormatVersion != 1 {
-		t.Fatalf("formatVersion 3 must fall back to 1, got %d", invalid.WriteFormatVersion)
+	if invalid.WriteFormatVersion != 2 {
+		t.Fatalf("formatVersion 3 must fall back to 2, got %d", invalid.WriteFormatVersion)
 	}
 
-	t.Setenv("RTDB_WRITE_FORMAT_VERSION", "2")
+	t.Setenv("RTDB_WRITE_FORMAT_VERSION", "1")
 	t.Setenv("RTDB_WRITE_RECEIVED_TIME", "false")
 	fromEnv, _, err := Load("")
 	if err != nil {
 		t.Fatalf("Load(env) error = %v", err)
 	}
-	if fromEnv.WriteFormatVersion != 2 || fromEnv.WriteReceivedTime {
+	if fromEnv.WriteFormatVersion != 1 || fromEnv.WriteReceivedTime {
 		t.Fatalf("write env config: formatVersion=%d receivedTime=%t",
 			fromEnv.WriteFormatVersion, fromEnv.WriteReceivedTime)
 	}
@@ -502,7 +502,7 @@ func TestWriteFormatVersionConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load(invalid env) error = %v", err)
 	}
-	if invalidEnv.WriteFormatVersion != 1 {
-		t.Fatalf("env formatVersion 9 must fall back to 1, got %d", invalidEnv.WriteFormatVersion)
+	if invalidEnv.WriteFormatVersion != 2 {
+		t.Fatalf("env formatVersion 9 must fall back to 2, got %d", invalidEnv.WriteFormatVersion)
 	}
 }

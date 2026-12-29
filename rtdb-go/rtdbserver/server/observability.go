@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbserver/compat"
 )
 
@@ -208,6 +209,20 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 	sample("rtdb_write_backfilled_total", stats.Write.BackfilledPoints)
 	sample("rtdb_write_quality_dropped_total", stats.Write.QualityDropped)
 	sample("rtdb_write_tags_ignored_total", s.tagsIgnoredTotal())
+	blockEntry := goMetricEntry("rtdb_block_points")
+	body.WriteString("# HELP rtdb_block_points " + blockEntry.goHelpText() + "\n")
+	body.WriteString("# TYPE rtdb_block_points " + blockEntry.goTypeText() + "\n")
+	for index := 0; index < len(stats.Blocks.Buckets); index++ {
+		bound := "+Inf"
+		if index < len(rtdbcore.BlockPointBuckets) {
+			bound = strconv.Itoa(rtdbcore.BlockPointBuckets[index])
+		}
+		body.WriteString("rtdb_block_points_bucket{le=\"" + bound + "\"} " +
+			formatPromValue(stats.Blocks.Buckets[index]) + "\n")
+	}
+	body.WriteString("rtdb_block_points_sum " + formatPromValue(stats.Blocks.SumPoints) + "\n")
+	body.WriteString("rtdb_block_points_count " + formatPromValue(stats.Blocks.Count) + "\n")
+	sample("rtdb_block_avg_points", stats.Blocks.AvgPoints)
 	sample("rtdb_wal_pending_bytes", stats.WAL.PendingBytes)
 	sample("rtdb_wal_outstanding_batches", stats.WAL.OutstandingBatches)
 	sample("rtdb_wal_pending_points", stats.WAL.PendingPoints)

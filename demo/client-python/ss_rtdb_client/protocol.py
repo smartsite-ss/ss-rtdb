@@ -68,6 +68,8 @@ class WritePoint:
     timestamp: int
     value: PointValue
     quality: Optional[int] = None
+    #: Optional display label (e.g. ``deviceName.tagName``), persisted into ``metrics.json`` label.
+    name: Optional[str] = None
 
 
 @dataclass
@@ -185,7 +187,7 @@ def encode_value(value: PointValue) -> Union[int, float, str, bool]:
 
 
 def encode_write_point(point: WritePoint) -> Dict[str, Any]:
-    """Encode one write point into the wire shape ``{metricName, t, v, vt, q?}``.
+    """Encode one write point into the wire shape ``{metricName, t, v, vt, q?, name?}``.
 
     The type marker is always emitted explicitly so the server never has to infer it.
     """
@@ -205,6 +207,8 @@ def encode_write_point(point: WritePoint) -> Dict[str, Any]:
     encoded["vt"] = value_type_of(point.value)
     if point.quality is not None:
         encoded["q"] = point.quality
+    if isinstance(point.name, str) and len(point.name) > 0:
+        encoded["name"] = point.name
     return encoded
 
 

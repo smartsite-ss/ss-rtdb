@@ -249,8 +249,10 @@ result = client.write_batch("plant_a", [
 print(result.accepted, result.duplicates)
 ```
 
-`WritePoint` 的字段为 `metric_name`、`timestamp`、`value`，以及可选的 `quality`。
-它没有 `vt` 参数 —— 类型标记由 Python 类型推断。
+`WritePoint` 的字段为 `metric_name`、`timestamp`、`value`，以及可选的 `quality` 与 `name`
+（展示名，如 `deviceName.tagName`，首次写入时自动填充 `metrics.json` 中该指标空的 `label`）。
+它没有 `vt` 参数 —— 类型标记由 Python 类型推断。Node SDK 的 `ClientWritePoint` 与 Go SDK 的
+`WritePoint.Name` 同样支持该可选字段，三端契约一致。
 
 原始行协议（JSON 六方法之外的辅助方法）：
 
@@ -377,3 +379,4 @@ except RtdbClientError as error:
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：Node SDK 留在 `rtdb-node/packages/client-node`，Python SDK 迁至仓库根 `demo/client-python`；SDK 目录表、源码导入示例与 `pip install` 路径同步 | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §1.4 `queryAt` 示例补充返回点的 `quality` 字段；§1.5 说明 `StatusReport.write` 字段清单并新增 `backfilled`（Python `status()` 同样包含） | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §1.4 / §2.4 登记 Node 的 `queryBatch` + `writeSnapshot` 与 Python 的 `query_batch` + `write_snapshot`（Go SDK 同步提供 `QueryBatch` / `WriteSnapshot`），走 `POST /api/v1/query/batch` | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.4 Python `WritePoint` 增加可选 `name` 展示名（Node `ClientWritePoint.name` / Go `WritePoint.Name` 同步），首次写入自动填充 `metrics.json` 的 `metricInfo[].label` | Tencent Hunyuan Hy |

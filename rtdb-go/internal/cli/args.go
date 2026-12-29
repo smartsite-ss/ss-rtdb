@@ -37,6 +37,7 @@ var valueOptions = map[string]bool{
 	"config": true, "data-dir": true, "url": true, "token": true, "timeout": true,
 	"prefix": true, "from": true, "to": true, "archive": true,
 	"password": true, "role": true, "label": true, "ttl": true,
+	"target-points": true, "format-version": true,
 }
 
 // ParseArgv parses a raw argument slice.
@@ -58,7 +59,7 @@ func ParseArgv(argv []string) (*ParsedArgs, error) {
 		if before, after, found := strings.Cut(name, "="); found {
 			name, value, hasValue = before, after, true
 		}
-		if _, isSwitch := map[string]bool{"h": true, "help": true, "v": true, "version": true, "json": true, "by-day": true, "disabled": true, "recover-wal": true, "remove": true, "expire": true}[name]; isSwitch && !hasValue {
+		if _, isSwitch := map[string]bool{"h": true, "help": true, "v": true, "version": true, "json": true, "by-day": true, "disabled": true, "recover-wal": true, "remove": true, "expire": true, "apply": true}[name]; isSwitch && !hasValue {
 			parsed.Options[name] = "true"
 			continue
 		}
@@ -122,6 +123,8 @@ Commands:
                               Offline: list, set or remove metric aliases (read-time redirect)
   compact <db> [<date>] [--expire]
                               Offline: rewrite day segments dropping expired metric blocks
+  reblock <db> [<date>] [--apply] [--target-points <n>] [--format-version <1|2>]
+                              Offline: re-split and re-encode day blocks at the target block size
   restore <db> <dir>          Offline: replace/merge from a backup directory
   restore <db> --archive <yyyyMMdd>
                               Offline: restore one archived day

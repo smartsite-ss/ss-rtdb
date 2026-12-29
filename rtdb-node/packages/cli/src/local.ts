@@ -46,6 +46,8 @@ import {
 import type { MetricAliasRecord } from '../../core/src/metric-alias.ts';
 import { compactDatabase } from '../../core/src/compaction.ts';
 import type { CompactionOptions, CompactionSummary } from '../../core/src/compaction.ts';
+import { reblockDatabase } from '../../core/src/reblock.ts';
+import type { ReblockOptions, ReblockSummary } from '../../core/src/reblock.ts';
 import { SegmentStore } from '../../core/src/segment-store.ts';
 
 /* ---------- Public types ---------- */
@@ -397,8 +399,18 @@ export function compactDatabaseOffline(
   return compactDatabase(dataDir, database, options);
 }
 
-/* ---------- aliases (offline) ---------- */
+/* ---------- reblock (offline, day re-encoding) ---------- */
 
+/** Reblock one database offline under the data root lock (same summary shape on Node and Go) */
+export function reblockDatabaseOffline(
+  dataDir: string,
+  database: string,
+  options: ReblockOptions,
+): ReblockSummary {
+  return reblockDatabase(dataDir, database, options);
+}
+
+/* ---------- aliases (offline) ---------- */
 /** Alias listing text; `aliases` is sorted by UTF-8 bytes (empty object when the file is absent) */
 export interface MetricAliasSummary {
   database: string;

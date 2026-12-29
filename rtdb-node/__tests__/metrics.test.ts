@@ -33,6 +33,7 @@ const stats: EngineStats = {
   cache: { blocks: 6, blockHitRate: 0.75, heapUsedMb: 16, externalMb: 4 },
   gc: { count: 3, totalMs: 15, maxMs: 8 },
   query: { count: 2, p50Ms: 1.5, p95Ms: 4.25, p99Ms: 9, maxMs: 12 },
+  blocks: { count: 4, sumPoints: 105_350, buckets: [1, 1, 2, 2, 3, 3, 4], avgPoints: 26_337.5 },
 };
 
 const compat = {

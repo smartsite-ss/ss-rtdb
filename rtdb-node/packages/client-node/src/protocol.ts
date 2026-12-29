@@ -43,6 +43,8 @@ export interface ClientPoint {
 
 export interface ClientWritePoint extends ClientPoint {
   metricName: string;
+  /** Optional display label (e.g. `deviceName.tagName`), persisted into the metric's `metrics.json` label */
+  name?: string;
 }
 
 export interface ClientSeries {
@@ -146,6 +148,7 @@ export function encodeWritePoint(point: ClientWritePoint): Record<string, unknow
   encoded.v = encodeValue(point.value);
   encoded.vt = valueTypeOf(point.value);
   if (point.quality !== undefined) encoded.q = point.quality;
+  if (typeof point.name === 'string' && point.name.length > 0) encoded.name = point.name;
   return encoded;
 }
 

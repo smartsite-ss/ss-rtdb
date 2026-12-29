@@ -328,6 +328,28 @@ describe('server: JSON 写入与 i64 vt 协议', () => {
       await server.stop();
     }
   });
+
+  it('写入点 name 字段落库到 metrics.json 的 label 且不覆盖已有展示名', async () => {
+    const { server, baseUrl } = await startTestServer();
+    try {
+      const write = await postJson(baseUrl, '/api/v1/write?db=names', [
+        { metricName: 'dev.tag1', t: BASE, v: 1, q: 0, name: 'Pump 01.Power' },
+        { metricName: 'dev.tag2', t: BASE, v: 2, name: 'Pump 01.Temp' },
+      ]);
+      assert.equal(write.status, 200);
+      // A second write with a different name must not overwrite the persisted label.
+      await postJson(baseUrl, '/api/v1/write?db=names', [
+        { metricName: 'dev.tag1', t: BASE + 1, v: 3, name: 'Renamed.Power' },
+      ]);
+      const metadata = await fetch(`${baseUrl}/api/v1/metrics/names/metadata`);
+      assert.equal(metadata.status, 200);
+      const body = (await metadata.json()) as { metrics: { name: string; label: string }[] };
+      assert.equal(body.metrics.find((entry) => entry.name === 'dev.tag1')?.label, 'Pump 01.Power');
+      assert.equal(body.metrics.find((entry) => entry.name === 'dev.tag2')?.label, 'Pump 01.Temp');
+    } finally {
+      await server.stop();
+    }
+  });
 });
 
 /* ---------- 写入：Line Protocol ---------- */
@@ -2100,6 +2122,8 @@ const EXPECTED_PROMETHEUS_METRIC_NAMES = [
   'rtdb_write_backfilled_total',
   'rtdb_write_quality_dropped_total',
   'rtdb_write_tags_ignored_total',
+  'rtdb_block_points',
+  'rtdb_block_avg_points',
   'rtdb_wal_pending_bytes',
   'rtdb_wal_outstanding_batches',
   'rtdb_wal_pending_points',
@@ -2169,7 +2193,8 @@ function parsePrometheusText(text: string): Map<string, PrometheusFamily> {
       /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})? (-?(?:[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)|NaN|\+Inf|-Inf)$/.exec(line);
     assert.ok(parsed !== null, `非法指标样本行：${line}`);
     const name = parsed[1];
-    prometheusFamily(families, name).samples.push({
+    const histogramSample = /^rtdb_block_points_(bucket|sum|count)$/.test(name);
+    prometheusFamily(families, histogramSample ? 'rtdb_block_points' : name).samples.push({
       labels: parsePrometheusLabels(parsed[2] ?? ''),
       value: Number(parsed[3]),
     });
@@ -2239,6 +2264,7 @@ describe('server: Prometheus /metrics 与 /healthz（S14）', () => {
       cache: { blocks: 8, blockHitRate: 0.5, heapUsedMb: 1.5, externalMb: 2 },
       gc: { count: 3, totalMs: 250, maxMs: 12 },
       query: { count: 9, p50Ms: 1, p95Ms: 2, p99Ms: 3, maxMs: 4 },
+      blocks: { count: 2, sumPoints: 300, buckets: [0, 2, 2, 2, 2, 2, 2], avgPoints: 150 },
     };
     const families = parsePrometheusText(
       encodePrometheusMetrics({
@@ -2277,6 +2303,10 @@ describe('server: Prometheus /metrics 与 /healthz（S14）', () => {
     assert.equal(prometheusSampleValue(families, 'rtdb_process_external_bytes'), 2 * 1_048_576);
     assert.equal(prometheusSampleValue(families, 'rtdb_gc_pause_total_seconds'), 0.25);
     assert.equal(prometheusSampleValue(families, 'rtdb_write_tags_ignored_total'), 6);
+    assert.equal(prometheusSampleValue(families, 'rtdb_block_points', { le: '64' }), 0);
+    assert.equal(prometheusSampleValue(families, 'rtdb_block_points', { le: '256' }), 2);
+    assert.equal(prometheusSampleValue(families, 'rtdb_block_points', { le: '+Inf' }), 2);
+    assert.equal(prometheusSampleValue(families, 'rtdb_block_avg_points'), 150);
     assert.equal(prometheusSampleValue(families, 'rtdb_query_duration_seconds', { quantile: '0.5' }), 0.001);
     assert.equal(prometheusSampleValue(families, 'rtdb_query_duration_seconds', { quantile: '0.95' }), 0.002);
     assert.equal(prometheusSampleValue(families, 'rtdb_query_duration_seconds', { quantile: '0.99' }), 0.003);
@@ -2297,7 +2327,10 @@ describe('server: Prometheus /metrics 与 /healthz（S14）', () => {
       for (const name of expectedNames) {
         const entry = families.get(name) as PrometheusFamily;
         assert.ok(entry.help.length > 0, `${name} 缺少 HELP`);
-        assert.ok(entry.type === 'gauge' || entry.type === 'counter', `${name} 类型非法：${entry.type}`);
+        assert.ok(
+          entry.type === 'gauge' || entry.type === 'counter' || entry.type === 'histogram',
+          `${name} 类型非法：${entry.type}`,
+        );
         assert.ok(entry.samples.length > 0, `${name} 缺少样本`);
       }
       // 查询延迟以 quantile 标签呈现，标签集稳定

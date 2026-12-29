@@ -195,35 +195,35 @@ describe('server: rollup 配置', () => {
 });
 
 describe('server: write.formatVersion 配置', () => {
-  it('defaults to 1, accepts 2 from config or env, and falls back to 1 for other values', () => {
+  it('defaults to 2, accepts 1 from config or env for v1, and falls back to 2 for other values', () => {
     const bare = join(tempRoot, 'runtime-format-version');
     mkdirSync(bare, { recursive: true });
     const defaults = inWorkingDirectory(bare, () => loadServerConfig({ env: {} }));
-    assert.equal(defaults.write.formatVersion, 1);
+    assert.equal(defaults.write.formatVersion, 2);
     assert.equal(defaults.write.receivedTime, true);
 
     const workspace = createWorkspace('runtime-format-version-file', {
-      write: { formatVersion: 2, receivedTime: false },
+      write: { formatVersion: 1, receivedTime: false },
     });
     const fromFile = inWorkingDirectory(workspace, () => loadServerConfig({ env: {} }));
-    assert.equal(fromFile.write.formatVersion, 2);
+    assert.equal(fromFile.write.formatVersion, 1);
     assert.equal(fromFile.write.receivedTime, false);
 
     const invalidFile = createWorkspace('runtime-format-version-invalid', {
       write: { formatVersion: 3 },
     });
     const fallback = inWorkingDirectory(invalidFile, () => loadServerConfig({ env: {} }));
-    assert.equal(fallback.write.formatVersion, 1);
+    assert.equal(fallback.write.formatVersion, 2);
 
     const fromEnv = inWorkingDirectory(bare, () =>
-      loadServerConfig({ env: { RTDB_WRITE_FORMAT_VERSION: '2', RTDB_WRITE_RECEIVED_TIME: 'false' } }),
+      loadServerConfig({ env: { RTDB_WRITE_FORMAT_VERSION: '1', RTDB_WRITE_RECEIVED_TIME: 'false' } }),
     );
-    assert.equal(fromEnv.write.formatVersion, 2);
+    assert.equal(fromEnv.write.formatVersion, 1);
     assert.equal(fromEnv.write.receivedTime, false);
 
     const invalidEnv = inWorkingDirectory(bare, () =>
       loadServerConfig({ env: { RTDB_WRITE_FORMAT_VERSION: '9' } }),
     );
-    assert.equal(invalidEnv.write.formatVersion, 1);
+    assert.equal(invalidEnv.write.formatVersion, 2);
   });
 });

@@ -164,6 +164,8 @@ function decodeWritePoint(raw: unknown): WritePoint | null {
   const point: WritePoint = { metricName, timestamp, value };
   const quality = record.quality ?? record.q;
   if (typeof quality === 'number' && Number.isInteger(quality)) point.quality = quality;
+  const name = record.name;
+  if (typeof name === 'string' && name.length > 0) point.name = name;
   return point;
 }
 

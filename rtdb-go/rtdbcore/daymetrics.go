@@ -15,6 +15,7 @@ import (
 
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
+	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/types"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/recovery"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/store"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/wal"
@@ -84,10 +85,120 @@ func (e *Engine) ListMetricMetadata(ctx context.Context, database string) ([]sto
 	return updated, nil
 }
 
+// writeLabelState mirrors Node's Engine.writeLabelState: labels already persisted in metrics.json,
+// and labels from write points awaiting a metrics.json record. Guarded by writeMu.
+type writeLabelState struct {
+	loaded  bool
+	known   map[string]struct{}
+	pending map[string]string
+}
+
+// mergePendingWriteLabels fills empty labels in `info` from pending write-point labels; operator
+// labels and already-written labels are never overwritten. The caller holds writeMu.
+func (e *Engine) mergePendingWriteLabels(database string, info []store.DatabaseMetricInfo) {
+	state := e.writeLabelState[database]
+	if state == nil || len(state.pending) == 0 {
+		return
+	}
+	for index := range info {
+		entry := &info[index]
+		if entry.Label != "" {
+			state.known[entry.Name] = struct{}{}
+			continue
+		}
+		label, ok := state.pending[entry.Name]
+		if !ok {
+			continue
+		}
+		entry.Label = label
+		delete(state.pending, entry.Name)
+		state.known[entry.Name] = struct{}{}
+	}
+}
+
+// applyWritePointLabels persists display labels carried by WritePoint.Name into the empty labels of
+// `{db}/metrics.json`'s metricInfo (first non-empty name wins). It mirrors Node's implementation:
+// steady-state writes with already-known labels perform no disk I/O. The caller holds writeMu.
+func (e *Engine) applyWritePointLabels(database string, points []types.WritePoint) {
+	incoming := make(map[string]string)
+	for _, point := range points {
+		if point.Name != "" {
+			if _, ok := incoming[point.Metric]; !ok {
+				incoming[point.Metric] = point.Name
+			}
+		}
+	}
+	if len(incoming) == 0 {
+		return
+	}
+	state := e.writeLabelState[database]
+	if state == nil {
+		state = &writeLabelState{
+			known:   make(map[string]struct{}),
+			pending: make(map[string]string),
+		}
+		e.writeLabelState[database] = state
+	}
+	if !state.loaded {
+		dir := filepath.Join(e.dataDir, database)
+		if existing, ok := store.ReadValidDatabaseMetricsFile(dir, database); ok {
+			for _, info := range existing.MetricInfo {
+				if info.Label != "" {
+					state.known[info.Name] = struct{}{}
+				}
+			}
+		}
+		state.loaded = true
+	}
+	added := false
+	for name, label := range incoming {
+		if _, ok := state.known[name]; ok {
+			continue
+		}
+		if _, ok := state.pending[name]; ok {
+			continue
+		}
+		state.pending[name] = label
+		added = true
+	}
+	if !added {
+		return
+	}
+	dir := filepath.Join(e.dataDir, database)
+	record, ok := store.ReadValidDatabaseMetricsFile(dir, database)
+	if !ok {
+		return // no metrics.json yet; pending labels flush on the next metadata persist
+	}
+	updated := make([]store.DatabaseMetricInfo, len(record.MetricInfo))
+	changed := false
+	for index, entry := range record.MetricInfo {
+		updated[index] = entry
+		if entry.Label != "" {
+			state.known[entry.Name] = struct{}{}
+			continue
+		}
+		label, ok := state.pending[entry.Name]
+		if !ok {
+			continue
+		}
+		entry.Label = label
+		updated[index] = entry
+		delete(state.pending, entry.Name)
+		state.known[entry.Name] = struct{}{}
+		changed = true
+	}
+	if changed {
+		record.MetricInfo = updated
+		record.Fingerprint = store.ComputeDatabaseMetricsFingerprint(record.Days, updated)
+		store.WriteDatabaseMetricsFile(filepath.Join(dir, format.DatabaseMetricsFileName), record)
+	}
+}
+
 // persistMetricMetadata writes metrics.json from the authoritative inventory (segments + write buffer)
 // supplied by the caller. BuildDatabaseMetricsRecord only unions day snapshots, so buffered metric
 // keys would be dropped; refreshed day entries remain the fingerprint input.
 func (e *Engine) persistMetricMetadata(database string, info []store.DatabaseMetricInfo) {
+	e.mergePendingWriteLabels(database, info)
 	refresh, refreshErr := e.refreshMetricMetadataForDatabase(database, nil, nil, nil)
 	if refreshErr == nil && refresh.Persisted {
 		e.metricMetadataVerified[database] = true

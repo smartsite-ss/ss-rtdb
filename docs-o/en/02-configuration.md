@@ -85,7 +85,7 @@ their default:
   "write": {
     "walEnabled": true,
     "receivedTime": true,
-    "formatVersion": 1,
+    "formatVersion": 2,
     "fsyncPolicy": "wal",
     "blockTargetPoints": 16384,
     "blockMinPoints": 1024,
@@ -166,7 +166,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `compat.influx.cardinalityWarnThreshold` | `100000` | Warn once when the folded metric count exceeds this value. |
 | `write.walEnabled` | `true` | Write-ahead log. Set `false` only when data can be re-generated. |
 | `write.receivedTime` | `true` | Persist the per-block server receive-time window (16 B, block flag bit3); `false` omits it for new blocks (drops the `received` query field). Engine format version 2 omits the window by default; the server default `true` overrides that. |
-| `write.formatVersion` | `1` | Segment format version for new segments: `1` (default) or `2` (opt-in; `SSRTDB02`, dictionary index region, no `.idx` mirror, sparse quality section; see 11 §2.5 and `spec/format/segment-v2.md`). Existing v1/v2 segments stay readable; no migration is performed; only `2` selects v2, any other value falls back to `1`. |
+| `write.formatVersion` | `2` | Segment format version for new segments: `2` (default; `SSRTDB02`, dictionary index region, no `.idx` mirror, sparse quality section) or `1` (legacy `SSRTDB01`, for rollback compatibility; see 11 §2.5 and `spec/format/segment-v2.md`). Existing v1/v2 segments stay readable; no migration is performed; only `1` selects v1, any other value falls back to the default `2`. |
 | `write.fsyncPolicy` | `wal` | `wal` = group fsync after each WAL append; `none` = rely on the OS. |
 | `write.blockTargetPoints` | `16384` | Primary block-finalize trigger (points per block). |
 | `write.blockMinPoints` | `1024` | Lower bound for the periodic fallback finalize. |
@@ -401,3 +401,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-12-28 | §2 example / §3 key table, clamp table and environment table add the `rollup` section and its 7 `RTDB_ROLLUP_*` variables (scheduled rollup into a summary database, default disabled, window/interval/lookback clamps) | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §7 runtime state table adds `aliases.json` / `tag-index.json` and notes the optional `retention.json` `prefixes` rules | DeepSeek-V4.1-Flash |
 | 2026-12-29 | §2 example / §3 key table and environment table add `write.formatVersion` / `RTDB_WRITE_FORMAT_VERSION` (new segment format version `1 \| 2`, default `1`; v2 in 11 §2.5 and `spec/format/segment-v2.md`); `write.receivedTime` notes the v2 engine default of omitting the window | DeepSeek-V4.1-Flash |
+| 2026-12-29 | Server config and release default write format switched to v2: §2 example and §3 key table now default `write.formatVersion` to `2`, with `1` kept as an explicit rollback to the legacy format; invalid values fall back to default `2` | DeepSeek-V4.1-Flash |

@@ -49,7 +49,7 @@
   "write": {
     "walEnabled": true,
     "receivedTime": true,
-    "formatVersion": 1,
+    "formatVersion": 2,
     "fsyncPolicy": "wal",
     "blockTargetPoints": 16384,
     "blockMinPoints": 1024,

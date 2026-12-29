@@ -136,14 +136,15 @@ func TestDecodeWritePointBatch(t *testing.T) {
 		{"metricName":"m3","timestamp":300,"value":true,"vt":3},
 		{"metricName":"m4","timestamp":400,"value":"hi","vt":4,"quality":7},
 		{"metricName":"m5","timestamp":500,"v":42},
-		{"metricName":"m6","timestamp":600,"value":"9223372036854775807","vt":2,"q":3}
+		{"metricName":"m6","timestamp":600,"value":"9223372036854775807","vt":2,"q":3},
+		{"metricName":"m7","timestamp":700,"v":9,"name":"Device A.Power"}
 	]`
 	points, err := DecodeWritePointBatch([]byte(body))
 	if err != nil {
 		t.Fatalf("DecodeWritePointBatch() error = %v", err)
 	}
-	if len(points) != 6 {
-		t.Fatalf("points = %d, want 6", len(points))
+	if len(points) != 7 {
+		t.Fatalf("points = %d, want 7", len(points))
 	}
 	if points[0].Value.Type() != types.TypeFloat64 || points[0].Point.Timestamp != 100 {
 		t.Errorf("points[0] = %+v", points[0].Point)
@@ -162,6 +163,9 @@ func TestDecodeWritePointBatch(t *testing.T) {
 	}
 	if i64, _ := points[5].Value.AsInt64(); i64 != math.MaxInt64 || points[5].Quality != 3 {
 		t.Errorf("points[5] = %+v", points[5].Point)
+	}
+	if points[6].Name != "Device A.Power" {
+		t.Errorf("points[6].Name = %q, want %q", points[6].Name, "Device A.Power")
 	}
 }
 

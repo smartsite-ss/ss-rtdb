@@ -136,6 +136,7 @@ rtdbctl <命令> [参数] [选项]
 | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 离线 | 重建日级与库级指标清单（派生缓存） |
 | `alias <db> [<old> <new>] [--remove <old>]` | 离线 | 列出 / 设置 / 删除 `aliases.json` 中的指标别名（读侧类型迁移）；设置与删除须停服 |
 | `compact <db> [<yyyyMMdd>] [--expire]` | 离线 | 规划（默认干跑）或执行按前缀保留的细粒度段压缩；须停服 |
+| `reblock <db> [<yyyyMMdd>] [--apply] [--target-points <n>] [--format-version <1\|2>]` | 离线 | 规划（默认干跑）或执行按日重封块（按目标块大小重新切块/编码并替换段）；须停服 |
 | `restore <db> <dir>` | 离线 | 从 `<dir>/<db>` 恢复某库 |
 | `restore <db> --archive <yyyyMMdd>` | 离线 | 恢复某个已归档日 |
 | `archive <db> [<yyyyMMdd>]` | 离线 | 归档某日（不传日期 = 列出归档） |
@@ -370,6 +371,26 @@ rtdbctl compact plant_a --expire        # 真正重写段 / 删除整日
 "deletedSegments", "droppedBlocks", "droppedPoints", "deletedDays", "skippedDays", "freedBytes"}`
 （未限定日期时 `dateNumber` 为 `null`，日列表升序）。
 
+### 2.17 `reblock`
+
+```bash
+rtdbctl reblock plant_a                           # 干跑：统计重封块后的输出字节，不改文件
+rtdbctl reblock plant_a 20261220                  # 仅针对单个 yyyyMMdd 日的干跑
+rtdbctl reblock plant_a --apply                   # 真正重写日段（目标块大小取默认 16 384）
+rtdbctl reblock plant_a --apply --target-points 4096 --format-version 2
+```
+
+离线按日重封块。读出所选日目录下全部段的点（逐块校验 CRC、合并并按时间戳排序去重，与查询读路径一致），
+按 `--target-points`（缺省为 `write.blockTargetPoints`，钳制 4096..65536）切块后经正常写入编码路径
+重新编码（`--format-version` 缺省保留该日源段版本，多版本取较高者），写入库目录下的隐藏临时目录并在
+同一卷内替换该日段：旧 `.seg` / `.idx` 先改名为 `.reblock-old` 备份，新段换入失败时回滚，成功后删除备份
+并刷新派生指标元数据。重封块省略 16 B 接收时间窗并清除块回填标志（点按时间戳重新排序）。WAL 非空的日
+以及含保留回填侧车 `yyyyMMdd.bfill.seg` 的日直接跳过（`skippedDays`）。干跑同样执行编码以得到精确的
+输出字节统计，但只写临时目录并在结束时删除，不改数据根任何文件；干跑与落盘都会获取数据根锁。
+`--json` 输出 `{"database", "dryRun", "dateNumber", "targetPoints", "scannedDays", "rewrittenDays",
+"skippedDays", "scannedSegments", "scannedBlocks", "scannedPoints", "writtenSegments", "writtenBlocks",
+"beforeBytes", "afterBytes", "savedBytes"}`（未限定日期时 `dateNumber` 为 `null`，日列表升序）。
+
 ### 使用私有部署配置上传发布包
 
 `bin\upload-rtdb.bat` 构建发布包并通过 SCP 上传 zip 与 `.sha256`。除命令行参数与 `RTDB_DEPLOY_*`
@@ -451,3 +472,4 @@ systemctl start ss-rtdb
 | 2026-12-24 | §2.2 命令表与 §2.11 `repair` 登记 `--recover-wal` 布尔开关（显式离线回收 WAL 坏行内嵌的完整记录、原子重写、幂等，报告新增 `recoveredWalEntries` / `discardedCorruptWalBytes`；默认仍严格返回 `E_CORRUPT_SEGMENT`） | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §2.2 命令表新增只读离线子命令 `diagnose [<db>] [--json]`（块级存储诊断汇总；无需数据根锁） | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §2.2 命令表与新增 §2.15 / §2.16 登记离线子命令 `alias`（列出 / 设置 / 删除指标别名）与 `compact`（干跑 / `--expire` 按前缀保留重写段），含锁规则与 `--json` 载荷 | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.2 命令表与新增 §2.17 登记离线子命令 `reblock`（默认干跑 / `--apply` / `--target-points` / `--format-version`，日段重封块、跳过 WAL 非空与回填侧车日、备份回滚、`--json` 载荷） | DeepSeek-V4.1-Flash |

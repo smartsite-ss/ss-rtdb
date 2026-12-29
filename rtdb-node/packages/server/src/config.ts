@@ -258,7 +258,7 @@ export const SERVER_CONFIG_DEFAULTS: ServerConfig = {
   write: {
     walEnabled: true,
     receivedTime: true,
-    formatVersion: 1,
+    formatVersion: 2,
     fsyncPolicy: 'wal',
     blockTargetPoints: 16_384,
     blockMinPoints: 1_024,
@@ -468,7 +468,7 @@ function normalizeServerConfig(raw: JsonObject): ServerConfig {
     write: {
       walEnabled: asBoolean(write.walEnabled, defaults.write.walEnabled),
       receivedTime: asBoolean(write.receivedTime, defaults.write.receivedTime),
-      formatVersion: write.formatVersion === 2 ? 2 : 1,
+      formatVersion: write.formatVersion === 1 ? 1 : defaults.write.formatVersion,
       fsyncPolicy: write.fsyncPolicy === 'none' ? 'none' : defaults.write.fsyncPolicy,
       blockTargetPoints: asInteger(write.blockTargetPoints, defaults.write.blockTargetPoints),
       blockMinPoints: asInteger(write.blockMinPoints, defaults.write.blockMinPoints),

@@ -356,6 +356,8 @@ export type { TagIndexEntry, TagIndexRecord } from './tag-index.ts';
 
 export { compactDatabase } from './compaction.ts';
 export type { CompactionOptions, CompactionSummary } from './compaction.ts';
+export { reblockDatabase } from './reblock.ts';
+export type { ReblockOptions, ReblockSummary } from './reblock.ts';
 export {
   RETENTION_PREFIX_MAX_RULES,
   effectiveRetentionDays,

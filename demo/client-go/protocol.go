@@ -28,8 +28,9 @@ type WritePoint struct {
 	Metric    string
 	Timestamp int64
 	Value     any
-	Vt        uint8 // 0 = infer from Value
-	Quality   uint8 // 0 = Good (omitted on the wire)
+	Vt        uint8  // 0 = infer from Value
+	Quality   uint8  // 0 = Good (omitted on the wire)
+	Name      string // optional display label persisted into metrics.json label
 }
 
 // Point is one read point: i64 values decode to Go int64, f64 to float64, bool/string natively.
@@ -151,6 +152,9 @@ func encodeWritePoint(point WritePoint) (map[string]any, error) {
 	}
 	if point.Quality != 0 {
 		body["quality"] = point.Quality
+	}
+	if point.Name != "" {
+		body["name"] = point.Name
 	}
 	return body, nil
 }

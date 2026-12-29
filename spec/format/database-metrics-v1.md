@@ -60,7 +60,7 @@
 | `metricInfo` | 数组 | 逐指标元数据，与 `metrics` 同集合、同 UTF-8 字节序，不得有多余或缺失条目 |
 | `metricInfo[].name` | 字符串 | 指标名，非空，与 `metrics` 逐项对应 |
 | `metricInfo[].valueType` | 整数或 `null` | 首次写入锁定的值类型：`1`=f64 / `2`=i64 / `3`=bool / `4`=string；`null` 表示尚未探测（Go 内部为 `0`，写出为 `null`） |
-| `metricInfo[].label` | 字符串 | 调用方提供的展示名，默认 `""` |
+| `metricInfo[].label` | 字符串 | 调用方提供的展示名，默认 `""`；写入点 `name` 字段在首次写入时自动填充空 `label`（首个名称生效，不覆盖已有标签或 PUT 元数据设置的展示名） |
 | `metricInfo[].unit` | 字符串 | 调用方提供的单位，默认 `""` |
 | `metricInfo[].tags` | 对象 | 扁平 `string → string` 标签映射，键按 UTF-8 字节序升序 |
 | `fingerprint` | 字符串 | 库级指纹：64 个小写十六进制字符，算法见 §4 |
@@ -181,3 +181,4 @@
 | v1.1 | 2026-12-19 | §6 改为当天与活跃日也进入 `days` 与并集；新 key 首次出现时随当天侧车级联写回库级清单，普通写入不改动元数据体；快速路径增加 generation 判定 | Tencent Hunyuan Hy |
 | v1.2 | 2026-12-19 | §6.2 改为 `open()` / `restore()` 启动时严格预加载两级元数据（WAL 重放稳定指标名按目标日合并为覆盖层，含仅有 WAL 的日期；失败降级为告警并交由 `metricCount` 重试）；§1 `days` 范围描述同步；快速路径第 2 条改用可持久化日目录集合 | DeepSeek-V4.1-Flash |
 | v2.0 | 2026-12-19 | `version` 从 `1` 升为 `2`：新增 `metricInfo` 数组（`name` / `valueType` / `label` / `unit` / `tags`，逐指标展示元数据）；库级指纹纳入 `metricInfo` 规范 JSON；读取方拒绝 v1 文件并重建。新增 `GET` / `PUT /api/v1/metrics/{db}/metadata` 端点用于读取与合并展示元数据（`valueType` 仍由引擎探测、不可写）；Node / Go 双端字节对齐 | Tencent Hunyuan Hy |
+| v2.1 | 2026-12-29 | 文件格式字节不变；写入点可选 `name` 字段（如 `deviceName.tagName`）在首次写入时自动填充空的 `metricInfo[].label`（首个名称生效、不覆盖既有标签或 PUT 元数据）；Node / Go 双端与三端 SDK 同步 | Tencent Hunyuan Hy |

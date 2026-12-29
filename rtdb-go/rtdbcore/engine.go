@@ -74,6 +74,10 @@ type Engine struct {
 	// a concurrent disk scan can detect that a write/structural change landed mid-scan. Both are
 	// guarded by writeMu.
 	metricMetadataVerified map[string]bool
+	// writeLabelState tracks display labels supplied by WritePoint.Name. Guarded by writeMu.
+	// known holds metrics whose metrics.json label is already non-empty; pending holds labels
+	// awaiting a metrics.json record (brand-new database before first metadata refresh).
+	writeLabelState map[string]*writeLabelState
 	metricMetadataEpoch    map[string]int64
 
 	// metricAliases caches each database's aliases.json map (loaded lazily; read-side only).
@@ -103,6 +107,10 @@ type Engine struct {
 	duplicatePoints      int64
 	backfilledPoints     int64
 	qualityDroppedPoints int64
+	// Block-size observability (incremented whenever a block is appended to a segment).
+	blockAppendedCount int64
+	blockPointSum      int64
+	blockBucketCounts  []int64
 }
 
 // database is one database's write context plus the metric summaries visible to ListMetrics.
@@ -183,11 +191,13 @@ func Open(ctx context.Context, options Options) (*Engine, error) {
 		metricSnapshots:        make(map[string]*metricSnapshotEntry),
 		metricCounts:           make(map[string]*metricCountEntry),
 		metricMetadataVerified: make(map[string]bool),
+		writeLabelState:        make(map[string]*writeLabelState),
 		metricMetadataEpoch:    make(map[string]int64),
 		metricAliases:          make(map[string]map[string]string),
 		stopCh:                 make(chan struct{}),
 		doneCh:                 make(chan struct{}),
 		rollupDone:             make(chan struct{}),
+		blockBucketCounts:      make([]int64, len(BlockPointBuckets)+1),
 		openedAt:               time.Now().UnixMilli(),
 	}
 	if err := engine.restore(); err != nil {
@@ -265,6 +275,7 @@ func (e *Engine) invalidateReadState(database string) {
 	delete(e.metricSnapshots, database)
 	delete(e.metricCounts, database)
 	delete(e.metricMetadataVerified, database)
+	delete(e.writeLabelState, database)
 	e.metricMetadataEpoch[database]++
 	e.blockCache.InvalidateDatabase(database)
 	e.invalidateBytesTodayCache()
@@ -292,10 +303,12 @@ func (e *Engine) openDatabase(name string) (*database, error) {
 		_ = log.Close()
 		return nil, err
 	}
+	writer := newWriter(name, e.options, appender)
+	writer.onBlockAppended = e.recordBlockAppended
 	context := &database{
 		name:          name,
 		wal:           log,
-		writer:        newWriter(name, e.options, appender),
+		writer:        writer,
 		summaries:     make(map[string]*types.MetricSummary),
 		acceptedTotal: make(map[string]int64),
 	}
@@ -585,6 +598,7 @@ func (e *Engine) WriteBatch(ctx context.Context, database string, points []types
 	e.backfilledPoints += int64(backfilled)
 	e.invalidateBytesTodayCache()
 	e.markMetricMetadataDirtyForNonTodayWrite(database, deduped)
+	e.applyWritePointLabels(database, deduped)
 	if e.firstWriteEpochMs == 0 {
 		e.firstWriteEpochMs = time.Now().UnixMilli()
 	}

@@ -8,7 +8,8 @@
 > `rtdb-go/rtdbcore/{format,store,recovery,compaction}`。所有整数均为**小端**（LE），唯一例外是
 > 8 字节 ASCII magic。CRC 为 CRC-32/ISO-HDLC（与 zlib `crc32` 相同）。
 >
-> v2 是**可选写入格式**（`write.formatVersion = 2` 或 `RTDB_WRITE_FORMAT_VERSION=2`），默认仍为 v1；
+> v2 是服务端/发布默认写入格式（`write.formatVersion = 2` 或 `RTDB_WRITE_FORMAT_VERSION=2`，默认 `2`；
+> 显式配置 `1` 可回退为仅写 v1 段，嵌入式引擎直接调用默认仍为 `1`）；
 > 同一数据根内 v1 与 v2 段可以混存，读取方必须同时接受两种版本。
 
 ---
@@ -158,3 +159,4 @@ entryCount × {                          (固定 38 字节)
 | 版本 | 日期 | 更新内容 | 模型 |
 | ---- | ---- | -------- | ---- |
 | v1.0 | 2026-12-29 | 首版：定义格式版本 2 与 v1 的差异（magic `SSRTDB02`、无 `.idx`、字典索引区、稀疏质量段 bit4 与 `reserved` 长度、引擎默认省略接收时间窗）、块头校验、稀疏质量段编码/校验规则与写入选择规则、Footer 探测与封口判定、索引区逐字节布局、写入/压缩/恢复/诊断行为、黄金样本 `FMT-SEG-02` | DeepSeek-V4.1-Flash |
+| v1.1 | 2026-12-29 | 服务端配置与发布包默认写入格式切换为 v2（`write.formatVersion` 默认 `2`，显式 `1` 可回退 v1；嵌入式引擎直接调用默认仍为 `1`）；仍保持 v1/v2 混存与双读 | DeepSeek-V4.1-Flash |

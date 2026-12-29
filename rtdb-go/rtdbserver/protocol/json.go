@@ -198,6 +198,7 @@ type writePointJSON struct {
 	Vt         json.RawMessage `json:"vt"`
 	Quality    *int64          `json:"quality"`
 	Q          *int64          `json:"q"`
+	Name       string          `json:"name"`
 }
 
 // decodeWritePointBatchFast decodes the whole batch in one pass. ok=false means the body is not a
@@ -235,6 +236,7 @@ func decodeWritePointBatchFast(raw []byte) ([]types.WritePoint, bool) {
 		if quality, ok := pickQuality(item); ok {
 			point.Quality = quality
 		}
+		point.Name = item.Name
 		points = append(points, point)
 	}
 	return points, true
@@ -333,6 +335,9 @@ func decodeWritePoint(raw json.RawMessage) (types.WritePoint, bool) {
 	quality, ok := integerField(record, "quality", "q")
 	if ok && quality >= 0 && quality <= 255 {
 		point.Quality = uint8(quality)
+	}
+	if name, ok := stringField(record, "name"); ok {
+		point.Name = name
 	}
 	return point, true
 }

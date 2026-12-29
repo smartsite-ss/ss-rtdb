@@ -55,6 +55,12 @@ export interface Point {
 
 export interface WritePoint extends Point {
   metricName: string;
+  /**
+   * Optional human-readable display name (e.g. `deviceName.tagName`) supplied by the writer.
+   * When present, the server fills `metrics.json`'s `metricInfo[].label` on first write (empty label
+   * only, so operator-supplied display names set via PUT metadata are never overwritten).
+   */
+  name?: string;
 }
 
 export interface RangeOptions {

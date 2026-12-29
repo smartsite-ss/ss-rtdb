@@ -385,8 +385,8 @@
         "formatVersion": {
           "type": "integer",
           "enum": [1, 2],
-          "default": 1,
-          "description": "Segment format version written for new segments: 1 (default) or 2 (opt-in; dictionary index, no .idx mirror, sparse quality; see spec/format/segment-v2.md). Existing v1/v2 segments stay readable; no migration is performed."
+          "default": 2,
+          "description": "Segment format version written for new segments: 2 (default; dictionary index, no .idx mirror, sparse quality; see spec/format/segment-v2.md) or 1 (legacy v1 segments for compatibility; see spec/format/segment-v1.md). Existing v1/v2 segments stay readable; no migration is performed; only 1 selects v1, any other value falls back to the default 2."
         },
         "fsyncPolicy": {
           "type": "string",

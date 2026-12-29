@@ -76,6 +76,22 @@ type EngineStats struct {
 	Memory MemoryStats
 	Cache  CacheStats
 	Query  QueryStats
+	Blocks BlockStats
+}
+
+// BlockPointBuckets are the upper bounds of the `rtdb_block_points` histogram (points per block
+// appended to segment storage). The final `+Inf` bucket is implicit.
+var BlockPointBuckets = []int{64, 256, 1024, 4096, 16384, 65536}
+
+// BlockStats reports the sizes of blocks appended to segment storage since engine open.
+type BlockStats struct {
+	Count     int64
+	SumPoints int64
+	// Buckets holds cumulative block counts per BlockPointBuckets bound followed by the final
+	// `+Inf` bucket (length = len(BlockPointBuckets) + 1; last element equals Count).
+	Buckets []int64
+	// AvgPoints is the average points per appended block (0 before the first block; 2-decimal rounding).
+	AvgPoints float64
 }
 
 // WriteStats groups the write-path counters.
@@ -333,8 +349,49 @@ func (e *Engine) Stats(ctx context.Context) (EngineStats, error) {
 	}
 	stats.Cache = CacheStats{Bytes: e.blockCache.Bytes()}
 	stats.Query = e.queryStats()
+	stats.Blocks = e.blockStats()
 	stats.UptimeMs = time.Now().UnixMilli() - e.openedAt
 	return stats, nil
+}
+
+// recordBlockAppended records one block appended to a segment for the block-size stats. The caller
+// holds writeMu.
+func (e *Engine) recordBlockAppended(pointCount int) {
+	e.blockAppendedCount++
+	e.blockPointSum += int64(pointCount)
+	bucket := len(BlockPointBuckets)
+	for index, bound := range BlockPointBuckets {
+		if pointCount <= bound {
+			bucket = index
+			break
+		}
+	}
+	if len(e.blockBucketCounts) != len(BlockPointBuckets)+1 {
+		e.blockBucketCounts = make([]int64, len(BlockPointBuckets)+1)
+	}
+	e.blockBucketCounts[bucket]++
+}
+
+// blockStats builds the cumulative block-size snapshot. The caller holds writeMu.
+func (e *Engine) blockStats() BlockStats {
+	buckets := make([]int64, len(BlockPointBuckets)+1)
+	running := int64(0)
+	for index := range buckets {
+		if index < len(e.blockBucketCounts) {
+			running += e.blockBucketCounts[index]
+		}
+		buckets[index] = running
+	}
+	avgPoints := 0.0
+	if e.blockAppendedCount > 0 {
+		avgPoints = math.Round(float64(e.blockPointSum)/float64(e.blockAppendedCount)*100) / 100
+	}
+	return BlockStats{
+		Count:     e.blockAppendedCount,
+		SumPoints: e.blockPointSum,
+		Buckets:   buckets,
+		AvgPoints: avgPoints,
+	}
 }
 
 // queryStats reports the sampled latency percentiles.

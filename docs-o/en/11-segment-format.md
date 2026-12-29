@@ -171,9 +171,10 @@ are **stably sorted ascending** before encoding (equal timestamps keep write ord
 
 ### 2.5 Format version 2 (`SSRTDB02`)
 
-Format version 2 is an opt-in write format (`write.formatVersion: 2` or `RTDB_WRITE_FORMAT_VERSION=2`);
-the default stays 1. v1 and v2 segments may coexist in one data root and readers dispatch on the
-segment header `version`. The byte-level contract is `spec/format/segment-v2.md`.
+Format version 2 is the default write format for the server and release packages (`write.formatVersion`
+defaults to `2`, or `RTDB_WRITE_FORMAT_VERSION=2`; explicit `1` rolls back to writing v1 segments, while
+calling the embedded engine directly still defaults to `1`). v1 and v2 segments may coexist in one data
+root and readers dispatch on the segment header `version`. The byte-level contract is `spec/format/segment-v2.md`.
 
 - **Header**: magic `SSRTDB02`, `version = 2` (must match the magic); all other fields and the Footer
   layout are unchanged from v1.
@@ -388,7 +389,7 @@ Engine defaults (`ENGINE_DEFAULTS`) and clamp ranges (`ENGINE_CLAMPS`):
 | cacheFdGroups | 32 | 4–256 | per-day file-handle group cache count |
 | walEnabled | true | — | disabling it makes writes unrecoverable after power loss (reloadable scenarios only) |
 | fsyncPolicy | `'wal'` | `'wal' \| 'none'` | `'none'` skips both the group-commit fsync and the segment fsync |
-| formatVersion | 1 | `1 \| 2` | segment format version for new segments (v2 in §2.5) |
+| formatVersion | 1 | `1 \| 2` | embedded engine default `1`; server config and release packages default to `2`; either writes v1/v2 segments (v2 in §2.5) |
 | qualityStore | `'all'` | `'all' \| 'good-uncertain' \| 'good'` | quality store threshold; per-database `quality.json` wins |
 | qualityOnReject | `'reject'` | `'reject' \| 'drop'` | below the threshold: fail the batch or drop and count in `write.qualityDropped` |
 
@@ -430,3 +431,4 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-12-28 | §2.2 notes that block flag bit3 is now configurable: `write.receivedTime: false` omits the 16 B receive window for new blocks, readers accept both forms | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §1 directory tree adds `aliases.json` (read-side metric aliases) and `tag-index.json` (derived inverted tag index); segment/WAL layouts unchanged | DeepSeek-V4.1-Flash |
 | 2026-12-29 | §2.1 / §2.2 / §2.5 add format version 2 (`SSRTDB02`, no `.idx`, dictionary index region, sparse quality bit4 with length in `reserved`, engine defaults to omitting the receive-time window); §1 / §4 / §7 note `.idx` is written for v1 sealed segments only; §8 adds `formatVersion`; byte-level contract in `spec/format/segment-v2.md` | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.5 and §8 default-write table updated: server config and release packages default to `write.formatVersion = 2` (`1` is an explicit rollback), while the embedded engine still defaults to `1` | DeepSeek-V4.1-Flash |

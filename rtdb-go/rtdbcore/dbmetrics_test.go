@@ -612,3 +612,51 @@ func TestListAndUpdateMetricMetadata(t *testing.T) {
 		t.Fatalf("restored metadata = %+v", restored)
 	}
 }
+
+func TestWritePointNameFillsLabel(t *testing.T) {
+	dataDir := t.TempDir()
+	ctx := context.Background()
+	engine := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = engine.Close(ctx) }()
+
+	timestamp := time.Date(2026, time.January, 10, 10, 0, 0, 0, time.Local).UnixMilli()
+	first := metricCountPoint("dev.tag", timestamp)
+	first.Name = "Device A.Power"
+	second := metricCountPoint("dev.tag", timestamp+1)
+	second.Name = "Ignored second name"
+	op := metricCountPoint("dev.op", timestamp)
+	op.Name = "Operator Label"
+	if _, err := engine.WriteBatch(ctx, "alpha", []types.WritePoint{first, second, op}); err != nil {
+		t.Fatalf("write batch: %v", err)
+	}
+	if _, err := engine.UpdateMetricMetadata(ctx, "alpha", []store.DatabaseMetricInfo{
+		{Name: "dev.op", Label: "Manual Name"},
+	}); err != nil {
+		t.Fatalf("update metadata: %v", err)
+	}
+	renamed := metricCountPoint("dev.tag", timestamp+2)
+	renamed.Name = "Renamed Device.Power"
+	if _, err := engine.WriteBatch(ctx, "alpha", []types.WritePoint{renamed}); err != nil {
+		t.Fatalf("second write batch: %v", err)
+	}
+
+	if err := engine.Close(ctx); err != nil {
+		t.Fatalf("close engine: %v", err)
+	}
+	reopened := openEngine(t, DefaultOptions(dataDir))
+	defer func() { _ = reopened.Close(ctx) }()
+	metadata, err := reopened.ListMetricMetadata(ctx, "alpha")
+	if err != nil {
+		t.Fatalf("list metadata: %v", err)
+	}
+	byName := make(map[string]string, len(metadata))
+	for _, entry := range metadata {
+		byName[entry.Name] = entry.Label
+	}
+	if byName["dev.tag"] != "Device A.Power" {
+		t.Fatalf("dev.tag label = %q, want %q", byName["dev.tag"], "Device A.Power")
+	}
+	if byName["dev.op"] != "Manual Name" {
+		t.Fatalf("dev.op label = %q, want %q", byName["dev.op"], "Manual Name")
+	}
+}

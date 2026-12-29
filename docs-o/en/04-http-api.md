@@ -175,6 +175,7 @@ Point fields:
 | `value` | `v` | required |
 | `vt` | — | optional type marker: `1`=f64, `2`=i64, `3`=bool, `4`=string |
 | `quality` | `q` | optional u8 quality flag; absent = `0x00` = Good (not stored) |
+| `name` | — | optional display label (e.g. `deviceName.tagName`); on first write fills the metric's empty `metricInfo[].label` in `metrics.json` (first name wins; never overwrites an existing label or one set via PUT metadata) |
 
 > `quality` is a **u8 bit field**: `bit7-6 severity` (00 Good / 01 Uncertain / 10 Bad / 11 Reserved),
 > `bit5-4 source` (00 Process / 01 Substituted / 10 Interpolated), `bit3-0 reason`
@@ -456,6 +457,10 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:6180/api/v1/metrics/plan
 # {"metrics":[{"name":"station01.powerMeter.kwh","valueType":1,"label":"Main meter","unit":"kWh","tags":{"area":"plant"}}]}
 ```
 
+A write point's optional `name` field auto-fills an empty `label` on the metric's first write (parsed on
+the JSON path just like `q`; Line Protocol `tag=value` pairs are still ignored and counted in
+`tagsIgnored`). An existing label — whether auto-filled earlier or set via PUT — is never overwritten.
+
 `PUT /api/v1/metrics/:db/metadata` merges operator-supplied `label` / `unit` / `tags` into the same file;
 only those three fields are writable and an unknown metric name returns `404 E_METRIC_NOT_FOUND`. The
 `query` scope is required for GET and `write` for PUT. The console's metric inventory table exposes these
@@ -733,6 +738,13 @@ backfill points replayed from the WAL at start-up); `/metrics` exposes it as
 its segment sets the segment-header backfill flag (see [11 — Storage format](./11-segment-format.md)
 §2.1 / §2.2).
 
+`/metrics` also exposes the block-size statistics `rtdb_block_points` (`histogram`, `le` bucket bounds
+`64` / `256` / `1024` / `4096` / `16384` / `65536` / `+Inf`) and `rtdb_block_avg_points` (`gauge`) for
+blocks appended to segments since the engine opened: `_sum` is the total point count and `_count` is the
+number of appended blocks. When blocks are small (for example many blocks below 1,024 points),
+`rtdb_block_avg_points` stays well below `write.blockTargetPoints`, which is the criterion for evaluating
+block formation and compression; the `/status` JSON does not include this block-stats section.
+
 `build` identifies the process behind the endpoint, so an operator can tell the two runtimes apart and see
 which package is deployed:
 
@@ -974,3 +986,5 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-24 | §1 error table updates `E_IO` (now also covers `write.minFreeBytes` low-watermark write rejection and WAL write / `fsync` failures) and `E_CORRUPT_SEGMENT` (a malformed middle WAL line reports it too; repair offline with `repair --recover-wal`) | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §1 endpoint catalogue and new §4.2.2 add `POST /api/v1/query/batch`: one primitive (`range` / `last` / `count` / `aggregate` / `at`) over many metrics selected by `metricNames` and/or metadata `tagFilter`, optional `groupBy`, `{op, groups:[{tags, results}], missing}` response; `spec/api/api-docs.json` endpoints 41 → 42 | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §4.2.2 notes that tag-only batch selection uses the derived `tag-index.json` cache (rebuilt on missing/stale) and that explicit-name tag filtering plus all query primitives resolve `aliases.json` metric aliases at read time | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §8 `/metrics` gains the `rtdb_block_points` (`histogram`, buckets 64/256/1024/4096/16384/65536/+Inf) and `rtdb_block_avg_points` (`gauge`) block-size metric families, synced on Node and Go; `spec/api/metrics.json` grows from 42 to 44 entries (36 shared, 8 Node-only) | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §3.2 JSON write points gain an optional `name` field (e.g. `deviceName.tagName`) that auto-fills the metric's empty `metricInfo[].label` in `metrics.json` on first write (first name wins; never overwrites an existing or PUT-supplied label); §5.1 updated, synced on Node, Go and all three SDKs | Tencent Hunyuan Hy |

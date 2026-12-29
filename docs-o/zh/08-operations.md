@@ -316,6 +316,7 @@ WatchdogSec=0
 | `disk.usedPercent`（`rtdb_disk_used_percent`） | 正常 < `diskWarnPercent`（默认 70%）；`warning` 70–80%；`critical` ≥ 80% | 清理归档 / 历史数据或扩容；`retentionDays` 未启用时数据无上限增长 |
 | `wal.outstandingBatches`（`rtdb_wal_outstanding_batches`） | 稳态在每次刷盘周期（默认 `write.flushIntervalMs=5000`）内回落到 0；短时积压属正常。若持续 >0 且无 `429`，说明队首批次被停更指标的少量缓冲钉住（停更指标连续 12 次兜底 sweep 后强制解卡；仍在增长但长期达不到 `blockMinPoints` 的指标最多保留 180 次 sweep，见 11 §6.2），应同时观察 `wal.pendingBytes` 与日志中的安全点提示 | 持续积压时检查磁盘 / 刷盘延迟与指标活跃度 |
 | `segments.bytesToday`（`rtdb_segments_bytes_today`） | 今日累计写入容量，按日重置；基线取前一日总量与近期小时均值（生产实例 2026-12-15 观测：前一日 171 MB，当日截至 13:15 约 206.8 MB ≈ 15.7 MB/h ≈ 376 MB/天） | 与可用空间对比估算剩余天数（14 GB 可用 ≈ 37 天），据此设置保留天数与磁盘告警 |
+| 块尺寸（`rtdb_block_points` / `rtdb_block_avg_points`） | `histogram` 分桶 64/256/1024/4096/16384/65536/+Inf，统计引擎本次打开以来追加到段的块点数分布与均值（`_count` 为块数、`_sum` 为点数总量）；稳态 `rtdb_block_avg_points` 应接近 `write.blockTargetPoints`，长期显著偏低说明块被兜底/强制冲刷打散（压缩率下降），可结合 `rtdbctl diagnose` 块大小直方图定位 | 观测写入压缩率与成块策略；需调整成块参数时先做影子测量再改 `write.blockTargetPoints` / `blockMinPoints` |
 
 生产实例 2026-12-15 磁盘快照：`/home/ss-rtdb` 约 4.0 GB（其中 `discarded-wal-20261212` 归档约 3.0 GB 未删除），`/` 59 GB 已用 76%、剩余约 14 GB；6 个活跃系统库当日写入约 206.8 MB。注意 `retentionDays:0` 表示永久保留（每小时保留扫描只清理超过配置保留期的日目录），容量规划必须依赖上述基线告警。
 
@@ -368,6 +369,7 @@ groups:
 | 定位存储开销来源 | `rtdbctl diagnose [<db>] --json` 输出每库/每日块数、平均点数每块、块头占比、段内索引占比、`.idx` 镜像占比、codec 与标志分布；只读且不加锁 |
 | 关闭块级接收时间窗 | `write.receivedTime: false` 使新块不再写 16 B 接收时间窗（标志 bit3）；每块省 16 B，这些块查询不返回 `received` 字段 |
 | 在保留长期趋势的同时控制历史占用 | 原始库设置较短 `retentionDays` 并开启 `rollup`，把完整 `windowMs` 窗口的 `avg`/`sum` 等聚合写入汇总库（`rollup.targetDatabase`，同步 label/unit/tags 元数据；`rollup.sourceDatabases` 留空 = 除目标库外全部库）。每个 tick 重算尾部 `rollup.lookbackWindows` 个完整窗口并依赖幂等重复写入，无需检查点文件；汇总点按普通 f64 v1 块存储 |
+| 历史小块重封（提升压缩率） | 停止服务后运行 `rtdbctl reblock <db> [<yyyyMMdd>] [--apply]`（见 03 §2.17）：按目标块大小重写所选日的全部段（默认 `write.blockTargetPoints`，可用 `--target-points` 指定，`--format-version 2` 可升级为 v2）；WAL 非空或含回填旁路文件的日跳过；不加 `--apply` 为干跑，报告前后字节数与节省量 |
 
 参考预算：空闲时内存占用远低于 100 MB RSS；1 万个混合周期指标保持在约 500 MB 以内。
 查询侧内存与命中点数解耦（见上表），长区间查询不再随命中点数线性增长。
@@ -434,3 +436,5 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-28 | §10 调优表新增 `rollup` 定时汇总行（原始库短保留 + 汇总库；尾部窗口幂等重算、元数据复制、f64 v1 块存储） | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §1 磁盘布局新增 `aliases.json`（读侧指标别名）与 `tag-index.json`（标签倒排索引派生缓存）；§6 补充 `retention.json` 前缀规则与混合过期日的离线 `compact --expire`；修正磁盘快照说明（Node/Go 均已启用每小时保留扫描） | DeepSeek-V4.1-Flash |
 | 2026-12-29 | §1 封口说明补充 `.idx` 镜像仅格式 v1 写出，格式版本 2（`write.formatVersion: 2`）不写 `.idx`，封口判定改块扫描 + Footer 探测 | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §9.1 监控基线新增块尺寸直方图与块均点数（`rtdb_block_points` / `rtdb_block_avg_points`，Node / Go 同步） | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §10 调优表新增「历史小块重封（提升压缩率）」行，指向离线命令 `rtdbctl reblock`（干跑默认 / `--apply` 重写 / 跳过 WAL 非空与回填日） | DeepSeek-V4.1-Flash |

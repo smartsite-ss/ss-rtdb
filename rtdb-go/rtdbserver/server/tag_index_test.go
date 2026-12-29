@@ -96,3 +96,25 @@ func TestQueryBatchTagIndexAndAliasAwareFiltering(t *testing.T) {
 		t.Fatalf("refreshed results = %v", refreshedResults)
 	}
 }
+
+// The GET/PUT metadata HTTP payload must use lowercase field names, matching the API contract and
+// the Web console (Node's listMetricMetadata / updateMetricMetadata emit the same lowercase keys).
+func TestMetricMetadataHTTPUsesLowercaseFields(t *testing.T) {
+	server, _ := newTestServer(t, nil)
+	token := loginToken(t, server.URL, "admin", "admin-password")
+	writeBody := `[{"metricName":"dev.tag","timestamp":1797984000000,"value":1,"name":"Device A.Power"}]`
+	if status, payload := doJSON(t, "POST", server.URL+"/api/v1/write?db=plant", token, writeBody); status != 200 {
+		t.Fatalf("write status = %d body = %v", status, payload)
+	}
+	status, payload := doJSON(t, "GET", server.URL+"/api/v1/metrics/plant/metadata", token, "")
+	if status != 200 {
+		t.Fatalf("metadata status = %d body = %v", status, payload)
+	}
+	entry := payload["metrics"].([]any)[0].(map[string]any)
+	if entry["name"] != "dev.tag" || entry["label"] != "Device A.Power" || entry["valueType"] == nil {
+		t.Fatalf("lowercase metadata fields missing: %v", entry)
+	}
+	if _, ok := entry["Label"]; ok {
+		t.Fatalf("unexpected capitalized field in metadata response: %v", entry)
+	}
+}

@@ -52,11 +52,11 @@ type DatabaseMetricsDayEntry struct {
 // DatabaseMetricInfo is one metric's persisted metadata. ValueType is 0 for unknown (JSON null),
 // otherwise one of types.ValueType (1 f64 / 2 i64 / 3 bool / 4 string). Tags keys are sorted by UTF-8.
 type DatabaseMetricInfo struct {
-	Name      string
-	ValueType int
-	Label     string
-	Unit      string
-	Tags      map[string]string
+	Name      string            `json:"name"`
+	ValueType int               `json:"valueType"`
+	Label     string            `json:"label"`
+	Unit      string            `json:"unit"`
+	Tags      map[string]string `json:"tags"`
 }
 
 // DatabaseMetricsFileRecord is the parsed database-level document.

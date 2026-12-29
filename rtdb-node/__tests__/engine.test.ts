@@ -373,6 +373,40 @@ describe('引擎: status 指标补全', () => {
   });
 });
 
+/* ---------- block-size stats ---------- */
+
+describe('引擎: 块大小直方图统计', () => {
+  it('stats().blocks 统计追加块数、点数总量、累计分桶与均值', async () => {
+    const engine = await openEngine(createDataDir(), { blockTargetPoints: 4096 });
+    try {
+      const initial = await engine.stats();
+      assert.deepEqual(initial.blocks, {
+        count: 0,
+        sumPoints: 0,
+        buckets: [0, 0, 0, 0, 0, 0, 0],
+        avgPoints: 0,
+      });
+
+      const values = Array.from({ length: 4096 }, (_unused, index) => index);
+      await engine.writeBatch('db', pointsFrom('m.blocks', values, DAY_BASE));
+      const first = await engine.stats();
+      assert.equal(first.blocks.count, 1);
+      assert.equal(first.blocks.sumPoints, 4096);
+      assert.deepEqual(first.blocks.buckets, [0, 0, 0, 1, 1, 1, 1]);
+      assert.equal(first.blocks.avgPoints, 4096);
+
+      await engine.writeBatch('db', pointsFrom('m.blocks', values, DAY_BASE + 10_000_000));
+      const second = await engine.stats();
+      assert.equal(second.blocks.count, 2);
+      assert.equal(second.blocks.sumPoints, 8192);
+      assert.deepEqual(second.blocks.buckets, [0, 0, 0, 2, 2, 2, 2]);
+      assert.equal(second.blocks.avgPoints, 4096);
+    } finally {
+      await engine.close();
+    }
+  });
+});
+
 /* ---------- WAL 批次与安全点 ---------- */
 
 describe('引擎: WAL 批次与安全点', () => {
@@ -1080,6 +1114,32 @@ describe('engine: per-metric metadata', () => {
       await engine.close();
       engine = await openEngine(dataDir);
       assert.deepStrictEqual(engine.listMetricMetadata('alpha'), updated);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it('fills an empty label from the first write point name and never overwrites existing labels', async () => {
+    const dataDir = createDataDir();
+    let engine = await openEngine(dataDir);
+    try {
+      await engine.writeBatch('alpha', [
+        { metricName: 'dev.tag', timestamp: DAY_BASE, value: 1, name: 'Device A.Power' },
+        { metricName: 'dev.tag', timestamp: DAY_BASE + 1, value: 2, name: 'Ignored second name' },
+        { metricName: 'dev.op', timestamp: DAY_BASE, value: 3, name: 'Operator Label' },
+      ]);
+      // Operator PUT overrides the auto-filled label.
+      engine.updateMetricMetadata('alpha', [{ name: 'dev.op', label: 'Manual Name' }]);
+      // Later writes (new or changed name) must not overwrite either label.
+      await engine.writeBatch('alpha', [
+        { metricName: 'dev.tag', timestamp: DAY_BASE + 2, value: 4, name: 'Renamed Device.Power' },
+        { metricName: 'dev.op', timestamp: DAY_BASE + 1, value: 5, name: 'Another Name' },
+      ]);
+      await engine.close();
+      engine = await openEngine(dataDir);
+      const metadata = engine.listMetricMetadata('alpha');
+      assert.equal(metadata.find((entry) => entry.name === 'dev.tag')?.label, 'Device A.Power');
+      assert.equal(metadata.find((entry) => entry.name === 'dev.op')?.label, 'Manual Name');
     } finally {
       await engine.close();
     }

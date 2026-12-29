@@ -80,7 +80,7 @@ ss-rtdb/            （仓库根目录，或发布包的根目录）
   "write": {
     "walEnabled": true,
     "receivedTime": true,
-    "formatVersion": 1,
+    "formatVersion": 2,
     "fsyncPolicy": "wal",
     "blockTargetPoints": 16384,
     "blockMinPoints": 1024,
@@ -161,7 +161,7 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `compat.influx.cardinalityWarnThreshold` | `100000` | 折叠后指标数超过该值打印一次 `WARN`。 |
 | `write.walEnabled` | `true` | 预写日志。仅当数据可重新生成时才设为 `false`。 |
 | `write.receivedTime` | `true` | 是否写入块级服务器接收时间窗（16 B，块标志位 bit3）；`false` 时新块不写该窗口（查询不再返回 `received` 字段）。格式版本 2 的引擎默认省略该窗口，服务端默认 `true` 显式覆盖。 |
-| `write.formatVersion` | `1` | 新段写入格式版本：`1`（默认）或 `2`（可选；`SSRTDB02`、字典索引区、不写 `.idx` 镜像、稀疏质量段；见 11 §2.5 与 `spec/format/segment-v2.md`）。旧 v1/v2 段均可读，不做迁移；仅 `2` 选择 v2，其余值按 `1` 处理。 |
+| `write.formatVersion` | `2` | 新段写入格式版本：`2`（默认；`SSRTDB02`、字典索引区、不写 `.idx` 镜像、稀疏质量段）或 `1`（旧格式 `SSRTDB01`，用于回退兼容；见 11 §2.5 与 `spec/format/segment-v2.md`）。旧 v1/v2 段均可读，不做迁移；仅 `1` 选择 v1，其余值回退默认 `2`。 |
 | `write.fsyncPolicy` | `wal` | `wal` = 每次 WAL 追加后成组 fsync；`none` = 依赖操作系统。 |
 | `write.blockTargetPoints` | `16384` | 块封块的主触发条件（每块点数）。 |
 | `write.blockMinPoints` | `1024` | 周期性兜底封块的下限。 |
@@ -386,3 +386,4 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-12-28 | §2 示例 / §3 键表、钳制范围表与环境变量表新增 `rollup` 配置段及其 7 个 `RTDB_ROLLUP_*` 环境变量（定时 rollup 写入汇总库，默认关闭，含窗口/间隔/回看数钳制） | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §7 运行时状态表新增 `aliases.json` / `tag-index.json`，并说明 `retention.json` 可选 `prefixes` 规则 | DeepSeek-V4.1-Flash |
 | 2026-12-29 | §2 示例 / §3 键表与环境变量表新增 `write.formatVersion` / `RTDB_WRITE_FORMAT_VERSION`（新段格式版本 `1 \| 2`，默认 `1`，v2 见 11 §2.5 与 `spec/format/segment-v2.md`）；`write.receivedTime` 补充 v2 引擎默认省略该窗口的说明 | DeepSeek-V4.1-Flash |
+| 2026-12-29 | 服务端配置与发布包默认写入格式切换为 v2：§2 示例与 §3 键表的 `write.formatVersion` 默认值由 `1` 改为 `2`，`1` 保留为显式回退旧格式；非法值回退默认 `2` | DeepSeek-V4.1-Flash |

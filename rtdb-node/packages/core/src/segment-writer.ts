@@ -107,6 +107,8 @@ export interface SegmentWriterOptions {
    * the block layout and the segment index dictionary stay consistent.
    */
   formatVersion?: number;
+  /** Called once for every block appended to a segment, with its point count (engine observability) */
+  onBlockAppended?: (pointCount: number) => void;
 }
 
 /** The result of one flush action (shared by `append` / `flush` / `flushAll` / `close`) */
@@ -180,6 +182,8 @@ export class SegmentWriter {
   private readonly receivedTime: boolean;
   /** Segment format version written for new blocks (1 or 2) */
   readonly formatVersion: 1 | 2;
+  /** Optional per-block callback invoked after a block has been appended to the segment */
+  private readonly onBlockAppended: ((pointCount: number) => void) | undefined;
   /** Blocks committed since the last segment `fsync` (drives the end-of-operation sync) */
   private blocksSinceSegmentFsync = 0;
   /** Per-metric unblocked buffer (the entry is removed once the buffer is emptied, avoiding memory growth on long runs) */
@@ -210,6 +214,7 @@ export class SegmentWriter {
     this.formatVersion = requestedVersion as 1 | 2;
     this.fsyncSegments = options.fsyncSegments ?? true;
     this.receivedTime = options.receivedTime ?? this.formatVersion !== 2;
+    this.onBlockAppended = options.onBlockAppended;
     const blockTargetPoints = clampEngineOption(
       'blockTargetPoints',
       options.blockTargetPoints ?? ENGINE_DEFAULTS.blockTargetPoints,
@@ -693,6 +698,7 @@ export class SegmentWriter {
       this.blocksSinceSegmentFsync += 1;
       result.blockCount += 1;
       result.pointCount += item.block.pointCount;
+      this.onBlockAppended?.(item.block.pointCount);
     }
     for (const truncation of truncations) {
       const buffer = truncation.buffer;

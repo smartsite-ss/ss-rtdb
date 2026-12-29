@@ -25,6 +25,20 @@ rtdb_write_quality_dropped_total 2
 # HELP rtdb_write_tags_ignored_total Line Protocol tag fragments ignored this session.
 # TYPE rtdb_write_tags_ignored_total counter
 rtdb_write_tags_ignored_total 4
+# HELP rtdb_block_points Points per block appended to segment storage since engine open (buckets 64, 256, 1024, 4096, 16384, 65536, +Inf).
+# TYPE rtdb_block_points histogram
+rtdb_block_points_bucket{le="64"} 1
+rtdb_block_points_bucket{le="256"} 1
+rtdb_block_points_bucket{le="1024"} 2
+rtdb_block_points_bucket{le="4096"} 2
+rtdb_block_points_bucket{le="16384"} 3
+rtdb_block_points_bucket{le="65536"} 3
+rtdb_block_points_bucket{le="+Inf"} 4
+rtdb_block_points_sum 105350
+rtdb_block_points_count 4
+# HELP rtdb_block_avg_points Average points per block appended since engine open (0 before the first block).
+# TYPE rtdb_block_avg_points gauge
+rtdb_block_avg_points 26337.5
 # HELP rtdb_wal_pending_bytes Unreleased WAL bytes.
 # TYPE rtdb_wal_pending_bytes gauge
 rtdb_wal_pending_bytes 4096

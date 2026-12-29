@@ -133,9 +133,11 @@ type Point struct {
 	Quality   uint8
 }
 
-// WritePoint is a Point bound to a metric name.
+// WritePoint is a Point bound to a metric name. Name is an optional human-readable display label
+// (e.g. `deviceName.tagName`); on write it fills an empty `metricInfo[].label` in metrics.json.
 type WritePoint struct {
 	Metric string
+	Name   string
 	Point
 }
 

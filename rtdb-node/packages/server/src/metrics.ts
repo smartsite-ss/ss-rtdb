@@ -20,6 +20,7 @@
  */
 
 import { metricDefinition } from './metrics-catalog.ts';
+import { BLOCK_POINT_BUCKETS } from '../../core/src/engine.ts';
 
 import type { DiskUsageSnapshot } from './disk-usage.ts';
 import type { EngineStats } from '../../core/src/engine.ts';
@@ -85,6 +86,8 @@ export function encodePrometheusMetrics(input: PrometheusMetricsInput): string {
   appendFamily(lines, 'rtdb_write_backfilled_total', [{ value: stats.write.backfilledPoints }]);
   appendFamily(lines, 'rtdb_write_quality_dropped_total', [{ value: stats.write.qualityDropped }]);
   appendFamily(lines, 'rtdb_write_tags_ignored_total', [{ value: tagsIgnored }]);
+  appendBlockPointHistogram(lines, stats.blocks);
+  appendFamily(lines, 'rtdb_block_avg_points', [{ value: stats.blocks.avgPoints }]);
 
   appendFamily(lines, 'rtdb_wal_pending_bytes', [{ value: stats.wal.pendingBytes }]);
   appendFamily(lines, 'rtdb_wal_outstanding_batches', [{ value: stats.wal.outstandingBatches }]);
@@ -154,6 +157,20 @@ function appendFamily(lines: string[], name: string, samples: readonly Prometheu
       lines.push(`${name}{${sample.labels}} ${formatMetricValue(sample.value)}`);
     }
   }
+}
+
+/** Render the `rtdb_block_points` histogram family (`_bucket{le=…}`, `_sum`, `_count`) */
+function appendBlockPointHistogram(lines: string[], blocks: EngineStats['blocks']): void {
+  const name = 'rtdb_block_points';
+  const definition = metricDefinition(name);
+  lines.push(`# HELP ${name} ${definition.help}`);
+  lines.push(`# TYPE ${name} ${definition.type}`);
+  for (let index = 0; index < blocks.buckets.length; index += 1) {
+    const bound = index < BLOCK_POINT_BUCKETS.length ? String(BLOCK_POINT_BUCKETS[index]) : '+Inf';
+    lines.push(`${name}_bucket{le="${bound}"} ${formatMetricValue(blocks.buckets[index] ?? 0)}`);
+  }
+  lines.push(`${name}_sum ${formatMetricValue(blocks.sumPoints)}`);
+  lines.push(`${name}_count ${formatMetricValue(blocks.count)}`);
 }
 
 /** Numeric encoding of `disk.state` for Prometheus (`unknown` when measurement is unavailable) */

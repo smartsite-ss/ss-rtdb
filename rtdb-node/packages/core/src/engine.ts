@@ -190,6 +190,12 @@ export interface MetricMetadataRebuildResult {
 /** Number of most recent query latencies kept for the `status.query.*` percentiles (ring window over successful queries) */
 export const QUERY_LATENCY_SAMPLE_WINDOW = 1024;
 
+/**
+ * Upper bounds of the `rtdb_block_points` histogram buckets (points per block appended to a segment).
+ * The last bucket is implicit `+Inf` (all blocks whose point count exceeds the final bound).
+ */
+export const BLOCK_POINT_BUCKETS: readonly number[] = [64, 256, 1024, 4096, 16384, 65536] as const;
+
 /** Bytes per MiB (base of `status.cache.heapUsedMb` / `externalMb` and `status.memory.*Mb`) */
 const MEBIBYTE = 1024 * 1024;
 
@@ -352,6 +358,19 @@ export interface EngineStats {
     p95Ms: number;
     p99Ms: number;
     maxMs: number;
+  };
+  blocks: {
+    /** Blocks appended to segment storage since `open()` */
+    count: number;
+    /** Total points across those blocks */
+    sumPoints: number;
+    /**
+     * Cumulative block counts per `BLOCK_POINT_BUCKETS` bound, followed by the final `+Inf` bucket
+     * (length = `BLOCK_POINT_BUCKETS.length + 1`; last element equals `count`)
+     */
+    buckets: number[];
+    /** Average points per appended block (0 before the first block; 2-decimal rounding) */
+    avgPoints: number;
   };
 }
 
@@ -559,6 +578,13 @@ export class RtdbEngine {
    * deep fingerprint check before trusting `metrics.json`.
    */
   private readonly metricMetadataVerified = new Set<string>();
+  /**
+   * Per-database state for persisting display labels supplied by write points (`WritePoint.name`).
+   * `known` holds metric names whose `metrics.json` label is already non-empty (from an earlier write
+   * or an operator PUT), so those labels are never overwritten and steady-state writes do zero disk I/O.
+   * `pending` holds labels awaiting a `metrics.json` record (brand-new database before first metadata refresh).
+   */
+  private readonly writeLabelState = new Map<string, { loaded: boolean; known: Set<string>; pending: Map<string, string> }>();
   /** Cached today-directory byte total (invalidated by writes, flushes and retention/restore) */
   private bytesTodayCache: { dateNumber: number; atMs: number; value: number } | null = null;
 
@@ -575,6 +601,10 @@ export class RtdbEngine {
   private duplicatePointCount = 0;
   private backfilledPointCount = 0;
   private qualityDroppedPointCount = 0;
+  /** Block-size observability (incremented whenever a block is appended to a segment) */
+  private blockAppendedCount = 0;
+  private blockPointSum = 0;
+  private readonly blockBucketCounts: number[] = new Array<number>(BLOCK_POINT_BUCKETS.length + 1).fill(0);
   /** Epoch ms of the first write this session (0 = no write yet; base of `write.pointsPerSec`) */
   private firstWriteEpochMs = 0;
   /** GC observation (perf_hooks; disconnected on `close()`); cumulative over this open session */
@@ -747,6 +777,7 @@ export class RtdbEngine {
     this.retentionPrefixesByDatabase.clear();
     this.metricCountCache.clear();
     this.metricMetadataVerified.clear();
+    this.writeLabelState.clear();
     this.metricSnapshots.clear();
     this.bufferPool.dispose();
     try {
@@ -797,6 +828,7 @@ export class RtdbEngine {
     this.invalidateBytesTodayCache();
     if (this.firstWriteEpochMs === 0) this.firstWriteEpochMs = Date.now();
     this.markMetricMetadataDirtyForNonTodayWrite(database, deduped);
+    this.applyWritePointLabels(database, deduped);
     this.tryCompleteBatches(context);
     return { accepted: result.accepted };
   }
@@ -823,6 +855,89 @@ export class RtdbEngine {
         ERROR_CODE.Io,
         `Insufficient free disk space at ${this.dataDir}: ${availableBytes} bytes available is below write.minFreeBytes (${this.minFreeBytes})`,
       );
+    }
+  }
+
+  /**
+   * Merge pending write-supplied display labels into a `metricInfo` list about to be persisted.
+   * Only fills empty labels; operator-supplied labels (set via `PUT /api/v1/metrics/:db/metadata`)
+   * and labels already written are never overwritten.
+   */
+  private mergePendingWriteLabels(database: string, info: readonly DatabaseMetricInfo[]): void {
+    const state = this.writeLabelState.get(database);
+    if (state === undefined || state.pending.size === 0) return;
+    for (const entry of info) {
+      if (entry.label !== '') {
+        state.known.add(entry.name);
+        continue;
+      }
+      const label = state.pending.get(entry.name);
+      if (label === undefined) continue;
+      entry.label = label;
+      state.pending.delete(entry.name);
+      state.known.add(entry.name);
+    }
+  }
+
+  /**
+   * Persist human-readable display labels carried by `WritePoint.name` into `{db}/metrics.json`'s
+   * `metricInfo[].label` (the first non-empty name per metric wins; later writes and operator PUTs never
+   * overwrite an existing label). Steady-state writes with already-known labels do no disk I/O.
+   */
+  private applyWritePointLabels(database: string, points: readonly WritePoint[]): void {
+    const incoming = new Map<string, string>();
+    for (const point of points) {
+      const name = point.name;
+      if (typeof name === 'string' && name.length > 0 && !incoming.has(point.metricName)) {
+        incoming.set(point.metricName, name);
+      }
+    }
+    if (incoming.size === 0) return;
+
+    let state = this.writeLabelState.get(database);
+    if (state === undefined) {
+      state = { loaded: false, known: new Set(), pending: new Map() };
+      this.writeLabelState.set(database, state);
+    }
+    if (!state.loaded) {
+      const record = readValidDatabaseMetricsFile(this.store.databaseDirectoryPath(database), database);
+      if (record !== null) {
+        for (const info of record.metricInfo) {
+          if (info.label !== '') state.known.add(info.name);
+        }
+      }
+      state.loaded = true;
+    }
+
+    let added = false;
+    for (const [metricName, label] of incoming) {
+      if (state.known.has(metricName) || state.pending.has(metricName)) continue;
+      state.pending.set(metricName, label);
+      added = true;
+    }
+    if (!added) return;
+
+    const directory = this.store.databaseDirectoryPath(database);
+    const record = readValidDatabaseMetricsFile(directory, database);
+    if (record === null) return; // no metrics.json yet; pending labels flush on the next metadata persist
+    const updated = record.metricInfo.map((entry) => {
+      if (entry.label !== '') {
+        state!.known.add(entry.name);
+        return entry;
+      }
+      const label = state!.pending.get(entry.name);
+      if (label === undefined) return entry;
+      state!.pending.delete(entry.name);
+      state!.known.add(entry.name);
+      return normalizeDatabaseMetricInfo(entry.name, entry.valueType, label, entry.unit, entry.tags);
+    });
+    const changed = updated.some((entry, index) => entry !== record.metricInfo[index]);
+    if (changed) {
+      writeDatabaseMetricsFile(join(directory, DATABASE_METRICS_FILE_NAME), {
+        ...record,
+        metricInfo: updated,
+        fingerprint: computeDatabaseMetricsFingerprint(record.days, updated),
+      });
     }
   }
 
@@ -1161,6 +1276,7 @@ export class RtdbEngine {
    * the caller from `listMetricsSync`; the day entries it refreshes remain the fingerprint input.
    */
   private persistMetricMetadata(database: string, info: readonly DatabaseMetricInfo[]): DatabaseMetricInfo[] {
+    this.mergePendingWriteLabels(database, info);
     const days = refreshDatabaseMetrics({
       store: this.store,
       reader: this.reader,
@@ -1562,7 +1678,36 @@ export class RtdbEngine {
         p99Ms: quantileOfSortedAscending(sortedLatencies, 0.99),
         maxMs: sortedLatencies.length === 0 ? 0 : sortedLatencies[sortedLatencies.length - 1],
       },
+      blocks: {
+        count: this.blockAppendedCount,
+        sumPoints: this.blockPointSum,
+        buckets: this.cumulativeBlockBuckets(),
+        avgPoints:
+          this.blockAppendedCount === 0
+            ? 0
+            : Math.round((this.blockPointSum / this.blockAppendedCount) * 100) / 100,
+      },
     };
+  }
+
+  /** Record one block appended to a segment for the block-size stats (`stats().blocks`) */
+  private recordBlockAppended(pointCount: number): void {
+    this.blockAppendedCount += 1;
+    this.blockPointSum += pointCount;
+    let bucket = BLOCK_POINT_BUCKETS.findIndex((bound) => pointCount <= bound);
+    if (bucket < 0) bucket = BLOCK_POINT_BUCKETS.length;
+    this.blockBucketCounts[bucket] += 1;
+  }
+
+  /** Cumulative bucket counts for `stats().blocks.buckets` (last element is the `+Inf` bucket) */
+  private cumulativeBlockBuckets(): number[] {
+    const buckets: number[] = [];
+    let running = 0;
+    for (const count of this.blockBucketCounts) {
+      running += count;
+      buckets.push(running);
+    }
+    return buckets;
   }
 
   /** Session-average accepted points per second (`acceptedPoints` / seconds since the first write) */
@@ -1958,6 +2103,7 @@ export class RtdbEngine {
         fsyncSegments: this.fsyncPolicy === 'wal',
         receivedTime: this.receivedTime,
         formatVersion: this.formatVersion,
+        onBlockAppended: (pointCount: number) => this.recordBlockAppended(pointCount),
       }),
       wal: new WriteAheadLog({
         store: this.store,

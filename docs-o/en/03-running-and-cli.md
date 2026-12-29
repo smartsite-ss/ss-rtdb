@@ -141,6 +141,7 @@ rtdbctl <command> [arguments] [options]
 | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | offline | Rebuild the day and database metric inventories (derived caches) |
 | `alias <db> [<old> <new>] [--remove <old>]` | offline | List, set or remove metric aliases in `aliases.json` (read-side type migration); setting/removing requires the server stopped |
 | `compact <db> [<yyyyMMdd>] [--expire]` | offline | Plan (default) or apply fine-grained retention compaction of day segments; requires the server stopped |
+| `reblock <db> [<yyyyMMdd>] [--apply] [--target-points <n>] [--format-version <1\|2>]` | offline | Plan (default) or apply per-day reblocking (re-split and re-encode blocks at the target block size); requires the server stopped |
 | `restore <db> <dir>` | offline | Restore a database from `<dir>/<db>` |
 | `restore <db> --archive <yyyyMMdd>` | offline | Restore one archived day |
 | `archive <db> [<yyyyMMdd>]` | offline | Archive a day (no date = list archives) |
@@ -389,6 +390,31 @@ remaining segment is removed and listed in `deletedDays`. Days whose WAL file is
 "deletedSegments", "droppedBlocks", "droppedPoints", "deletedDays", "skippedDays", "freedBytes"}`
 (`dateNumber` is `null` when unbounded; day lists are ascending).
 
+### 2.17 `reblock`
+
+```bash
+rtdbctl reblock plant_a                           # dry run: measure reencoded output, modify nothing
+rtdbctl reblock plant_a 20261220                  # dry run restricted to one yyyyMMdd day
+rtdbctl reblock plant_a --apply                   # rewrite the day segments (default target 16 384)
+rtdbctl reblock plant_a --apply --target-points 4096 --format-version 2
+```
+
+Offline per-day reblocking. It reads all points of the selected day directories (per-block CRC check,
+merge, timestamp sort and dedupe, matching the query read path), splits them into `--target-points`
+blocks (default `write.blockTargetPoints`, clamped 4096..65536) and re-encodes them through the normal
+write path (`--format-version` defaults to preserving the day's source segment version, taking the
+higher one when mixed). Output is built in a hidden temporary directory inside the database directory
+(same volume) and swapped in: old `.seg` / `.idx` files are first renamed to `.reblock-old` backups,
+restored if installing the new segments fails, and deleted on success before derived metadata is
+refreshed. Reblocked blocks omit the 16 B receive-time window and clear block backfill flags (points
+are re-sequenced by timestamp). Days whose WAL is non-empty or that contain the reserved backfill
+sidecar `yyyyMMdd.bfill.seg` are skipped (`skippedDays`). The dry run still encodes the plan to measure
+the exact output bytes, but writes only to the temporary directory, removes it afterwards and modifies
+no data-root file; both modes take the data-root lock. `--json` returns `{"database", "dryRun",
+"dateNumber", "targetPoints", "scannedDays", "rewrittenDays", "skippedDays", "scannedSegments",
+"scannedBlocks", "scannedPoints", "writtenSegments", "writtenBlocks", "beforeBytes", "afterBytes",
+"savedBytes"}` (`dateNumber` is `null` when unbounded; day lists are ascending).
+
 ### Release upload with a private deploy config
 
 `bin\upload-rtdb.bat` builds the package and uploads the zip plus its `.sha256` over SCP. Besides CLI
@@ -477,3 +503,4 @@ systemctl start ss-rtdb
 | 2026-12-24 | §2.2 command table and §2.11 `repair` document the `--recover-wal` boolean switch (explicit offline salvage of complete WAL records embedded in malformed lines, atomic rewrite, idempotent; the report adds `recoveredWalEntries` / `discardedCorruptWalBytes`; the default stays strict with `E_CORRUPT_SEGMENT`) | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §2.2 command table adds the read-only offline `diagnose [<db>] [--json]` subcommand (block-level storage summary; no data-root lock required) | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §2.2 command table and new §2.15 / §2.16 document the offline `alias` (list/set/remove metric aliases) and `compact` (dry-run / `--expire` prefix-retention segment rewrite) subcommands with their lock rules and `--json` payloads | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.2 command table and new §2.17 document the offline `reblock` subcommand (dry run by default / `--apply` / `--target-points` / `--format-version`; day-segment reblocking, WAL/backfill-sidecar day skip, backup rollback, `--json` payload) | DeepSeek-V4.1-Flash |

@@ -89,6 +89,7 @@ var Handlers = map[string]Handler{
 	"diagnose":  diagnoseCommand,
 	"alias":     aliasCommand,
 	"compact":   compactCommand,
+	"reblock":   reblockCommand,
 	"repair":    repairCommand,
 	"user":      userCommand,
 	"token":     tokenCommand,

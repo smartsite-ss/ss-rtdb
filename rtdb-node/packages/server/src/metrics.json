@@ -99,6 +99,28 @@
       "goHelp": "Tag-like fields dropped by the native line parser."
     },
     {
+      "name": "rtdb_block_points",
+      "type": "histogram",
+      "help": "Points per block appended to segment storage since engine open (buckets 64, 256, 1024, 4096, 16384, 65536, +Inf).",
+      "labels": [
+        "le"
+      ],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
+      "name": "rtdb_block_avg_points",
+      "type": "gauge",
+      "help": "Average points per block appended since engine open (0 before the first block).",
+      "labels": [],
+      "runtimes": [
+        "node",
+        "go"
+      ]
+    },
+    {
       "name": "rtdb_wal_pending_bytes",
       "type": "gauge",
       "help": "Unreleased WAL bytes.",

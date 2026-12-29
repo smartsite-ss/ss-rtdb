@@ -154,7 +154,7 @@ var defaults = Config{
 
 	WALDisabled:        false,
 	WriteReceivedTime:  true,
-	WriteFormatVersion: 1,
+	WriteFormatVersion: 2,
 	FsyncPolicy:        "wal",
 	BlockTargetPoints:  16384,
 	BlockMinPoints:     1024,
@@ -734,13 +734,13 @@ func isLoopbackHost(host string) bool {
 	return false
 }
 
-// normalizeFormatVersion coerces write.formatVersion the same way as the Node config: only 2 selects
-// format v2, any other value falls back to v1 (out-of-range values do not fail startup).
+// normalizeFormatVersion coerces write.formatVersion the same way as the Node config: only 1 selects
+// format v1, any other value falls back to the default v2 (out-of-range values do not fail startup).
 func normalizeFormatVersion(value int) int {
-	if value == 2 {
-		return 2
+	if value == 1 {
+		return 1
 	}
-	return 1
+	return 2
 }
 
 // environment overlays (schema env names; unset variables keep the current value).

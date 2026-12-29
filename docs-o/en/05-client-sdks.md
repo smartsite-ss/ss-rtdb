@@ -254,8 +254,11 @@ result = client.write_batch("plant_a", [
 print(result.accepted, result.duplicates)
 ```
 
-`WritePoint` fields are `metric_name`, `timestamp`, `value`, and an optional `quality`. There is no
-`vt` argument — the marker is inferred from the Python type.
+`WritePoint` fields are `metric_name`, `timestamp`, `value`, and optional `quality` and `name`
+(a display label such as `deviceName.tagName`; on first write it auto-fills the metric's empty
+`label` in `metrics.json`). There is no `vt` argument — the marker is inferred from the Python
+type. The Node `ClientWritePoint.name` and Go `WritePoint.Name` carry the same optional field,
+so all three SDKs share one contract.
 
 Raw Line Protocol (a helper beyond the six JSON methods):
 
@@ -381,3 +384,4 @@ Same retry policy as the Node SDK: only `429` and transport failures are retried
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: the Node SDK stays at `rtdb-node/packages/client-node` while the Python SDK moved to the repository-level `demo/client-python`; the SDK directory table, source-import example and `pip install` paths were updated | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §1.4 `queryAt` example includes the returned point's `quality` field; §1.5 lists the `StatusReport.write` fields and adds `backfilled` (the Python `status()` dict carries it too) | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §1.4 / §2.4 document `queryBatch` + `writeSnapshot` (Node) and `query_batch` + `write_snapshot` (Python) plus the matching Go SDK `QueryBatch` / `WriteSnapshot` over `POST /api/v1/query/batch` | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.4 Python `WritePoint` gains an optional `name` display label (mirrored by Node `ClientWritePoint.name` and Go `WritePoint.Name`); on first write it auto-fills `metricInfo[].label` in `metrics.json` | Tencent Hunyuan Hy |

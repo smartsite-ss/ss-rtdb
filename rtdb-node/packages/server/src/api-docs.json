@@ -260,7 +260,7 @@
       },
       "notes": [
         "`valueType` is probed from segments / the write buffer and cannot be changed by callers; `null` until a block is committed.",
-        "`label`, `unit` and `tags` are operator-supplied display data persisted in `{database}/metrics.json` and shared by Node and Go."
+        "`label`, `unit` and `tags` are operator-supplied display data persisted in `{database}/metrics.json` and shared by Node and Go; an empty `label` is also auto-filled from the `name` field of write points (first write wins)."
       ]
     },
     {
@@ -368,6 +368,12 @@
             "type": "integer",
             "required": false,
             "description": "Quality flag; only `0` is accepted in v0.1.0."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "required": false,
+            "description": "Optional display label (e.g. `deviceName.tagName`); when present, fills an empty `metricInfo[].label` in `metrics.json` on first write (never overwrites an existing label)."
           }
         ]
       },

@@ -150,7 +150,8 @@ flags bit3 置位时其后跟 `receivedWindow(16B) = [receivedMin i64][receivedM
 
 ### 2.5 格式版本 2（`SSRTDB02`）
 
-格式版本 2 是可选写入格式（配置 `write.formatVersion: 2` 或 `RTDB_WRITE_FORMAT_VERSION=2`），默认仍为 1；
+格式版本 2 是服务端配置与发布包的默认写入格式（`write.formatVersion` 默认 `2`，或环境变量
+`RTDB_WRITE_FORMAT_VERSION=2`；显式配置 `1` 可回退为仅写 v1 段，嵌入式引擎直接调用默认仍为 `1`）；
 同一数据根内 v1 与 v2 段可以混存，读取方按段头 `version` 分别解析。字节级契约见 `spec/format/segment-v2.md`。
 
 - **Header**：magic `SSRTDB02`、`version = 2`（与 magic 必须匹配）；其余字段与 Footer 布局同 v1。
@@ -327,7 +328,7 @@ codecId 已固定进格式，**不得复用或重排**：
 | cacheFdGroups | 32 | 4–256 | 段文件句柄按天分组缓存数 |
 | walEnabled | true | — | 关闭后写不可掉电恢复（仅限可重灌场景） |
 | fsyncPolicy | `'wal'` | `'wal' \| 'none'` | `'none'` 跳过组提交 fsync 与段 fsync |
-| formatVersion | 1 | `1 \| 2` | 新段写入格式版本（v2 见 §2.5） |
+| formatVersion | 1 | `1 \| 2` | 引擎嵌入默认 `1`；服务端配置与发布包默认 `2`，均可在新段写 v1/v2（v2 见 §2.5） |
 | qualityStore | `'all'` | `'all' \| 'good-uncertain' \| 'good'` | 质量落盘阈值；库级 `quality.json` 优先 |
 | qualityOnReject | `'reject'` | `'reject' \| 'drop'` | 低于阈值：整批拒绝或丢弃并计入 `write.qualityDropped` |
 
@@ -369,3 +370,4 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 2026-12-28 | §2.2 补充块标志位 bit3 可配置：`write.receivedTime: false` 时新块省略 16 B 接收时间窗，读侧兼容两种形式 | DeepSeek-V4.1-Flash |
 | 2026-12-28 | §1 目录树新增 `aliases.json`（读侧指标别名）与 `tag-index.json`（标签倒排索引派生缓存）；段与 WAL 布局不变 | DeepSeek-V4.1-Flash |
 | 2026-12-29 | §2.1 / §2.2 / §2.5 新增格式版本 2（`SSRTDB02`、无 `.idx`、字典索引区、稀疏质量段 bit4 与 `reserved` 长度、引擎默认省略接收时间窗），§1 / §4 / §7 注明 `.idx` 仅 v1 封口段写出，§8 常量表补 `formatVersion`；字节级契约见 `spec/format/segment-v2.md` | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.5 与 §8 常量表更新默认写入格式：服务端配置与发布包默认 `write.formatVersion = 2`（`1` 可显式回退），嵌入式引擎默认仍为 `1` | DeepSeek-V4.1-Flash |

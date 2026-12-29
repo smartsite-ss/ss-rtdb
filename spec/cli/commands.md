@@ -64,6 +64,7 @@ rtdbctl <command> [arguments] [options]
 | `alias`（读） | `alias <db>` | 直接读库目录 `aliases.json` | — | **是**（只读，可在线） |
 | `alias`（写） | `alias <db> <old> <new>` / `alias <db> --remove <old>` | 直接读写库目录 `aliases.json`（持数据根锁） | — | **是**（须停服） |
 | `compact` | `compact <db> [<yyyyMMdd>] [--expire]` | 直接读写数据根；按前缀保留规则重写段 | — | **是**（须停服，干跑也持锁） |
+| `reblock` | `reblock <db> [<yyyyMMdd>] [--apply] [--target-points <n>] [--format-version <1\|2>]` | 直接读写数据根；读出日数据按目标块大小重新切块/编码并替换段 | — | **是**（须停服，干跑也持锁） |
 | `repair` | `repair <db> [<yyyyMMdd>] [--recover-wal]` | 直接读写数据根 | — | **是** |
 | `metadata rebuild` | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 直接读写数据根；重建日级 `.metrics` 与库级 `metrics.json` | — | **是** |
 | `user add` | `user add <name> --password <pw> [--role <role>] [--disabled]` | `POST /api/v1/admin/users` | admin | 否 |
@@ -83,13 +84,14 @@ rtdbctl <command> [arguments] [options]
 
 ### 4.1 离线命令的锁约束
 
-`size`、`repair`、`restore`、`archive`、`metadata rebuild`、`retention <db>`（不带天数）、`alias`（写）、`compact` 直接打开数据根，必须**在服务停止后**执行：
-数据根被运行中的实例持有时，返回 `E_DB_LOCKED`（退出码 `1`）。这类命令不得绕过锁写入（`compact` 的干跑同样获取数据根锁）。
+`size`、`repair`、`restore`、`archive`、`metadata rebuild`、`retention <db>`（不带天数）、`alias`（写）、`compact`、`reblock` 直接打开数据根，必须**在服务停止后**执行：
+数据根被运行中的实例持有时，返回 `E_DB_LOCKED`（退出码 `1`）。这类命令不得绕过锁写入（`compact` / `reblock` 的干跑同样获取数据根锁）。
 `diagnose` 与 `alias <db>`（只读列表）是**只读**命令：只读取 `.seg`/`.idx` 或 `aliases.json`、不打开引擎也不获取数据根锁，因此可在服务运行时执行；
 `diagnose` 无法解析的段文件计入 `corruptSegments` 并跳过。
 
 `alias` 的写形式校验名称（1..512 字节、非空、源与目标不同）并拒绝形成环的映射（`E_INVALID_POINT`，退出码 `1`）；数据库目录不存在返回 `E_DB_NOT_FOUND`（退出码 `1`）。
 `compact` 缺省为干跑（只统计不改文件），加 `--expire` 才删除/重写；WAL 非空的日计入 `skippedDays` 并保持原样；`retention.json` 的 `prefixes` 前缀规则按最长匹配生效（见 `../format/files-v1.md` §4.1 与 §8.4）。
+`reblock` 缺省为干跑（在库目录下的临时目录完成编码并精确统计输出字节，不改任何数据根文件），加 `--apply` 才替换段；目标块大小 `--target-points` 缺省取 `write.blockTargetPoints`（钳制 4096..65536），`--format-version` 缺省保留该日源段版本（多版本取较高者）；WAL 非空或含保留的回填侧车 `yyyyMMdd.bfill.seg` 的日计入 `skippedDays`。重封块省略 16 B 接收时间窗并清除块回填标志（按时间戳重新排序），旧段先改名为 `.reblock-old` 备份、新段换入失败时回滚，成功后刷新派生指标元数据。
 
 ### 4.2 日期与路径
 
@@ -120,6 +122,7 @@ rtdbctl <command> [arguments] [options]
 | `alias`（读） | `{"database","aliases":{...}}`，`aliases` 为按 UTF-8 字节序键排序的旧名→目标名映射（无别名时为 `{}`） |
 | `alias`（写） | `{"database","old","new","aliases":{...}}`（设置）或 `{"database","old","removed":bool,"aliases":{...}}`（`--remove`，删除不存在的映射时 `removed` 为 `false`） |
 | `compact` | `{"database","expire","dryRun","dateNumber","scannedDays","rewrittenSegments","deletedSegments","droppedBlocks","droppedPoints","deletedDays","skippedDays","freedBytes"}`；`dateNumber` 为 `null` 或 `yyyyMMdd` 数值，`deletedDays` / `skippedDays` 为升序数值数组，`droppedBlocks` / `droppedPoints` 为整数 |
+| `reblock` | `{"database","dryRun","dateNumber","targetPoints","scannedDays","rewrittenDays","skippedDays","scannedSegments","scannedBlocks","scannedPoints","writtenSegments","writtenBlocks","beforeBytes","afterBytes","savedBytes"}`；`dateNumber` 为 `null` 或 `yyyyMMdd` 数值，`rewrittenDays` / `skippedDays` 为升序数值数组；`beforeBytes` / `afterBytes` / `savedBytes` 为 `.seg` + `.idx` 字节数及差值 |
 | `user add` / `user passwd` | `{"username","role","enabled","createdAt","updatedAt"}`（不含口令或哈希） |
 | `user list` | `{"users":[ …同上… ]}` |
 | `user remove` | `{"user","ok":true}` |
@@ -157,3 +160,4 @@ rtdbctl <command> [arguments] [options]
 | v1.5 | 2026-12-28 | §5 补齐 `diagnose --json` 顶层结构与 `totals` 各字段（段/块/点数/字节/占比/标志块数/codec 与 valueType 映射），与 Node/Go 实现逐字段对齐 | DeepSeek-V4.1-Flash |
 | v1.6 | 2026-12-28 | 新增离线命令 `alias <db> [<old> <new>] [--remove <old>]`：命令表、锁约束、名称/环校验、`--json` 载荷（`database` / `old` / `new` / `removed` / `aliases`），与两侧实现一致 | DeepSeek-V4.1-Flash |
 | v1.7 | 2026-12-28 | 新增离线命令 `compact <db> [<yyyyMMdd>] [--expire]`：命令表、锁约束（干跑也持锁）、WAL 非空日跳过与前缀保留规则、`--json` 载荷（`database` / `expire` / `dryRun` / `dateNumber` / `scannedDays` / `rewrittenSegments` / `deletedSegments` / `droppedBlocks` / `droppedPoints` / `deletedDays` / `skippedDays` / `freedBytes`） | DeepSeek-V4.1-Flash |
+| v1.8 | 2026-12-29 | 新增离线命令 `reblock <db> [<yyyyMMdd>] [--apply] [--target-points <n>] [--format-version <1|2>]`：命令表、锁约束（干跑也持锁）、WAL 非空/回填侧车日跳过、重封块语义（省略接收窗、清除回填标志、备份回滚与元数据刷新）、`--json` 载荷（Node/Go 字段一致） | DeepSeek-V4.1-Flash |
