@@ -51,7 +51,17 @@ func ScanBlockRefs(dataDir string, database string) ([]BlockRef, error) {
 		}
 		for _, sequence := range sequences {
 			segmentPath, indexPath := segmentPaths(databaseDirectory, day, sequence)
-			sealed := fileExists(indexPath)
+			info, statErr := os.Stat(segmentPath)
+			if statErr != nil {
+				if os.IsNotExist(statErr) {
+					continue
+				}
+				return nil, rtdberrors.Wrap(rtdberrors.CodeIO, statErr, "store: stat segment %s", segmentPath)
+			}
+			sealed, sealErr := segmentSealed(segmentPath, indexPath, info.Size())
+			if sealErr != nil {
+				return nil, sealErr
+			}
 			blockRefs, err := scanSegment(segmentPath, indexPath, database, day, sequence, sealed)
 			if err != nil {
 				return nil, err
@@ -81,7 +91,15 @@ func scanSegment(segmentPath string, indexPath string, database string, day uint
 	}
 
 	refs := make([]BlockRef, 0, 16)
-	if sealed {
+	headerBytes := make([]byte, format.SegmentHeaderSize)
+	if _, err := file.ReadAt(headerBytes, 0); err != nil {
+		return nil, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: read segment header %s", segmentPath)
+	}
+	segmentHeader, err := format.ParseHeader(headerBytes)
+	if err != nil {
+		return nil, rtdberrors.Wrap(rtdberrors.CodeCorruptSegment, err, "store: %s", segmentPath)
+	}
+	if sealed && segmentHeader.Version == format.FormatVersion {
 		indexBytes, err := os.ReadFile(indexPath)
 		if err != nil {
 			return nil, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: read index %s", indexPath)
@@ -115,6 +133,10 @@ func scanSegment(segmentPath string, indexPath string, database string, day uint
 	cursor := int64(format.SegmentHeaderSize)
 	buffer := make([]byte, format.BlockHeaderFixedSize+512)
 	for cursor+int64(format.BlockHeaderFixedSize) <= size {
+		// Format v2 seals without a `.idx` mirror: its Footer ends the block region.
+		if segmentHeader.Version == format.FormatVersionV2 && footerMatchesAt(file, headerBytes, size, cursor) {
+			break
+		}
 		window := int64(len(buffer))
 		if remaining := size - cursor; remaining < window {
 			window = remaining
@@ -137,7 +159,7 @@ func scanSegment(segmentPath string, indexPath string, database string, day uint
 			TimestampMax: header.TimestampMax,
 			Offset:       uint64(cursor),
 			Length:       uint64(header.TotalLength),
-			Sealed:       false,
+			Sealed:       sealed && segmentHeader.Version == format.FormatVersionV2,
 		})
 		cursor += header.TotalLength
 	}

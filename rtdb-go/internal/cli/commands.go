@@ -86,6 +86,9 @@ var Handlers = map[string]Handler{
 	"metadata":  metadataCommand,
 	"retention": retentionCommand,
 	"size":      sizeCommand,
+	"diagnose":  diagnoseCommand,
+	"alias":     aliasCommand,
+	"compact":   compactCommand,
 	"repair":    repairCommand,
 	"user":      userCommand,
 	"token":     tokenCommand,
@@ -157,7 +160,35 @@ func serveCommand(environment *Environment) (int, error) {
 	ctx, cancel := context.WithCancel(environment.Context())
 	defer cancel()
 	engineOptions := rtdbcore.DefaultOptions(cfg.DataDir)
+	engineOptions.RetentionDays = cfg.RetentionDays
+	engineOptions.ArchiveBeforeDelete = cfg.ArchiveBeforeDelete
+	engineOptions.ArchiveDir = cfg.ArchiveDir
+	engineOptions.SegmentMaxBytes = cfg.SegmentMaxBytes
+	engineOptions.SegmentMaxPerDay = cfg.SegmentMaxPerDay
+	engineOptions.BlockTargetPoints = cfg.BlockTargetPoints
+	engineOptions.BlockMinPoints = cfg.BlockMinPoints
+	engineOptions.FlushIntervalMs = cfg.FlushIntervalMs
+	engineOptions.MaxBufferBytes = cfg.MaxBufferBytes
+	engineOptions.MaxPendingPoints = cfg.MaxPendingPoints
+	engineOptions.CacheBlocks = cfg.CacheBlocks
+	engineOptions.CacheFdGroups = cfg.CacheFdGroups
+	engineOptions.WALDisabled = cfg.WALDisabled
+	receivedTime := cfg.WriteReceivedTime
+	engineOptions.ReceivedTime = &receivedTime
+	engineOptions.FormatVersion = uint16(cfg.WriteFormatVersion)
+	engineOptions.FsyncPolicy = rtdbcore.FsyncPolicy(cfg.FsyncPolicy)
+	engineOptions.QualityStore = rtdbcore.QualityStorePolicy(cfg.QualityStore)
+	engineOptions.QualityOnReject = rtdbcore.QualityOnReject(cfg.QualityOnReject)
 	engineOptions.MinFreeBytes = cfg.WriteMinFreeBytes
+	engineOptions.Rollup = rtdbcore.RollupOptions{
+		Enabled:         cfg.RollupEnabled,
+		TargetDatabase:  cfg.RollupTargetDatabase,
+		SourceDatabases: append([]string(nil), cfg.RollupSourceDatabases...),
+		WindowMs:        cfg.RollupWindowMs,
+		IntervalMs:      cfg.RollupIntervalMs,
+		LookbackWindows: cfg.RollupLookbackWindows,
+		Aggregate:       rtdbcore.RollupAggregate(cfg.RollupAggregate),
+	}
 	engine, err := rtdbcore.Open(ctx, engineOptions)
 	if err != nil {
 		return 1, err

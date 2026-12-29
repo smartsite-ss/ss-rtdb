@@ -360,7 +360,7 @@ func TestEncodeBlockValidatesInput(t *testing.T) {
 		{name: "half receive window", block: Block{MetricName: "m", ValueType: codec.TypeFloat64, Timestamps: []int64{1}, Values: codec.Values{Type: codec.TypeFloat64, F64: []float64{1}}, ReceivedMin: pointerTo(int64(1))}},
 	}
 	for _, testCase := range cases {
-		if _, err := encodeBlock(testCase.block); err == nil {
+		if _, err := encodeBlock(testCase.block, format.FormatVersion); err == nil {
 			t.Errorf("%s: expected an error", testCase.name)
 		}
 	}

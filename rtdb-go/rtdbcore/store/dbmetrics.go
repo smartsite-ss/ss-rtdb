@@ -391,12 +391,14 @@ func ReadValidDatabaseMetricsFile(databaseDirectory string, database string) (Da
 func WriteDatabaseMetricsFile(filePath string, record DatabaseMetricsFileRecord) bool {
 	content := EncodeDatabaseMetricsFile(record)
 	if existing, err := os.ReadFile(filePath); err == nil && bytes.Equal(existing, content) {
+		WriteTagIndexFile(TagIndexFilePath(filepath.Dir(filePath)), BuildTagIndex(record))
 		return true
 	}
 	if err := atomicfile.Write(filePath, content, 0o644); err != nil {
 		log.Printf("[ss-rtdb] Failed to write the database metrics file %s: %v", filePath, err)
 		return false
 	}
+	WriteTagIndexFile(TagIndexFilePath(filepath.Dir(filePath)), BuildTagIndex(record))
 	return true
 }
 

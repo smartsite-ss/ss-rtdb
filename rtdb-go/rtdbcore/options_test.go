@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,11 +39,13 @@ func TestDefaultsMatchReference(t *testing.T) {
 		MaxPendingPoints:    2_000_000,
 		CacheBlocks:         256,
 		CacheFdGroups:       32,
+		FormatVersion:       1,
 		FsyncPolicy:         FsyncPolicyWAL,
 		QualityStore:        QualityStoreAll,
 		QualityOnReject:     QualityReject,
+		Rollup:              DefaultRollupOptions,
 	}
-	if normalized != expected {
+	if !reflect.DeepEqual(normalized, expected) {
 		t.Fatalf("normalized = %+v, want %+v", normalized, expected)
 	}
 }

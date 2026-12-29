@@ -85,6 +85,11 @@ export interface SegmentStoreOptions {
   segmentMaxPerDay?: number;
   /** Segment file handle LRU entries (per segment), default 32, clamped 4~256 */
   cacheFdGroups?: number;
+  /**
+   * Segment format version for newly created segments: 1 (default) or 2 (opt-in; see
+   * spec/format/segment-v2.md). Existing segments of either version stay readable.
+   */
+  formatVersion?: number;
 }
 
 /** Active (unsealed) capacity segment handle: held by the store and returned to the write side */
@@ -265,6 +270,8 @@ export class SegmentStore {
   readonly segmentMaxPerDay: number;
   /** Effective handle LRU entries (already clamped) */
   readonly cacheFdGroups: number;
+  /** Format version written for new segments (1 default, 2 opt-in) */
+  readonly formatVersion: 1 | 2;
 
   private readonly descriptorCache: SegmentDescriptorCache;
   private readonly activeSegments = new Map<string, ActiveSegmentHandle>();
@@ -272,6 +279,13 @@ export class SegmentStore {
 
   constructor(options: SegmentStoreOptions) {
     this.dataDir = resolve(options.dataDir);
+    if (options.formatVersion !== undefined && options.formatVersion !== 1 && options.formatVersion !== 2) {
+      throw new RtdbError(
+        ERROR_CODE.Internal,
+        `Unsupported segment format version (supported: 1, 2): ${String(options.formatVersion)}`,
+      );
+    }
+    this.formatVersion = (options.formatVersion ?? 1) as 1 | 2;
     this.segmentMaxBytes = clampEngineOption(
       'segmentMaxBytes',
       options.segmentMaxBytes ?? ENGINE_DEFAULTS.segmentMaxBytes,
@@ -473,7 +487,7 @@ export class SegmentStore {
 
     const fileName = formatSegmentFileName(dateNumber, sequence);
     const filePath = join(this.dayDirectoryPath(database, dateNumber), fileName);
-    const headerBytes = encodeSegmentHeader(createSegmentHeader(dateNumber, Date.now()));
+    const headerBytes = encodeSegmentHeader(createSegmentHeader(dateNumber, Date.now(), this.formatVersion));
 
     const fileDescriptor = this.descriptorCache.acquire(filePath, 'wx+');
     try {
@@ -599,7 +613,7 @@ export class SegmentStore {
     const footerStart = handle.bytesWritten;
     const indexOffset = footerStart + SEGMENT_FOOTER_SIZE;
     const footerBytes = encodeSegmentFooter(handle.headerBytes, indexOffset);
-    const indexRegionBytes = encodeIndexRegion(entries);
+    const indexRegionBytes = encodeIndexRegion(entries, this.formatVersion);
     writeAll(handle.fileDescriptor, footerBytes, footerStart, handle.filePath);
     writeAll(handle.fileDescriptor, indexRegionBytes, indexOffset, handle.filePath);
     fsyncSync(handle.fileDescriptor);
@@ -609,7 +623,9 @@ export class SegmentStore {
     this.indexEntries.delete(database);
 
     const indexFilePath = this.indexFilePathOfSegment(database, handle.dateNumber, handle.sequence);
-    writeIndexFileAtomic(indexFilePath, indexRegionBytes);
+    // Format v2 seals without the `.idx` mirror: the dictionary index only lives in the segment file
+    // and readers rebuild the block index from a block scan (spec/format/segment-v2.md §5).
+    if (this.formatVersion === 1) writeIndexFileAtomic(indexFilePath, indexRegionBytes);
 
     return {
       database,

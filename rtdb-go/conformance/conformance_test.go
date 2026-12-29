@@ -144,16 +144,19 @@ func runSegmentDecodeCase(t *testing.T, fixturePath string) {
 	if err != nil {
 		t.Fatalf("decode fileHex: %v", err)
 	}
-	indexBytes, err := hex.DecodeString(fixture.IndexHex)
-	if err != nil {
-		t.Fatalf("decode indexHex: %v", err)
-	}
 	if err := os.WriteFile(filepath.Join(dayDirectory, fixture.FileName), segmentBytes, 0o644); err != nil {
 		t.Fatalf("write segment: %v", err)
 	}
-	indexName := strings.TrimSuffix(fixture.FileName, ".seg") + ".idx"
-	if err := os.WriteFile(filepath.Join(dayDirectory, indexName), indexBytes, 0o644); err != nil {
-		t.Fatalf("write index: %v", err)
+	// Format v1 segments carry the `.idx` mirror; format v2 seals without it (indexHex is empty).
+	if len(fixture.IndexHex) > 0 {
+		indexBytes, err := hex.DecodeString(fixture.IndexHex)
+		if err != nil {
+			t.Fatalf("decode indexHex: %v", err)
+		}
+		indexName := strings.TrimSuffix(fixture.FileName, ".seg") + ".idx"
+		if err := os.WriteFile(filepath.Join(dayDirectory, indexName), indexBytes, 0o644); err != nil {
+			t.Fatalf("write index: %v", err)
+		}
 	}
 
 	type expectedPoint struct {

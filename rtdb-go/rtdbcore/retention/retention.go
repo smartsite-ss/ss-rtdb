@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
@@ -71,44 +72,208 @@ func QualityFilePath(dataDir string, database string) string {
 	return filepath.Join(dataDir, database, QualityFileName)
 }
 
-// ReadRetentionDays reads the per-database retention override. The second result is false when the
-// file is absent, unparsable, or carries a non-integer `retentionDays` (the caller then falls back to
-// the global default).
-func ReadRetentionDays(dataDir string, database string) (int, bool, error) {
-	return readRetentionDaysFromDirectory(filepath.Join(dataDir, database))
+// RetentionPrefixMaxRules bounds the number of prefix rules accepted from one policy file.
+const RetentionPrefixMaxRules = 256
+
+// PrefixRule is one metric-prefix retention rule stored in retention.json.
+type PrefixRule struct {
+	Prefix        string
+	RetentionDays int
 }
 
-func readRetentionDaysFromDirectory(directory string) (int, bool, error) {
-	filePath := filepath.Join(directory, RetentionFileName)
+// RetentionPolicy is the parsed retention.json content. RetentionDays is nil when absent/invalid
+// (the global default applies); a valid Prefixes list still applies in that case.
+type RetentionPolicy struct {
+	RetentionDays *int
+	Prefixes      []PrefixRule
+}
+
+func clampPolicyDays(days int) int {
+	if days < 0 {
+		return 0
+	}
+	if days > 3650 {
+		return 3650
+	}
+	return days
+}
+
+// NormalizeRetentionPrefixes validates prefix rules: invalid entries are skipped, duplicate prefixes
+// keep the last value, and the result is sorted by descending prefix length then prefix bytes.
+func NormalizeRetentionPrefixes(rules []PrefixRule) []PrefixRule {
+	byPrefix := make(map[string]int, len(rules))
+	for _, rule := range rules {
+		if len(rule.Prefix) == 0 || len(rule.Prefix) > 512 {
+			continue
+		}
+		if len(byPrefix) >= RetentionPrefixMaxRules {
+			break
+		}
+		byPrefix[rule.Prefix] = clampPolicyDays(rule.RetentionDays)
+	}
+	normalized := make([]PrefixRule, 0, len(byPrefix))
+	for prefix, days := range byPrefix {
+		normalized = append(normalized, PrefixRule{Prefix: prefix, RetentionDays: days})
+	}
+	sort.Slice(normalized, func(left, right int) bool {
+		if len(normalized[left].Prefix) != len(normalized[right].Prefix) {
+			return len(normalized[left].Prefix) > len(normalized[right].Prefix)
+		}
+		return normalized[left].Prefix < normalized[right].Prefix
+	})
+	return normalized
+}
+
+// ReadRetentionPolicy reads {databaseDirectory}/retention.json. The boolean is true when the file is
+// a valid JSON object (even if retentionDays is invalid); missing/corrupt files report false.
+func ReadRetentionPolicy(databaseDirectory string) (RetentionPolicy, bool, error) {
+	filePath := filepath.Join(databaseDirectory, RetentionFileName)
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, false, nil
+			return RetentionPolicy{}, false, nil
 		}
-		return 0, false, rtdberrors.Wrap(rtdberrors.CodeIO, err,
+		return RetentionPolicy{}, false, rtdberrors.Wrap(rtdberrors.CodeIO, err,
 			"retention: read the retention policy file %s", filePath)
 	}
-	var parsed struct {
-		RetentionDays *float64 `json:"retentionDays"`
+	var parsed map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &parsed); err != nil || parsed == nil {
+		return RetentionPolicy{}, false, nil
 	}
-	if err := json.Unmarshal(raw, &parsed); err != nil || parsed.RetentionDays == nil {
-		return 0, false, nil
+	policy := RetentionPolicy{}
+	if rawDays, ok := parsed["retentionDays"]; ok {
+		var days int
+		if err := json.Unmarshal(rawDays, &days); err == nil {
+			clamped := clampPolicyDays(days)
+			policy.RetentionDays = &clamped
+		}
 	}
-	value := *parsed.RetentionDays
-	if value != float64(int64(value)) {
-		return 0, false, nil
+	if rawPrefixes, ok := parsed["prefixes"]; ok {
+		var items []map[string]json.RawMessage
+		if err := json.Unmarshal(rawPrefixes, &items); err == nil {
+			candidates := make([]PrefixRule, 0, len(items))
+			for _, item := range items {
+				var prefix string
+				var days int
+				rawPrefix, hasPrefix := item["prefix"]
+				rawDays, hasDays := item["retentionDays"]
+				if !hasPrefix || !hasDays {
+					continue
+				}
+				if err := json.Unmarshal(rawPrefix, &prefix); err != nil {
+					continue
+				}
+				if err := json.Unmarshal(rawDays, &days); err != nil {
+					continue
+				}
+				candidates = append(candidates, PrefixRule{Prefix: prefix, RetentionDays: days})
+			}
+			policy.Prefixes = NormalizeRetentionPrefixes(candidates)
+		}
 	}
-	return int(value), true, nil
+	return policy, true, nil
 }
 
-// WriteRetentionDays writes `{"retentionDays":N}` atomically (tmp + rename).
+// EffectiveRetentionDays returns the retention days that apply to one metric: the longest matching
+// prefix rule wins, otherwise the policy's retentionDays, otherwise fallback.
+func EffectiveRetentionDays(policy RetentionPolicy, metric string, fallback int) int {
+	bestLength := -1
+	bestDays := 0
+	for _, rule := range policy.Prefixes {
+		if len(rule.Prefix) > bestLength && strings.HasPrefix(metric, rule.Prefix) {
+			bestLength = len(rule.Prefix)
+			bestDays = rule.RetentionDays
+		}
+	}
+	if bestLength >= 0 {
+		return bestDays
+	}
+	if policy.RetentionDays != nil {
+		return *policy.RetentionDays
+	}
+	return fallback
+}
+
+// ReadRetentionDays reads the per-database retention override. The second result is false when the
+// file is absent, unparsable, or carries a non-integer retentionDays.
+func ReadRetentionDays(dataDir string, database string) (int, bool, error) {
+	policy, ok, err := ReadRetentionPolicy(filepath.Join(dataDir, database))
+	if err != nil || !ok || policy.RetentionDays == nil {
+		return 0, false, err
+	}
+	return *policy.RetentionDays, true, nil
+}
+
+func appendRetentionJSONString(dst []byte, value string) []byte {
+	const hexDigits = "0123456789abcdef"
+	dst = append(dst, '"')
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+		switch character {
+		case '"':
+			dst = append(dst, '\\', '"')
+		case '\\':
+			dst = append(dst, '\\', '\\')
+		case '\b':
+			dst = append(dst, '\\', 'b')
+		case '\t':
+			dst = append(dst, '\\', 't')
+		case '\n':
+			dst = append(dst, '\\', 'n')
+		case '\f':
+			dst = append(dst, '\\', 'f')
+		case '\r':
+			dst = append(dst, '\\', 'r')
+		default:
+			if character < 0x20 {
+				dst = append(dst, '\\', 'u', '0', '0', hexDigits[character>>4], hexDigits[character&0x0f])
+			} else {
+				dst = append(dst, character)
+			}
+		}
+	}
+	return append(dst, '"')
+}
+
+// EncodeRetentionPolicy renders retention.json canonically (single line + newline; byte-identical
+// with the Node encoder).
+func EncodeRetentionPolicy(retentionDays int, prefixes []PrefixRule) []byte {
+	if len(prefixes) == 0 {
+		return []byte("{\"retentionDays\":" + strconv.Itoa(retentionDays) + "}\n")
+	}
+	ordered := append([]PrefixRule(nil), prefixes...)
+	sort.Slice(ordered, func(left, right int) bool { return ordered[left].Prefix < ordered[right].Prefix })
+	buffer := []byte("{\"retentionDays\":" + strconv.Itoa(retentionDays) + ",\"prefixes\":[")
+	for index, rule := range ordered {
+		if index > 0 {
+			buffer = append(buffer, ',')
+		}
+		buffer = append(buffer, `{"prefix":`...)
+		buffer = appendRetentionJSONString(buffer, rule.Prefix)
+		buffer = append(buffer, `,"retentionDays":`...)
+		buffer = strconv.AppendInt(buffer, int64(clampPolicyDays(rule.RetentionDays)), 10)
+		buffer = append(buffer, '}')
+	}
+	buffer = append(buffer, "]}\n"...)
+	return buffer
+}
+
+// WriteRetentionPolicyFile writes retention.json atomically (tmp + fsync + rename).
+func WriteRetentionPolicyFile(databaseDirectory string, retentionDays int, prefixes []PrefixRule) error {
+	if err := os.MkdirAll(databaseDirectory, 0o755); err != nil {
+		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "retention: create the database directory %s", databaseDirectory)
+	}
+	return writeFileAtomic(filepath.Join(databaseDirectory, RetentionFileName), EncodeRetentionPolicy(retentionDays, prefixes))
+}
+
+// WriteRetentionDays writes the database-level retentionDays while preserving existing prefix rules.
 func WriteRetentionDays(dataDir string, database string, days int) error {
 	directory := filepath.Join(dataDir, database)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "retention: create the database directory %s", directory)
+	policy, _, err := ReadRetentionPolicy(directory)
+	if err != nil {
+		return err
 	}
-	return writeFileAtomic(filepath.Join(directory, RetentionFileName),
-		[]byte("{\"retentionDays\":"+strconv.Itoa(days)+"}\n"))
+	return WriteRetentionPolicyFile(directory, days, policy.Prefixes)
 }
 
 // ReadQualityStore reads the per-database quality store override; false when absent or unknown.

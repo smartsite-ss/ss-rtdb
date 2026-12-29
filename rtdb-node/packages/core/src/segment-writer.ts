@@ -69,6 +69,7 @@ import {
   blockDataCrc32Full,
   dateNumberFromTimestamp,
   encodeBlockHeader,
+  encodeBlockQualitySection,
 } from './format.ts';
 import { BufferPool } from './pool.ts';
 import { QUALITY, requireQualityValue } from './quality.ts';
@@ -99,6 +100,13 @@ export interface SegmentWriterOptions {
    * stable storage. Set false only together with `fsyncPolicy='none'` (reloadable scenarios).
    */
   fsyncSegments?: boolean;
+  /** Persist the per-block receive-time window (16B, flag bit3); default true for v1, false for v2 */
+  receivedTime?: boolean;
+  /**
+   * Segment format version to write: 1 (default) or 2. Defaults to the store's configured version so
+   * the block layout and the segment index dictionary stay consistent.
+   */
+  formatVersion?: number;
 }
 
 /** The result of one flush action (shared by `append` / `flush` / `flushAll` / `close`) */
@@ -168,6 +176,10 @@ export class SegmentWriter {
   private readonly ownsBufferPool: boolean;
   /** `fsync` the active segment after committed blocks (see `SegmentWriterOptions.fsyncSegments`) */
   private readonly fsyncSegments: boolean;
+  /** Persist the per-block receive-time window (see `SegmentWriterOptions.receivedTime`) */
+  private readonly receivedTime: boolean;
+  /** Segment format version written for new blocks (1 or 2) */
+  readonly formatVersion: 1 | 2;
   /** Blocks committed since the last segment `fsync` (drives the end-of-operation sync) */
   private blocksSinceSegmentFsync = 0;
   /** Per-metric unblocked buffer (the entry is removed once the buffer is emptied, avoiding memory growth on long runs) */
@@ -188,7 +200,16 @@ export class SegmentWriter {
   constructor(options: SegmentWriterOptions) {
     this.store = options.store;
     this.database = options.database;
+    const requestedVersion = options.formatVersion ?? options.store.formatVersion ?? 1;
+    if (requestedVersion !== 1 && requestedVersion !== 2) {
+      throw new RtdbError(
+        ERROR_CODE.Internal,
+        `Unsupported segment format version (supported: 1, 2): ${String(requestedVersion)}`,
+      );
+    }
+    this.formatVersion = requestedVersion as 1 | 2;
     this.fsyncSegments = options.fsyncSegments ?? true;
+    this.receivedTime = options.receivedTime ?? this.formatVersion !== 2;
     const blockTargetPoints = clampEngineOption(
       'blockTargetPoints',
       options.blockTargetPoints ?? ENGINE_DEFAULTS.blockTargetPoints,
@@ -743,6 +764,8 @@ export class SegmentWriter {
         receivedMin,
         receivedMax,
         dayBackfilled,
+        this.receivedTime,
+        this.formatVersion,
       );
       staged.push({
         metricName: buffer.metricName,
@@ -934,6 +957,8 @@ function encodeSegmentBlock(
   receivedMin: number,
   receivedMax: number,
   backfilled: boolean,
+  includeReceivedTime: boolean,
+  formatVersion: 1 | 2,
 ): EncodedSegmentBlock {
   const count = unsortedTimestamps.length;
   if (count < 1) {
@@ -948,24 +973,20 @@ function encodeSegmentBlock(
     count,
   );
 
-  // Quality array: appended only when at least one point is not Good (flag bit2), one u8 per point in
-  // timestamp order. All-Good blocks keep the exact pre-quality byte layout (zero storage cost).
-  let qualityBytes: Uint8Array | null = null;
-  for (let index = 0; index < count; index += 1) {
-    if (sorted.qualities[index] !== QUALITY.good) {
-      qualityBytes = new Uint8Array(count);
-      for (let flagIndex = 0; flagIndex < count; flagIndex += 1) {
-        qualityBytes[flagIndex] = sorted.qualities[flagIndex] ?? QUALITY.good;
-      }
-      break;
-    }
-  }
+  // Quality section: omitted when every point is Good (flag bit2 clear); format v2 encodes a sparse
+  // section when it is smaller (flag bit4, length in the header reserved field), while v1 and the
+  // large fallback keep one u8 per point in timestamp order.
+  const quality = encodeBlockQualitySection(sorted.qualities, formatVersion);
+  const qualityBytes = quality.bytes;
 
   // Server receive-time window: 16B appended after BlockData/quality (flag bit3), included in the CRC scope
-  const receivedBytes = new Uint8Array(BLOCK_RECEIVED_WINDOW_SIZE);
-  const receivedView = new DataView(receivedBytes.buffer);
-  receivedView.setBigInt64(0, BigInt(Math.trunc(receivedMin)), true);
-  receivedView.setBigInt64(8, BigInt(Math.trunc(receivedMax)), true);
+  let receivedBytes: Uint8Array | null = null;
+  if (includeReceivedTime) {
+    receivedBytes = new Uint8Array(BLOCK_RECEIVED_WINDOW_SIZE);
+    const receivedView = new DataView(receivedBytes.buffer);
+    receivedView.setBigInt64(0, BigInt(Math.trunc(receivedMin)), true);
+    receivedView.setBigInt64(8, BigInt(Math.trunc(receivedMax)), true);
+  }
 
   const timestampMin = sorted.timestamps[0];
   const timestampMax = sorted.timestamps[count - 1];
@@ -980,15 +1001,16 @@ function encodeSegmentBlock(
     timestampMin,
     timestampMax,
     flags:
-      BLOCK_FLAG.receivedTime |
-      (qualityBytes === null ? 0 : BLOCK_FLAG.qualityPresent) |
+      (receivedBytes === null ? 0 : BLOCK_FLAG.receivedTime) |
+      (qualityBytes === null ? 0 : BLOCK_FLAG.qualityPresent | (quality.sparse ? BLOCK_FLAG.qualitySparse : 0)) |
       (backfilled ? BLOCK_FLAG.backfill : 0),
+    reserved: quality.sparse && qualityBytes !== null ? qualityBytes.length : 0,
     crc32: blockDataCrc32Full(timestampEncoded, encodedValues.payload, qualityBytes, receivedBytes),
   });
 
   const blockParts: Uint8Array[] = [blockHeader, timestampEncoded, encodedValues.payload];
   if (qualityBytes !== null) blockParts.push(qualityBytes);
-  blockParts.push(receivedBytes);
+  if (receivedBytes !== null) blockParts.push(receivedBytes);
 
   return {
     blockBytes: concatBytes(pool, blockParts),

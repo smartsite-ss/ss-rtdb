@@ -42,6 +42,8 @@ type BlockHeader struct {
 	TimestampMin       int64
 	TimestampMax       int64
 	Flags              uint16
+	Reserved           uint16
+	QualityRawLength   int
 	CRC32              uint32
 	TotalLength        int64
 	ReceivedMin        *int64
@@ -57,7 +59,7 @@ func (h *BlockHeader) DataOffset() int {
 func (h *BlockHeader) DataLength() int {
 	total := int(h.TimestampRawLength) + int(h.ValueRawLength)
 	if h.Flags&BlockFlagQualityPresent != 0 {
-		total += int(h.PointCount)
+		total += h.QualityRawLength
 	}
 	if h.Flags&BlockFlagReceivedTime != 0 {
 		total += BlockReceivedWindowSize
@@ -81,17 +83,24 @@ type IndexEntry struct {
 	TimestampMax int64
 }
 
-// ParseHeader decodes and validates the segment header.
+// ParseHeader decodes and validates the segment header (format versions 1 and 2).
 func ParseHeader(buf []byte) (Header, error) {
 	if len(buf) < SegmentHeaderSize {
 		return Header{}, fmt.Errorf("format: segment header is truncated (%d < %d bytes)", len(buf), SegmentHeaderSize)
 	}
-	if string(buf[:len(SegmentMagic)]) != SegmentMagic {
+	magic := string(buf[:len(SegmentMagicV1)])
+	var expectedVersion uint16
+	switch magic {
+	case SegmentMagicV1:
+		expectedVersion = FormatVersion
+	case SegmentMagicV2:
+		expectedVersion = FormatVersionV2
+	default:
 		return Header{}, ErrNotASegment
 	}
 	version := binary.LittleEndian.Uint16(buf[0x08:])
-	if version != FormatVersion {
-		return Header{}, fmt.Errorf("format: unsupported segment format version %d (this implementation supports %d)", version, FormatVersion)
+	if version != expectedVersion {
+		return Header{}, fmt.Errorf("format: unsupported segment format version %d for magic %s (expected %d)", version, magic, expectedVersion)
 	}
 	return Header{
 		Version:   version,
@@ -142,11 +151,25 @@ func ParseBlockHeaderPrefix(buf []byte, offset int, limit int) (*BlockHeader, bo
 	if flags&^blockFlagMask != 0 {
 		return nil, false
 	}
+	reserved := binary.LittleEndian.Uint16(buf[fields+33:])
+	qualitySparse := flags&BlockFlagQualitySparse != 0
+	if qualitySparse && flags&BlockFlagQualityPresent == 0 {
+		return nil, false
+	}
 
 	dataLength := int(timestampRawLength) + int(valueRawLength)
 	totalLength := int64(BlockHeaderFixedSize + metricLength + dataLength)
+	qualityRawLength := 0
 	if flags&BlockFlagQualityPresent != 0 {
-		totalLength += int64(pointCount)
+		if qualitySparse {
+			if reserved < 9 {
+				return nil, false
+			}
+			qualityRawLength = int(reserved)
+		} else {
+			qualityRawLength = int(pointCount)
+		}
+		totalLength += int64(qualityRawLength)
 	}
 	if flags&BlockFlagReceivedTime != 0 {
 		totalLength += BlockReceivedWindowSize
@@ -165,6 +188,8 @@ func ParseBlockHeaderPrefix(buf []byte, offset int, limit int) (*BlockHeader, bo
 		TimestampMin:       timestampMin,
 		TimestampMax:       timestampMax,
 		Flags:              flags,
+		Reserved:           reserved,
+		QualityRawLength:   qualityRawLength,
 		CRC32:              binary.LittleEndian.Uint32(buf[fields+35:]),
 		TotalLength:        totalLength,
 	}, true
@@ -186,10 +211,27 @@ func TryParseBlockHeader(buf []byte, offset int, limit int) (*BlockHeader, bool)
 	}
 	tail := dataOffset + dataLength
 	if header.Flags&BlockFlagQualityPresent != 0 {
-		if tail+int(header.PointCount) > limit {
+		if tail+header.QualityRawLength > limit {
 			return nil, false
 		}
-		tail += int(header.PointCount)
+		if header.Flags&BlockFlagQualitySparse != 0 {
+			section := buf[tail : tail+header.QualityRawLength]
+			nonGood := binary.LittleEndian.Uint32(section[0:])
+			if nonGood < 1 || 4+int(nonGood)*5 != header.QualityRawLength {
+				return nil, false
+			}
+			previous := -1
+			for entry := 0; entry < int(nonGood); entry++ {
+				cursor := 4 + entry*5
+				index := int(binary.LittleEndian.Uint32(section[cursor:]))
+				value := section[cursor+4]
+				if index <= previous || index >= int(header.PointCount) || value == 0 {
+					return nil, false
+				}
+				previous = index
+			}
+		}
+		tail += header.QualityRawLength
 	}
 	if header.Flags&BlockFlagReceivedTime != 0 {
 		if tail+BlockReceivedWindowSize > limit {
@@ -244,9 +286,25 @@ func ParseFooter(buf []byte, offset int, headerBytes []byte) (Footer, error) {
 	return Footer{IndexOffset: indexOffset, CRC32: actual}, nil
 }
 
-// ParseIndexMetricNames decodes only the metric names of an index region (in index order) without
+// ParseIndexMetricNames decodes only the metric names of a v1 index region (in index order) without
 // materializing block entries. Validation mirrors ParseIndexRegion.
 func ParseIndexMetricNames(buf []byte, indexOffset int, endOffset int) ([]string, error) {
+	return ParseIndexMetricNamesVersion(buf, indexOffset, endOffset, FormatVersion)
+}
+
+// ParseIndexMetricNamesVersion decodes only the metric names of an index region of the given format version.
+func ParseIndexMetricNamesVersion(buf []byte, indexOffset int, endOffset int, version uint16) ([]string, error) {
+	if version == FormatVersionV2 {
+		entries, err := parseIndexRegionV2(buf, indexOffset, endOffset)
+		if err != nil {
+			return nil, err
+		}
+		names := make([]string, len(entries))
+		for index, entry := range entries {
+			names[index] = entry.MetricName
+		}
+		return names, nil
+	}
 	if indexOffset < 0 || endOffset > len(buf) || indexOffset > endOffset {
 		return nil, fmt.Errorf("format: index region is out of range (start=%d, end=%d, length=%d)", indexOffset, endOffset, len(buf))
 	}
@@ -267,10 +325,18 @@ func ParseIndexMetricNames(buf []byte, indexOffset int, endOffset int) ([]string
 	return names, nil
 }
 
-// ParseIndexRegion decodes entries in [indexOffset, endOffset).
+// ParseIndexRegion decodes v1 entries in [indexOffset, endOffset).
 func ParseIndexRegion(buf []byte, indexOffset int, endOffset int) ([]IndexEntry, error) {
+	return ParseIndexRegionVersion(buf, indexOffset, endOffset, FormatVersion)
+}
+
+// ParseIndexRegionVersion decodes entries in [indexOffset, endOffset) for the given format version.
+func ParseIndexRegionVersion(buf []byte, indexOffset int, endOffset int, version uint16) ([]IndexEntry, error) {
 	if indexOffset < 0 || endOffset > len(buf) || indexOffset > endOffset {
 		return nil, fmt.Errorf("format: index region is out of range (start=%d, end=%d, length=%d)", indexOffset, endOffset, len(buf))
+	}
+	if version == FormatVersionV2 {
+		return parseIndexRegionV2(buf, indexOffset, endOffset)
 	}
 	entries := make([]IndexEntry, 0, 16)
 	cursor := indexOffset
@@ -297,6 +363,60 @@ func ParseIndexRegion(buf []byte, indexOffset int, endOffset int) ([]IndexEntry,
 	return entries, nil
 }
 
+func parseIndexRegionV2(buf []byte, indexOffset int, endOffset int) ([]IndexEntry, error) {
+	if indexOffset == endOffset {
+		return []IndexEntry{}, nil
+	}
+	if indexOffset+6 > endOffset {
+		return nil, fmt.Errorf("format: truncated v2 index region header at offset %d", indexOffset)
+	}
+	cursor := indexOffset
+	dictionaryCount := int(binary.LittleEndian.Uint16(buf[cursor:]))
+	cursor += 2
+	if dictionaryCount < 1 || dictionaryCount > 0x7fff {
+		return nil, fmt.Errorf("format: invalid v2 index dictionary size %d", dictionaryCount)
+	}
+	names := make([]string, dictionaryCount)
+	for index := 0; index < dictionaryCount; index++ {
+		if cursor+2 > endOffset {
+			return nil, fmt.Errorf("format: truncated v2 index dictionary at offset %d", cursor)
+		}
+		nameLength := int(binary.LittleEndian.Uint16(buf[cursor:]))
+		cursor += 2
+		if nameLength < 1 || cursor+nameLength > endOffset {
+			return nil, fmt.Errorf("format: invalid v2 index dictionary name length %d at offset %d", nameLength, cursor-2)
+		}
+		names[index] = string(buf[cursor : cursor+nameLength])
+		cursor += nameLength
+	}
+	if cursor+4 > endOffset {
+		return nil, fmt.Errorf("format: truncated v2 index entry count at offset %d", cursor)
+	}
+	entryCount := int(binary.LittleEndian.Uint32(buf[cursor:]))
+	cursor += 4
+	if cursor+entryCount*IndexEntryFixedSize != endOffset {
+		return nil, fmt.Errorf("format: v2 index region length mismatch (entryCount=%d, remaining=%d)", entryCount, endOffset-cursor)
+	}
+	entries := make([]IndexEntry, entryCount)
+	for index := 0; index < entryCount; index++ {
+		metricID := int(binary.LittleEndian.Uint16(buf[cursor:]))
+		cursor += 2
+		if metricID < 1 || metricID > dictionaryCount {
+			return nil, fmt.Errorf("format: v2 index metric id out of range (%d)", metricID)
+		}
+		entries[index] = IndexEntry{
+			MetricName:   names[metricID-1],
+			Offset:       binary.LittleEndian.Uint64(buf[cursor:]),
+			Length:       binary.LittleEndian.Uint64(buf[cursor+8:]),
+			PointCount:   binary.LittleEndian.Uint32(buf[cursor+16:]),
+			TimestampMin: int64(binary.LittleEndian.Uint64(buf[cursor+20:])),
+			TimestampMax: int64(binary.LittleEndian.Uint64(buf[cursor+28:])),
+		}
+		cursor += 36
+	}
+	return entries, nil
+}
+
 // Segment is a fully parsed sealed segment.
 type Segment struct {
 	Header    Header
@@ -307,28 +427,44 @@ type Segment struct {
 }
 
 // ParseSegment parses a sealed segment given its file bytes and the matching `.idx` mirror bytes.
-// The footer position is derived from the mirror length, exactly like the reference reader.
+// The footer position is derived from the mirror length when a mirror is given; format v2 segments
+// carry no mirror, so the footer position is located by scanning block headers.
 func ParseSegment(buf []byte, indexBytes []byte) (*Segment, error) {
 	header, err := ParseHeader(buf)
 	if err != nil {
 		return nil, err
 	}
-	if len(indexBytes) == 0 {
-		return nil, fmt.Errorf("format: parse requires a non-empty .idx mirror")
+	var footerStart int
+	if len(indexBytes) > 0 {
+		if len(buf) < SegmentHeaderSize+SegmentFooterSize+len(indexBytes) {
+			return nil, fmt.Errorf("format: segment is shorter than header + index + footer")
+		}
+		footerStart = len(buf) - len(indexBytes) - SegmentFooterSize
+	} else {
+		if len(buf) < SegmentHeaderSize+SegmentFooterSize {
+			return nil, fmt.Errorf("format: segment is shorter than header + footer")
+		}
+		cursor := SegmentHeaderSize
+		for cursor < len(buf) {
+			block, ok := TryParseBlockHeader(buf, cursor, len(buf))
+			if !ok {
+				break
+			}
+			cursor += int(block.TotalLength)
+		}
+		footerStart = cursor
 	}
-	if len(buf) < SegmentHeaderSize+SegmentFooterSize+len(indexBytes) {
-		return nil, fmt.Errorf("format: segment is shorter than header + index + footer")
-	}
-	footerStart := len(buf) - len(indexBytes) - SegmentFooterSize
 	footer, err := ParseFooter(buf, footerStart, buf[:SegmentHeaderSize])
 	if err != nil {
 		return nil, err
 	}
-	indexRegion := buf[footer.IndexOffset:]
-	if len(indexRegion) != len(indexBytes) {
-		return nil, fmt.Errorf("format: index region length %d does not match the mirror length %d", len(indexRegion), len(indexBytes))
+	if len(indexBytes) > 0 {
+		indexRegion := buf[footer.IndexOffset:]
+		if len(indexRegion) != len(indexBytes) {
+			return nil, fmt.Errorf("format: index region length %d does not match the mirror length %d", len(indexRegion), len(indexBytes))
+		}
 	}
-	entries, err := ParseIndexRegion(buf, int(footer.IndexOffset), len(buf))
+	entries, err := ParseIndexRegionVersion(buf, int(footer.IndexOffset), len(buf), header.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +510,10 @@ func DecodeBlock(buf []byte, header *BlockHeader) ([]int64, codec.Values, []uint
 		return timestamps, values, nil, nil
 	}
 	qualityStart := valueStart + int(header.ValueRawLength)
-	quality := make([]uint8, header.PointCount)
-	copy(quality, buf[qualityStart:qualityStart+int(header.PointCount)])
+	section := buf[qualityStart : qualityStart+header.QualityRawLength]
+	quality, err := DecodeQualitySection(section, int(header.PointCount), header.Flags&BlockFlagQualitySparse != 0)
+	if err != nil {
+		return nil, codec.Values{}, nil, err
+	}
 	return timestamps, values, quality, nil
 }

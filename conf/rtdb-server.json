@@ -5,12 +5,10 @@
   "retentionDays": 0,
   "archiveDir": "",
   "archiveBeforeDelete": false,
-
   "quality": {
     "store": "all",
     "onReject": "reject"
   },
-
   "auth": {
     "enabled": false,
     "mode": "token",
@@ -26,7 +24,6 @@
     "usersFile": "",
     "tokensFile": ""
   },
-
   "admin": {
     "enabled": true,
     "staticDir": "",
@@ -40,9 +37,19 @@
     "diskWarnPercent": 70,
     "diskCriticalPercent": 80
   },
-
+  "rollup": {
+    "enabled": false,
+    "targetDatabase": "rollup",
+    "sourceDatabases": [],
+    "windowMs": 60000,
+    "intervalMs": 60000,
+    "lookbackWindows": 3,
+    "aggregate": "avg"
+  },
   "write": {
     "walEnabled": true,
+    "receivedTime": true,
+    "formatVersion": 1,
     "fsyncPolicy": "wal",
     "blockTargetPoints": 16384,
     "blockMinPoints": 1024,
@@ -52,7 +59,6 @@
     "maxBatch": 1000000,
     "minFreeBytes": 0
   },
-
   "storage": {
     "segment": {
       "maxBytes": 209715200,

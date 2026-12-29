@@ -1,6 +1,6 @@
 # 黄金样本（`spec/fixtures`）
 
-> 版本 v1.2 · 2026-12-19 · 生成器：`rtdb-node/scripts/gen-spec-fixtures.ts`（`npm run spec:fixtures`）
+> 版本 v1.3 · 2026-12-29 · 生成器：`rtdb-node/scripts/gen-spec-fixtures.ts`（`npm run spec:fixtures`）
 >
 > 这里存放**文本形式**的跨运行时样本：载荷用十六进制，期望值用 JSON。任何实现（Go / Java / Python）
 > 不需要运行 Node 就能验证自己的编码器、解码器与文件读取器。所有样本由固定输入 + 固定时钟生成，
@@ -14,6 +14,7 @@
 | ---- | ---- |
 | `codec/*.json` | 单个编码器的输入、载荷 `payloadHex`、期望解码值 |
 | `segment/basic.json` | 一个完整封口段（5 个块）+ 同内容 `.idx` 镜像 + 期望查询结果 |
+| `segment/v2.json` | 一个格式 v2 封口段（3 个块：稀疏质量、字符串、回退稠密质量），`indexHex` 为空（v2 无 `.idx`） |
 | `wal/basic.json` | 一个 WAL 文件（5 行）+ 期望解析结果 |
 | `files/*.json` | `rtdb-users.json`、`rtdb-tokens.json`、`lock` 三个文档样本 + 日级指标清单 `day-metrics.json` + 库级指标清单 `database-metrics.json` |
 
@@ -74,6 +75,18 @@
 覆盖点：Header `flags` = 1（段内含一个 zlib 包装块）；5 个块分别是 f64 + 接收时间窗（块 flags bit3）、bool、
 f64 + 质量数组（块 flags bit2）、i64（±(2^53-1) 边界，值编码为 codecId 4 内层 5）、string；
 Footer + 段内索引区 + `.idx` 镜像三者一致。
+
+### 3.1 `segment/v2.json`
+
+格式版本 2（`SSRTDB02`，见 `../format/segment-v2.md`）的封口段样本：`indexHex` 为空字符串，段内索引区为
+字典 + 固定 38 字节条目；块区无接收时间窗（v2 引擎默认省略）。3 个块覆盖三种形态：
+
+- 块 0：f64，40 点、2 个非 Good 质量 → **稀疏质量段**（bit2 + bit4，`reserved` = 14）；
+- 块 1：string，3 点、全 Good → 无质量段；
+- 块 2：i64，3 点、3 个非 Good 质量 → 稀疏长度 19 大于点数，**回退稠密质量段**（仅 bit2）。
+
+消费方式与 §3 相同，只是没有 `.idx` 需要写出（写到数据根后由读取方扫描块区并探测 Footer）。
+本样本由 `conformance/format/cases.json` 的 `FMT-SEG-02` 双端执行。
 
 ## 4. `wal/basic.json`
 
@@ -175,3 +188,4 @@ npm run spec:fixtures
 | v1.0 | 2026-12-05 | 首版：7 个编码器样本、1 个封口段（5 块，含质量数组与接收时间窗）、1 个 WAL、3 个认证/锁文件样本；给出各家族的字段说明、消费方式、zlib 仅解码约定与重生成自检要求 | DeepSeek-V4.1-Flash |
 | v1.1 | 2026-12-19 | 新增 `files/day-metrics.json`（日级指标清单侧车样本：主段 + 回填段、指纹、UTF-8 字节序与 JSON 转义覆盖）与 §5.1 消费方式；目录表同步 | DeepSeek-V4.1-Flash |
 | v1.2 | 2026-12-19 | 新增 `files/database-metrics.json`（库级指标清单样本：两日并集去重、库级指纹、日级侧车与段文件两条重建路径）与 §5.2 消费方式；目录表同步 | DeepSeek-V4.1-Flash |
+| v1.3 | 2026-12-29 | 新增 `segment/v2.json`（格式 v2 封口段：无 `.idx`、稀疏质量块与回退稠密块、字符串与 i64 块、省略接收时间窗）与 §3.1 消费说明；目录表同步 | DeepSeek-V4.1-Flash |

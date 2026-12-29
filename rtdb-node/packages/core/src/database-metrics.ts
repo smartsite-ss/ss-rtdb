@@ -24,10 +24,11 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { compareUtf8Bytes, loadDayMetrics, writeFileAtomic } from './day-metrics.ts';
 import { DATABASE_METRICS_FILE_NAME, parseDateFolderName } from './format.ts';
+import { buildTagIndex, tagIndexFilePath, writeTagIndexFile } from './tag-index.ts';
 import type { SegmentReader } from './segment-reader.ts';
 import type { SegmentStore } from './segment-store.ts';
 
@@ -310,13 +311,16 @@ export function writeDatabaseMetricsFile(filePath: string, record: DatabaseMetri
     if (existsSync(filePath)) {
       const stats = statSync(filePath);
       if (stats.isFile() && stats.size === Buffer.byteLength(content, 'utf8') && readFileSync(filePath, 'utf8') === content) {
+        writeTagIndexFile(tagIndexFilePath(dirname(filePath)), buildTagIndex(record));
         return true;
       }
     }
   } catch {
     // Unreadable existing file: fall through and overwrite it atomically.
   }
-  return writeFileAtomic(filePath, content, 'database metrics file');
+  const written = writeFileAtomic(filePath, content, 'database metrics file');
+  if (written) writeTagIndexFile(tagIndexFilePath(dirname(filePath)), buildTagIndex(record));
+  return written;
 }
 
 /**

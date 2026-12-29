@@ -122,6 +122,37 @@ const windows = await client.queryAggregate('plant_a', 'station01.powerMeter.kwh
 for (const w of windows) console.log(w.start, w.end, w.value, w.count);
 ```
 
+批量查询与原子多字段快照：
+
+```ts
+// 多指标批量查询：按元数据标签和/或显式指标名选择，可按标签分组
+const batch = await client.queryBatch('plant_a', {
+  op: 'range',
+  tagFilter: { site: 'A' },
+  groupBy: 'site',
+  start: startMs,
+  end: endMs,
+});
+for (const group of batch.groups) {
+  for (const result of group.results) {
+    console.log(group.tags.site, result.metricName, result.series?.points.length);
+  }
+}
+console.log('missing metrics:', batch.missing);
+
+// 原子多字段快照：同一时间戳多指标一次请求写入（整批全收或全拒）
+const { accepted } = await client.writeSnapshot('plant_a', Date.now(), {
+  'station01.powerMeter.kwh': 1024.5,
+  'station01.temperature': 21.5,
+  'station01.valve.open': true,
+});
+```
+
+`queryBatch` 支持 `op: 'range' | 'last' | 'count' | 'aggregate' | 'at'`，返回
+`{ op, groups: [{ tags, results }], missing }`；每个结果含 `metricName` 以及与 `op` 对应的
+`series` / `point` / `count` / `windows` / `points`（见 [04 — HTTP API](./04-http-api.md) §4.2.2）。
+`writeSnapshot` 把同一时间戳的多个字段放进一个写入批次，因此整批要么全部接受、要么全部拒绝。
+
 ### 1.5 状态与元数据
 
 ```ts
@@ -264,6 +295,32 @@ status = client.status()        # GET /api/v1/status 返回的 dict
 注意 `query_aggregate` 的签名：算子参数是**位置参数** `aggregate_type`（不能用 `type`，
 它是 Python 内置名），窗口宽度是 `window_ms`。
 
+批量查询与原子多字段快照：
+
+```python
+batch = client.query_batch("plant_a", {
+    "op": "range",
+    "tagFilter": {"site": "A"},
+    "groupBy": "site",
+    "start": start_ms,
+    "end": end_ms,
+})
+for group in batch["groups"]:
+    for result in group["results"]:
+        print(group["tags"].get("site"), result["metricName"], len(result["series"].points))
+
+# 原子多字段快照（同一时间戳一次请求）
+client.write_snapshot("plant_a", 1760688000000, {
+    "station01.powerMeter.kwh": 1024.5,
+    "station01.temperature": 21.5,
+    "station01.valve.open": True,
+})
+```
+
+`query_batch` 返回 `{"op", "groups": [{"tags", "results"}], "missing"}`，每个结果解码为与单指标方法
+相同的数据类；详见 [04 — HTTP API](./04-http-api.md) §4.2.2。Go SDK（`demo/client-go`）提供对等的
+`QueryBatch` / `WriteSnapshot`。
+
 ### 2.5 错误
 
 ```python
@@ -319,3 +376,4 @@ except RtdbClientError as error:
 | 2026-12-05 | 仓库结构升级为双运行时布局：Node 工作区由 `src/` 迁至 `rtdb-node/`，Web 控制台由 `packages/admin` 独立为 `rtdb-web/` 工程（自带 `package.json`、锁文件与构建）；工作区源码导入示例改为相对 `rtdb-node/` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | 跨运行时演示资产移出 `rtdb-node/packages/demo`：Node SDK 留在 `rtdb-node/packages/client-node`，Python SDK 迁至仓库根 `demo/client-python`；SDK 目录表、源码导入示例与 `pip install` 路径同步 | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §1.4 `queryAt` 示例补充返回点的 `quality` 字段；§1.5 说明 `StatusReport.write` 字段清单并新增 `backfilled`（Python `status()` 同样包含） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1.4 / §2.4 登记 Node 的 `queryBatch` + `writeSnapshot` 与 Python 的 `query_batch` + `write_snapshot`（Go SDK 同步提供 `QueryBatch` / `WriteSnapshot`），走 `POST /api/v1/query/batch` | DeepSeek-V4.1-Flash |

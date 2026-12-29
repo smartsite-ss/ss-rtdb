@@ -131,8 +131,11 @@ rtdbctl <命令> [参数] [选项]
 | `backup <db> <dir> [--from <day>] [--to <day>]` | HTTP `POST /api/v1/backup/:db` | 把某库备份到 `<dir>/<db>`；`--from`/`--to` 限定日期范围（`yyyyMMdd`，含首末） |
 | `retention <db> [days]` | HTTP `PUT` / 本地读取 | 打印（不传 `days`）或设置保留策略 |
 | `size <db> [--by-day]` | 离线 | 某库的磁盘占用 |
+| `diagnose [<db>] [--json]` | 离线，只读 | 块级存储诊断（段 / 块 / 平均点数每块 / 块头 / 索引 / codec 与标志分布）；只读 `.seg`/`.idx`，不加锁，可在服务运行时执行 |
 | `repair <db> [<yyyyMMdd>] [--recover-wal]` | 离线 | 重建索引、截断损坏的块尾；`--recover-wal` 回收坏行内嵌的 WAL 记录 |
 | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 离线 | 重建日级与库级指标清单（派生缓存） |
+| `alias <db> [<old> <new>] [--remove <old>]` | 离线 | 列出 / 设置 / 删除 `aliases.json` 中的指标别名（读侧类型迁移）；设置与删除须停服 |
+| `compact <db> [<yyyyMMdd>] [--expire]` | 离线 | 规划（默认干跑）或执行按前缀保留的细粒度段压缩；须停服 |
 | `restore <db> <dir>` | 离线 | 从 `<dir>/<db>` 恢复某库 |
 | `restore <db> --archive <yyyyMMdd>` | 离线 | 恢复某个已归档日 |
 | `archive <db> [<yyyyMMdd>]` | 离线 | 归档某日（不传日期 = 列出归档） |
@@ -334,6 +337,39 @@ rtdbctl metadata rebuild plant_a --from 20261201 --to 20261219
 `database`、`startDay` / `endDay`（数值或 `null`）、`rebuiltDays`（升序）与 `metricCount`。格式契约见
 `spec/format/day-metrics-v1.md` 与 `spec/format/database-metrics-v1.md`，运维背景见 08 §1。
 
+### 2.15 `alias`
+
+```bash
+rtdbctl alias plant_a                              # 列出别名（只读，不加锁）
+rtdbctl alias plant_a old.metric new.metric        # 设置 old.metric -> new.metric
+rtdbctl alias plant_a --remove old.metric          # 删除一条映射
+rtdbctl alias plant_a --json                       # 机器可读载荷
+```
+
+指标别名用于读侧类型迁移：新类型写入新指标名，旧名通过别名在读时重定向到目标指标，段文件不改写。
+设置与删除会获取数据根锁（须停服，否则返回 `E_DB_LOCKED`），并拒绝环与自映射（`E_INVALID_POINT`）；
+映射文件位于 `{dataDir}/{db}/aliases.json`（格式见 `spec/format/files-v1.md` §8.2）。列表只读取该文件、不加锁。
+运行中的服务按库缓存别名表，离线修改后需重启服务生效。`--json` 输出：列表为 `{"database",
+"aliases"}`，设置为 `{"database", "old", "new", "aliases"}`，`--remove` 为 `{"database",
+"old", "removed", "aliases"}`。
+
+### 2.16 `compact`
+
+```bash
+rtdbctl compact plant_a                 # 干跑：只统计计划丢弃量，不改文件
+rtdbctl compact plant_a 20261220        # 仅针对单个 yyyyMMdd 日的干跑
+rtdbctl compact plant_a --expire        # 真正重写段 / 删除整日
+```
+
+离线细粒度保留压缩。在线保留扫描只有在**当日全部指标均已过期**时才能整日删除目录；`compact` 处理混合日：
+逐个段重写，只丢弃生效保留天数（最长匹配的 `retention.json` `prefixes` 规则，否则库级 `retentionDays`，
+否则全局默认）在该日已过期的指标块。保留块按原字节复制，重算段头标志、Footer CRC 与索引区并原子替换
+`.seg` / `.idx`；段内无剩余块则删除该段，日目录无剩余段则整日删除并列入 `deletedDays`。WAL 非空的日
+直接跳过（`skippedDays`），避免丢失尚未刷盘的已接收点。干跑与落盘都会获取数据根锁。`--json` 输出
+`{"database", "expire", "dryRun", "dateNumber", "scannedDays", "rewrittenSegments",
+"deletedSegments", "droppedBlocks", "droppedPoints", "deletedDays", "skippedDays", "freedBytes"}`
+（未限定日期时 `dateNumber` 为 `null`，日列表升序）。
+
 ### 使用私有部署配置上传发布包
 
 `bin\upload-rtdb.bat` 构建发布包并通过 SCP 上传 zip 与 `.sha256`。除命令行参数与 `RTDB_DEPLOY_*`
@@ -413,3 +449,5 @@ systemctl start ss-rtdb
 | 2026-12-19 | §2 命令表与新增 §2.14 登记离线子命令 `metadata rebuild <db> [--from/--to]`（日级 + 库级指标清单、`--json` 载荷、须停服执行）；修正 08 §1 对该小节的交叉引用 | Tencent Hunyuan Hy |
 | 2026-12-19 | §2.14 改为当天与活跃日同样落盘，并合并缓冲中的新 key | Tencent Hunyuan Hy |
 | 2026-12-24 | §2.2 命令表与 §2.11 `repair` 登记 `--recover-wal` 布尔开关（显式离线回收 WAL 坏行内嵌的完整记录、原子重写、幂等，报告新增 `recoveredWalEntries` / `discardedCorruptWalBytes`；默认仍严格返回 `E_CORRUPT_SEGMENT`） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2.2 命令表新增只读离线子命令 `diagnose [<db>] [--json]`（块级存储诊断汇总；无需数据根锁） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2.2 命令表与新增 §2.15 / §2.16 登记离线子命令 `alias`（列出 / 设置 / 删除指标别名）与 `compact`（干跑 / `--expire` 按前缀保留重写段），含锁规则与 `--json` 载荷 | DeepSeek-V4.1-Flash |

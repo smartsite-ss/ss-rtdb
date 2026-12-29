@@ -53,6 +53,8 @@ type Options struct {
 	StartSequence int
 	// MaxBytes is the segment roll threshold; <= 0 falls back to DefaultSegmentMaxBytes.
 	MaxBytes int64
+	// FormatVersion selects the written segment format (0 or 1 = v1 default, 2 = v2 opt-in).
+	FormatVersion uint16
 }
 
 // SegmentInfo describes one written segment.
@@ -104,10 +106,17 @@ func WriteSegments(options Options, blocks []Block) (Result, error) {
 	if createdAt == 0 {
 		createdAt = time.Now().UnixMilli()
 	}
+	formatVersion := options.FormatVersion
+	if formatVersion == 0 {
+		formatVersion = format.FormatVersion
+	}
+	if formatVersion != format.FormatVersion && formatVersion != format.FormatVersionV2 {
+		return Result{}, fmt.Errorf("store: unsupported format version %d", formatVersion)
+	}
 
 	encoded := make([]encodedBlock, len(blocks))
 	for index, block := range blocks {
-		value, err := encodeBlock(block)
+		value, err := encodeBlock(block, formatVersion)
 		if err != nil {
 			return Result{}, fmt.Errorf("store: block %d (%q): %w", index, block.MetricName, err)
 		}
@@ -141,14 +150,16 @@ func WriteSegments(options Options, blocks []Block) (Result, error) {
 			return Result{}, fmt.Errorf("store: block %d exceeds the segment size limit", cursor)
 		}
 
-		fileBytes, indexBytes := assembleSegment(encoded[cursor:end], options.Date, createdAt)
+		fileBytes, indexBytes := assembleSegment(encoded[cursor:end], options.Date, createdAt, formatVersion)
 		segmentPath := filepath.Join(dayDirectory, fmt.Sprintf("%08d-%03d.seg", options.Date, sequence))
 		indexPath := filepath.Join(dayDirectory, fmt.Sprintf("%08d-%03d.idx", options.Date, sequence))
 		if _, err := os.Stat(segmentPath); err == nil {
 			return Result{}, fmt.Errorf("store: segment already exists: %s", segmentPath)
 		}
-		if err := writeFileAtomic(indexPath, indexBytes); err != nil {
-			return Result{}, err
+		if formatVersion == format.FormatVersion {
+			if err := writeFileAtomic(indexPath, indexBytes); err != nil {
+				return Result{}, err
+			}
 		}
 		if err := writeFileAtomic(segmentPath, fileBytes); err != nil {
 			return Result{}, err
@@ -168,28 +179,40 @@ func WriteSegments(options Options, blocks []Block) (Result, error) {
 	return result, nil
 }
 
-// BuildSegmentBytes encodes one sealed segment in memory (header, blocks, footer, index region) and
-// returns the file bytes together with the `.idx` mirror bytes.
+// BuildSegmentBytes encodes one sealed v1 segment in memory (header, blocks, footer, index region)
+// and returns the file bytes together with the `.idx` mirror bytes.
 func BuildSegmentBytes(blocks []Block, date uint32, createdAt int64) ([]byte, []byte, error) {
+	return BuildSegmentBytesVersion(blocks, date, createdAt, format.FormatVersion)
+}
+
+// BuildSegmentBytesVersion encodes one sealed segment of the given format version in memory. For
+// v2 the second return value is empty (no `.idx` mirror is written).
+func BuildSegmentBytesVersion(blocks []Block, date uint32, createdAt int64, formatVersion uint16) ([]byte, []byte, error) {
 	if date == 0 {
 		return nil, nil, fmt.Errorf("store: date must be a yyyyMMdd number")
 	}
 	if len(blocks) == 0 {
 		return nil, nil, fmt.Errorf("store: at least one block is required")
 	}
+	if formatVersion == 0 {
+		formatVersion = format.FormatVersion
+	}
+	if formatVersion != format.FormatVersion && formatVersion != format.FormatVersionV2 {
+		return nil, nil, fmt.Errorf("store: unsupported format version %d", formatVersion)
+	}
 	encoded := make([]encodedBlock, len(blocks))
 	for index, block := range blocks {
-		value, err := encodeBlock(block)
+		value, err := encodeBlock(block, formatVersion)
 		if err != nil {
 			return nil, nil, fmt.Errorf("store: block %d (%q): %w", index, block.MetricName, err)
 		}
 		encoded[index] = value
 	}
-	fileBytes, indexBytes := assembleSegment(encoded, date, createdAt)
+	fileBytes, indexBytes := assembleSegment(encoded, date, createdAt, formatVersion)
 	return fileBytes, indexBytes, nil
 }
 
-func assembleSegment(blocks []encodedBlock, date uint32, createdAt int64) ([]byte, []byte) {
+func assembleSegment(blocks []encodedBlock, date uint32, createdAt int64, formatVersion uint16) ([]byte, []byte) {
 	headerFlags := uint16(0)
 	for _, block := range blocks {
 		headerFlags |= block.segmentFlags
@@ -209,12 +232,12 @@ func assembleSegment(blocks []encodedBlock, date uint32, createdAt int64) ([]byt
 		total += int64(len(block.bytes))
 	}
 	headerBytes := format.EncodeHeader(format.Header{
-		Version:   format.FormatVersion,
+		Version:   formatVersion,
 		Flags:     headerFlags,
 		Date:      date,
 		CreatedAt: createdAt,
 	})
-	indexBytes, err := format.EncodeIndexRegion(entries)
+	indexBytes, err := format.EncodeIndexRegionVersion(entries, formatVersion)
 	if err != nil {
 		// Metric lengths are validated in encodeBlock, so this cannot fail for assembled segments.
 		panic(fmt.Sprintf("store: encode index region: %v", err))
@@ -231,10 +254,13 @@ func assembleSegment(blocks []encodedBlock, date uint32, createdAt int64) ([]byt
 	}
 	out = append(out, footerBytes...)
 	out = append(out, indexBytes...)
+	if formatVersion == format.FormatVersionV2 {
+		return out, nil
+	}
 	return out, indexBytes
 }
 
-func encodeBlock(block Block) (encodedBlock, error) {
+func encodeBlock(block Block, formatVersion uint16) (encodedBlock, error) {
 	if len(block.MetricName) < 1 || len(block.MetricName) > MetricNameMaxBytes {
 		return encodedBlock{}, fmt.Errorf("metric name must be 1..%d UTF-8 bytes (got %d)", MetricNameMaxBytes, len(block.MetricName))
 	}
@@ -277,18 +303,17 @@ func encodeBlock(block Block) (encodedBlock, error) {
 	if block.Backfill {
 		flags |= format.BlockFlagBackfill
 	}
-	qualityPresent := false
+	reserved := uint16(0)
 	if block.Quality != nil {
-		for _, value := range block.Quality {
-			if value != 0 {
-				qualityPresent = true
-				break
+		qualitySection, sparse := format.EncodeQualitySection(block.Quality, formatVersion)
+		if qualitySection != nil {
+			flags |= format.BlockFlagQualityPresent
+			if sparse {
+				flags |= format.BlockFlagQualitySparse
+				reserved = uint16(len(qualitySection))
 			}
+			data = append(data, qualitySection...)
 		}
-	}
-	if qualityPresent {
-		flags |= format.BlockFlagQualityPresent
-		data = append(data, block.Quality...)
 	}
 	if block.ReceivedMin != nil {
 		flags |= format.BlockFlagReceivedTime
@@ -309,6 +334,7 @@ func encodeBlock(block Block) (encodedBlock, error) {
 		TimestampMin:       block.Timestamps[0],
 		TimestampMax:       block.Timestamps[count-1],
 		Flags:              flags,
+		Reserved:           reserved,
 		CRC32:              crc32.ChecksumIEEE(data),
 	})
 	if err != nil {

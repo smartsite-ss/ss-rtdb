@@ -231,6 +231,62 @@
         }
       }
     },
+    "rollup": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable the scheduled rollup into a summary database (disabled by default)."
+        },
+        "targetDatabase": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,62}$",
+          "default": "rollup",
+          "description": "Summary database receiving the rolled-up points; invalid names fall back to rollup. The target is excluded from the source list."
+        },
+        "sourceDatabases": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,62}$" },
+          "default": [],
+          "description": "Source databases; empty = every existing database except the target (discovered on each tick). Invalid names and duplicates are dropped."
+        },
+        "windowMs": {
+          "type": "integer",
+          "default": 60000,
+          "minimum": 1000,
+          "maximum": 86400000,
+          "x-clamp": true,
+          "x-unit": "ms",
+          "description": "Aggregate window width; windows are aligned to epoch multiples of windowMs."
+        },
+        "intervalMs": {
+          "type": "integer",
+          "default": 60000,
+          "minimum": 1000,
+          "maximum": 3600000,
+          "x-clamp": true,
+          "x-unit": "ms",
+          "description": "Rollup tick interval; a tick processes the trailing lookbackWindows completed windows."
+        },
+        "lookbackWindows": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 1440,
+          "x-clamp": true,
+          "x-unit": "windows",
+          "description": "Number of trailing completed windows recomputed per tick; repeats are idempotent duplicate writes."
+        },
+        "aggregate": {
+          "type": "string",
+          "enum": ["avg", "sum", "min", "max", "count", "last"],
+          "default": "avg",
+          "description": "Aggregate primitive applied per metric and window; avg is the time-weighted average."
+        }
+      }
+    },
     "compat": {
       "type": "object",
       "additionalProperties": true,
@@ -320,6 +376,17 @@
           "type": "boolean",
           "default": true,
           "description": "Append to the WAL before acknowledging a batch. Disabling it trades crash safety for throughput."
+        },
+        "receivedTime": {
+          "type": "boolean",
+          "default": true,
+          "description": "Persist the per-block server receive-time window (16 bytes, flag bit3); disabling it saves 16 bytes per block and drops the received query field for new blocks. Format version 2 omits it by default in the engine, but this server option defaults to true and overrides that."
+        },
+        "formatVersion": {
+          "type": "integer",
+          "enum": [1, 2],
+          "default": 1,
+          "description": "Segment format version written for new segments: 1 (default) or 2 (opt-in; dictionary index, no .idx mirror, sparse quality; see spec/format/segment-v2.md). Existing v1/v2 segments stay readable; no migration is performed."
         },
         "fsyncPolicy": {
           "type": "string",
@@ -513,10 +580,19 @@
     "RTDB_COMPAT_INFLUX_INFLUXQL": "compat.influx.influxql",
     "RTDB_COMPAT_INFLUX_VERSION_HEADER": "compat.influx.versionHeader",
     "RTDB_COMPAT_INFLUX_CARDINALITY_WARN_THRESHOLD": "compat.influx.cardinalityWarnThreshold",
+    "RTDB_WRITE_RECEIVED_TIME": "write.receivedTime",
+    "RTDB_WRITE_FORMAT_VERSION": "write.formatVersion",
+    "RTDB_ROLLUP_ENABLED": "rollup.enabled",
+    "RTDB_ROLLUP_TARGET_DATABASE": "rollup.targetDatabase",
+    "RTDB_ROLLUP_SOURCE_DATABASES": "rollup.sourceDatabases (comma separated)",
+    "RTDB_ROLLUP_WINDOW_MS": "rollup.windowMs",
+    "RTDB_ROLLUP_INTERVAL_MS": "rollup.intervalMs",
+    "RTDB_ROLLUP_LOOKBACK_WINDOWS": "rollup.lookbackWindows",
+    "RTDB_ROLLUP_AGGREGATE": "rollup.aggregate",
     "RTDB_LOG_LEVEL": "log.level",
     "RTDB_CONFIG": "config file path (replaces conf/rtdb-server.json)"
   },
   "x-env-notes": {
-    "unmappedKeys": "write.*, storage.*, cache.*, query.*, http.*, monitor.*, auth.mode, auth.tokenFile, auth.passwordHash, auth.write, auth.query, admin.staticDir, archiveDir and archiveBeforeDelete have no environment variable and can only be set through the config file or explicit API options."
+    "unmappedKeys": "write.* (except receivedTime and formatVersion), storage.*, cache.*, query.*, http.*, monitor.*, auth.mode, auth.tokenFile, auth.passwordHash, auth.write, auth.query, admin.staticDir, archiveDir and archiveBeforeDelete have no environment variable and can only be set through the config file or explicit API options."
   }
 }

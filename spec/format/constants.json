@@ -1,8 +1,10 @@
 {
   "specVersion": "1.0.0",
   "formatVersion": 1,
+  "formatVersions": [1, 2],
   "segment": {
     "magicAscii": "SSRTDB01",
+    "magicAsciiV2": "SSRTDB02",
     "magicBytes": 8,
     "headerSizeBytes": 32,
     "footerSizeBytes": 16,
@@ -24,9 +26,10 @@
     "blockFlags": {
       "backfill": 1,
       "qualityPresent": 4,
-      "receivedTime": 8
+      "receivedTime": 8,
+      "qualitySparse": 16
     },
-    "blockFlagMask": 13,
+    "blockFlagMask": 29,
     "emptySegmentMaxBytes": 32,
     "crc": {
       "algorithm": "CRC-32/ISO-HDLC (zlib crc32, polynomial 0xEDB88320, init 0xFFFFFFFF, final xor 0xFFFFFFFF)",

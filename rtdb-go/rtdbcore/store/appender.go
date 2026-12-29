@@ -31,16 +31,22 @@ type AppenderOptions struct {
 	MaxSegmentsPerDay int
 	// CreatedAt fills the segment header (ms epoch); 0 means "now".
 	CreatedAt int64
+	// FormatVersion selects the written segment format: 0 or 1 = v1 default, 2 = v2 opt-in.
+	FormatVersion uint16
 }
 
 // Appender appends blocks to one active segment per (database, day) and seals segments on roll,
-// day change and close. A sealed segment gets its Footer plus index region and the `.idx` mirror
-// (format files-v1: `.idx` exists iff the segment is sealed). The appender is not safe for
-// concurrent use; the engine serializes writes.
+// day change and close. A sealed segment gets its Footer plus index region and, for format v1 only,
+// the `.idx` mirror (format files-v1: `.idx` exists iff a v1 segment is sealed; v2 segments carry the
+// dictionary index inside the segment only). The appender is not safe for concurrent use; the engine
+// serializes writes.
 type Appender struct {
 	options   AppenderOptions
 	maxBytes  int64
 	maxPerDay int
+
+	configuredVersion uint16
+	activeVersion     uint16
 
 	day        uint32
 	sequence   int
@@ -78,7 +84,20 @@ func OpenAppender(options AppenderOptions) (*Appender, error) {
 	if maxPerDay <= 0 || maxPerDay > format.MaxSegmentSequence {
 		maxPerDay = format.MaxSegmentSequence
 	}
-	appender := &Appender{options: options, maxBytes: maxBytes, maxPerDay: maxPerDay}
+	formatVersion := options.FormatVersion
+	if formatVersion == 0 {
+		formatVersion = format.FormatVersion
+	}
+	if formatVersion != format.FormatVersion && formatVersion != format.FormatVersionV2 {
+		return nil, rtdberrors.New(rtdberrors.CodeInternal, "store: unsupported format version %d", formatVersion)
+	}
+	appender := &Appender{
+		options:           options,
+		maxBytes:          maxBytes,
+		maxPerDay:         maxPerDay,
+		configuredVersion: formatVersion,
+		activeVersion:     formatVersion,
+	}
 
 	databaseDirectory := filepath.Join(options.DataDir, options.Database)
 	days, err := listDayDirectories(databaseDirectory)
@@ -104,33 +123,48 @@ func OpenAppender(options AppenderOptions) (*Appender, error) {
 		// The last segment is sealed: the next append creates sequence+1.
 		return appender, nil
 	}
-	if err := appender.resume(segmentPath, indexPath); err != nil {
+	sealed, err := appender.resume(segmentPath, indexPath)
+	if err != nil {
 		return nil, err
+	}
+	if sealed {
+		// Format v2 seals without a `.idx` mirror; a valid Footer at the block boundary means sealed.
+		return appender, nil
+	}
+	if appender.activeVersion != appender.configuredVersion {
+		// The resumed active segment was created with another format version (the instance switched
+		// write.formatVersion): seal it under its own version and let the next append open the next
+		// sequence, so blocks and segment metadata never mix versions.
+		if _, err := appender.Seal(); err != nil {
+			return nil, err
+		}
 	}
 	return appender, nil
 }
 
-// resume reopens an unsealed segment and rebuilds its index entries by scanning block headers.
-func (a *Appender) resume(segmentPath string, indexPath string) error {
+// resume reopens an unsealed segment and rebuilds its index entries by scanning block headers. It
+// reports sealed=true when a valid Footer follows the last complete block (format v2 segments have
+// no `.idx` mirror, so this is how a sealed v2 tail segment is recognised without truncating it).
+func (a *Appender) resume(segmentPath string, indexPath string) (bool, error) {
 	file, err := os.OpenFile(segmentPath, os.O_RDWR, 0o644)
 	if err != nil {
-		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: open segment %s", segmentPath)
+		return false, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: open segment %s", segmentPath)
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: stat segment %s", segmentPath)
+		return false, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: stat segment %s", segmentPath)
 	}
 	size := info.Size()
 	headerBytes := make([]byte, format.SegmentHeaderSize)
 	if _, err := file.ReadAt(headerBytes, 0); err != nil {
 		_ = file.Close()
-		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: read segment header %s", segmentPath)
+		return false, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: read segment header %s", segmentPath)
 	}
 	header, err := format.ParseHeader(headerBytes)
 	if err != nil {
 		_ = file.Close()
-		return rtdberrors.Wrap(rtdberrors.CodeCorruptSegment, err, "store: %s", segmentPath)
+		return false, rtdberrors.Wrap(rtdberrors.CodeCorruptSegment, err, "store: %s", segmentPath)
 	}
 	cursor := int64(format.SegmentHeaderSize)
 	entries := make([]format.IndexEntry, 0, 16)
@@ -142,7 +176,7 @@ func (a *Appender) resume(segmentPath string, indexPath string) error {
 		}
 		if _, err := file.ReadAt(buffer[:window], cursor); err != nil && err != io.EOF {
 			_ = file.Close()
-			return rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: read block header %s@%d", segmentPath, cursor)
+			return false, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: read block header %s@%d", segmentPath, cursor)
 		}
 		blockHeader, ok := format.ParseBlockHeaderPrefix(buffer[:window], 0, int(window))
 		if !ok || cursor+blockHeader.TotalLength > size {
@@ -158,11 +192,20 @@ func (a *Appender) resume(segmentPath string, indexPath string) error {
 		})
 		cursor += blockHeader.TotalLength
 	}
+	if cursor+int64(format.SegmentFooterSize) <= size {
+		footerBytes := make([]byte, format.SegmentFooterSize)
+		if _, readErr := file.ReadAt(footerBytes, cursor); readErr == nil || readErr == io.EOF {
+			if _, footerErr := format.ParseFooter(footerBytes, 0, headerBytes); footerErr == nil {
+				_ = file.Close()
+				return true, nil
+			}
+		}
+	}
 	if cursor < size {
 		// Recovery truncates trailing garbage; this is a second line of defence for a caller that skipped it.
 		if err := file.Truncate(cursor); err != nil {
 			_ = file.Close()
-			return rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: truncate segment %s to %d", segmentPath, cursor)
+			return false, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: truncate segment %s to %d", segmentPath, cursor)
 		}
 	}
 	a.file = file
@@ -173,7 +216,8 @@ func (a *Appender) resume(segmentPath string, indexPath string) error {
 	a.entries = entries
 	a.headerBits = header.Flags
 	a.segmentCreatedAt = header.CreatedAt
-	return nil
+	a.activeVersion = header.Version
+	return false, nil
 }
 
 // AppendBlock appends one encoded block, rolling the segment when the day changes or the size
@@ -244,7 +288,7 @@ func (a *Appender) openSegment(day uint32) error {
 		createdAt = time.Now().UnixMilli()
 	}
 	headerBytes := format.EncodeHeader(format.Header{
-		Version:   format.FormatVersion,
+		Version:   a.configuredVersion,
 		Flags:     0,
 		Date:      day,
 		CreatedAt: createdAt,
@@ -264,6 +308,7 @@ func (a *Appender) openSegment(day uint32) error {
 	a.blocks = 0
 	a.entries = nil
 	a.headerBits = 0
+	a.activeVersion = a.configuredVersion
 	return nil
 }
 
@@ -273,8 +318,12 @@ func (a *Appender) Seal() (*SegmentInfo, error) {
 	if a.file == nil {
 		return nil, nil
 	}
+	activeVersion := a.activeVersion
+	if activeVersion == 0 {
+		activeVersion = format.FormatVersion
+	}
 	headerBytes := format.EncodeHeader(format.Header{
-		Version:   format.FormatVersion,
+		Version:   activeVersion,
 		Flags:     a.headerBits,
 		Date:      a.day,
 		CreatedAt: a.segmentCreatedAt,
@@ -287,7 +336,7 @@ func (a *Appender) Seal() (*SegmentInfo, error) {
 	if err != nil {
 		return nil, rtdberrors.Wrap(rtdberrors.CodeInternal, err, "store: encode footer %s", a.segment)
 	}
-	indexBytes, err := format.EncodeIndexRegion(a.entries)
+	indexBytes, err := format.EncodeIndexRegionVersion(a.entries, activeVersion)
 	if err != nil {
 		return nil, rtdberrors.Wrap(rtdberrors.CodeInternal, err, "store: encode index region %s", a.segment)
 	}
@@ -306,8 +355,10 @@ func (a *Appender) Seal() (*SegmentInfo, error) {
 	if err := a.file.Close(); err != nil {
 		return nil, rtdberrors.Wrap(rtdberrors.CodeIO, err, "store: close segment %s", a.segment)
 	}
-	if err := atomicfile.Write(a.indexPath, indexBytes, 0o644); err != nil {
-		return nil, err
+	if activeVersion == format.FormatVersion {
+		if err := atomicfile.Write(a.indexPath, indexBytes, 0o644); err != nil {
+			return nil, err
+		}
 	}
 	info := &SegmentInfo{
 		Date:        a.day,

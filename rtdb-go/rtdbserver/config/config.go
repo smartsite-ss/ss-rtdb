@@ -57,6 +57,14 @@ type Config struct {
 	MonitorDiskWarnPercent int
 	MonitorDiskCriticalPct int
 
+	RollupEnabled         bool
+	RollupTargetDatabase  string
+	RollupSourceDatabases []string
+	RollupWindowMs        int
+	RollupIntervalMs      int
+	RollupLookbackWindows int
+	RollupAggregate       string
+
 	CompatInfluxEnabled               bool
 	CompatInfluxMetricPrefix          string
 	CompatInfluxTagFolding            string
@@ -70,15 +78,17 @@ type Config struct {
 	CompatInfluxVersionHeader         string
 	CompatInfluxCardinalityWarn       int64
 
-	WALDisabled       bool
-	FsyncPolicy       string
-	BlockTargetPoints int
-	BlockMinPoints    int
-	FlushIntervalMs   int
-	MaxBufferBytes    int64
-	MaxPendingPoints  int
-	WriteMaxBatch     int
-	WriteMinFreeBytes int64
+	WALDisabled        bool
+	WriteReceivedTime  bool
+	WriteFormatVersion int
+	FsyncPolicy        string
+	BlockTargetPoints  int
+	BlockMinPoints     int
+	FlushIntervalMs    int
+	MaxBufferBytes     int64
+	MaxPendingPoints   int
+	WriteMaxBatch      int
+	WriteMinFreeBytes  int64
 
 	SegmentMaxBytes  int64
 	SegmentMaxPerDay int
@@ -125,6 +135,14 @@ var defaults = Config{
 	MonitorDiskWarnPercent: 70,
 	MonitorDiskCriticalPct: 80,
 
+	RollupEnabled:         false,
+	RollupTargetDatabase:  "rollup",
+	RollupSourceDatabases: []string{},
+	RollupWindowMs:        60_000,
+	RollupIntervalMs:      60_000,
+	RollupLookbackWindows: 3,
+	RollupAggregate:       "avg",
+
 	CompatInfluxEnabled:         true,
 	CompatInfluxTagFolding:      "metric",
 	CompatInfluxFieldFolding:    "metric",
@@ -134,15 +152,17 @@ var defaults = Config{
 	CompatInfluxVersionHeader:   "2.7.8",
 	CompatInfluxCardinalityWarn: 100_000,
 
-	WALDisabled:       false,
-	FsyncPolicy:       "wal",
-	BlockTargetPoints: 16384,
-	BlockMinPoints:    1024,
-	FlushIntervalMs:   5000,
-	MaxBufferBytes:    268_435_456,
-	MaxPendingPoints:  2_000_000,
-	WriteMaxBatch:     1_000_000,
-	WriteMinFreeBytes: 0,
+	WALDisabled:        false,
+	WriteReceivedTime:  true,
+	WriteFormatVersion: 1,
+	FsyncPolicy:        "wal",
+	BlockTargetPoints:  16384,
+	BlockMinPoints:     1024,
+	FlushIntervalMs:    5000,
+	MaxBufferBytes:     268_435_456,
+	MaxPendingPoints:   2_000_000,
+	WriteMaxBatch:      1_000_000,
+	WriteMinFreeBytes:  0,
 
 	SegmentMaxBytes:  209_715_200,
 	SegmentMaxPerDay: 1000,
@@ -182,6 +202,9 @@ var clamps = map[string]bounds{
 	"monitorDiskWarn":     {1, 100},
 	"monitorDiskCritical": {1, 100},
 	"minFreeBytes":        {0, 1 << 50},
+	"rollupWindowMs":      {1_000, 86_400_000},
+	"rollupIntervalMs":    {1_000, 3_600_000},
+	"rollupLookback":      {1, 1_440},
 }
 
 // Default returns a copy of the built-in defaults (the Load starting point).
@@ -272,6 +295,16 @@ type configFile struct {
 		DiskCriticalPct *int    `json:"diskCriticalPercent"`
 	} `json:"monitor"`
 
+	Rollup *struct {
+		Enabled         *bool     `json:"enabled"`
+		TargetDatabase  *string   `json:"targetDatabase"`
+		SourceDatabases *[]string `json:"sourceDatabases"`
+		WindowMs        *int      `json:"windowMs"`
+		IntervalMs      *int      `json:"intervalMs"`
+		LookbackWindows *int      `json:"lookbackWindows"`
+		Aggregate       *string   `json:"aggregate"`
+	} `json:"rollup"`
+
 	Compat *struct {
 		Influx *struct {
 			Enabled               *bool   `json:"enabled"`
@@ -291,6 +324,8 @@ type configFile struct {
 
 	Write *struct {
 		WALDisabled       *bool   `json:"walEnabled"`
+		ReceivedTime      *bool   `json:"receivedTime"`
+		FormatVersion     *int    `json:"formatVersion"`
 		FsyncPolicy       *string `json:"fsyncPolicy"`
 		BlockTargetPoints *int    `json:"blockTargetPoints"`
 		BlockMinPoints    *int    `json:"blockMinPoints"`
@@ -426,6 +461,29 @@ func applyConfigFile(config *Config, raw []byte) error {
 			config.MonitorDiskCriticalPct = *file.Monitor.DiskCriticalPct
 		}
 	}
+	if file.Rollup != nil {
+		if file.Rollup.Enabled != nil {
+			config.RollupEnabled = *file.Rollup.Enabled
+		}
+		if file.Rollup.TargetDatabase != nil {
+			config.RollupTargetDatabase = *file.Rollup.TargetDatabase
+		}
+		if file.Rollup.SourceDatabases != nil {
+			config.RollupSourceDatabases = append([]string(nil), (*file.Rollup.SourceDatabases)...)
+		}
+		if file.Rollup.WindowMs != nil {
+			config.RollupWindowMs = *file.Rollup.WindowMs
+		}
+		if file.Rollup.IntervalMs != nil {
+			config.RollupIntervalMs = *file.Rollup.IntervalMs
+		}
+		if file.Rollup.LookbackWindows != nil {
+			config.RollupLookbackWindows = *file.Rollup.LookbackWindows
+		}
+		if file.Rollup.Aggregate != nil {
+			config.RollupAggregate = *file.Rollup.Aggregate
+		}
+	}
 	if file.Compat != nil && file.Compat.Influx != nil {
 		influx := file.Compat.Influx
 		if influx.Enabled != nil {
@@ -469,6 +527,12 @@ func applyConfigFile(config *Config, raw []byte) error {
 		write := file.Write
 		if write.WALDisabled != nil {
 			config.WALDisabled = !*write.WALDisabled
+		}
+		if write.ReceivedTime != nil {
+			config.WriteReceivedTime = *write.ReceivedTime
+		}
+		if write.FormatVersion != nil {
+			config.WriteFormatVersion = normalizeFormatVersion(*write.FormatVersion)
 		}
 		if write.FsyncPolicy != nil {
 			config.FsyncPolicy = *write.FsyncPolicy
@@ -562,6 +626,52 @@ func (c *Config) normalize(explicitConfig bool) {
 	clampInt("monitorDiskWarn", &c.MonitorDiskWarnPercent)
 	clampInt("monitorDiskCritical", &c.MonitorDiskCriticalPct)
 	clampInt64("minFreeBytes", &c.WriteMinFreeBytes)
+	clampInt("rollupWindowMs", &c.RollupWindowMs)
+	clampInt("rollupIntervalMs", &c.RollupIntervalMs)
+	clampInt("rollupLookback", &c.RollupLookbackWindows)
+	if !validDatabaseName(c.RollupTargetDatabase) {
+		c.RollupTargetDatabase = defaults.RollupTargetDatabase
+	}
+	sources := make([]string, 0, len(c.RollupSourceDatabases))
+	seenSources := make(map[string]struct{}, len(c.RollupSourceDatabases))
+	for _, candidate := range c.RollupSourceDatabases {
+		if !validDatabaseName(candidate) || candidate == c.RollupTargetDatabase {
+			continue
+		}
+		if _, exists := seenSources[candidate]; exists {
+			continue
+		}
+		seenSources[candidate] = struct{}{}
+		sources = append(sources, candidate)
+	}
+	c.RollupSourceDatabases = sources
+	switch c.RollupAggregate {
+	case "avg", "sum", "min", "max", "count", "last":
+	default:
+		c.RollupAggregate = defaults.RollupAggregate
+	}
+}
+
+// validDatabaseName mirrors the database name rule (^[a-zA-Z][a-zA-Z0-9_]{0,62}$).
+func validDatabaseName(name string) bool {
+	if len(name) < 1 || len(name) > 63 {
+		return false
+	}
+	for index := 0; index < len(name); index++ {
+		character := name[index]
+		isLetter := (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
+		isDigit := character >= '0' && character <= '9'
+		if index == 0 {
+			if !isLetter {
+				return false
+			}
+			continue
+		}
+		if !isLetter && !isDigit && character != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 // validate rejects unknown enum values and conflicting options (CFG-12).
@@ -622,6 +732,15 @@ func isLoopbackHost(host string) bool {
 		return true
 	}
 	return false
+}
+
+// normalizeFormatVersion coerces write.formatVersion the same way as the Node config: only 2 selects
+// format v2, any other value falls back to v1 (out-of-range values do not fail startup).
+func normalizeFormatVersion(value int) int {
+	if value == 2 {
+		return 2
+	}
+	return 1
 }
 
 // environment overlays (schema env names; unset variables keep the current value).
@@ -687,6 +806,24 @@ func applyEnvironment(config *Config) {
 			config.WALDisabled = !parsed
 		}
 	}
+	envBool("RTDB_WRITE_RECEIVED_TIME", &config.WriteReceivedTime)
+	envInt("RTDB_WRITE_FORMAT_VERSION", &config.WriteFormatVersion)
+	config.WriteFormatVersion = normalizeFormatVersion(config.WriteFormatVersion)
+	envBool("RTDB_ROLLUP_ENABLED", &config.RollupEnabled)
+	envStr("RTDB_ROLLUP_TARGET_DATABASE", &config.RollupTargetDatabase)
+	if sources, ok := os.LookupEnv("RTDB_ROLLUP_SOURCE_DATABASES"); ok && sources != "" {
+		items := make([]string, 0)
+		for _, item := range strings.Split(sources, ",") {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				items = append(items, trimmed)
+			}
+		}
+		config.RollupSourceDatabases = items
+	}
+	envInt("RTDB_ROLLUP_WINDOW_MS", &config.RollupWindowMs)
+	envInt("RTDB_ROLLUP_INTERVAL_MS", &config.RollupIntervalMs)
+	envInt("RTDB_ROLLUP_LOOKBACK_WINDOWS", &config.RollupLookbackWindows)
+	envStr("RTDB_ROLLUP_AGGREGATE", &config.RollupAggregate)
 	envStr("RTDB_LOG_LEVEL", &config.LogLevel)
 	envStr("RTDB_TOKEN", &config.AuthToken)
 	if origins, ok := os.LookupEnv("RTDB_CORS_ALLOWED_ORIGINS"); ok && origins != "" {

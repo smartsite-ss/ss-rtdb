@@ -40,7 +40,7 @@
  * with the 5s timer); the public API is uniformly wrapped as `Promise` (§2.2).
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PerformanceObserver } from 'node:perf_hooks';
@@ -66,7 +66,7 @@ import {
 } from './format.ts';
 import type { SegmentBlockIndexEntry } from './format.ts';
 import { DataRootLock } from './lock.ts';
-import { dayDirectoryHasPersistableInventory } from './day-metrics.ts';
+import { compareUtf8Bytes, dayDirectoryHasPersistableInventory, loadDayMetrics } from './day-metrics.ts';
 import {
   DATABASE_METRICS_VERSION,
   computeDatabaseMetricsFingerprint,
@@ -76,6 +76,8 @@ import {
   writeDatabaseMetricsFile,
 } from './database-metrics.ts';
 import type { DatabaseMetricInfo, DatabaseMetricsFileRecord, DatabaseMetricsRefreshResult } from './database-metrics.ts';
+import { METRIC_ALIASES_FILE_NAME, readMetricAliases, resolveMetricAlias as followMetricAlias } from './metric-alias.ts';
+import { queryTagIndex } from './tag-index.ts';
 import { BufferPool } from './pool.ts';
 import { recoverDataRoot } from './recovery.ts';
 import type { DatabaseRecoveryReport } from './recovery.ts';
@@ -86,10 +88,15 @@ import {
   copyDayDirectoriesReplacing,
   copyDirectoryReplacing,
   deleteDayDirectory,
+  effectiveRetentionDays,
+  isDayDirectoryExpired,
   mergeDayDirectories,
-  planExpiredDayDirectories,
+  readRetentionPolicyFile,
+  writeRetentionPolicyFile,
 } from './retention.ts';
-import type { RetentionSweepResult } from './retention.ts';
+import type { RetentionPolicy, RetentionPrefixRule, RetentionSweepResult } from './retention.ts';
+import { normalizeRollupOptions } from './rollup.ts';
+import type { RollupOptions, RollupResult } from './rollup.ts';
 import { SegmentReader } from './segment-reader.ts';
 import { SegmentStore } from './segment-store.ts';
 import { SegmentWriter } from './segment-writer.ts';
@@ -509,6 +516,10 @@ export class RtdbEngine {
   readonly cacheBlocks: number;
   readonly cacheFdGroups: number;
   readonly walEnabled: boolean;
+  /** Persist the per-block server receive-time window (default true for v1, false for v2) */
+  readonly receivedTime: boolean;
+  /** Segment format version written for new segments (1 default, 2 opt-in) */
+  readonly formatVersion: 1 | 2;
   readonly fsyncPolicy: 'wal' | 'none';
   /** Disk low-watermark write guard in bytes (already clamped; 0 = disabled) */
   readonly minFreeBytes: number;
@@ -520,6 +531,8 @@ export class RtdbEngine {
   readonly qualityStore: QualityStorePolicy;
   /** Behavior below the store threshold: `'reject'` the whole batch or `'drop'` the affected points */
   readonly qualityOnReject: QualityOnReject;
+  /** Scheduled rollup options (already normalized; disabled by default) */
+  readonly rollup: RollupOptions;
 
   private readonly store: SegmentStore;
   private readonly reader: SegmentReader;
@@ -529,8 +542,12 @@ export class RtdbEngine {
   private readonly contexts = new Map<string, DatabaseContext>();
   /** Per-database retention overrides (read from `retention.json`; used by the S7 retention sweep path) */
   private readonly retentionByDatabase = new Map<string, number>();
+  /** Per-database metric-prefix retention rules (read from `retention.json` `prefixes`) */
+  private readonly retentionPrefixesByDatabase = new Map<string, RetentionPrefixRule[]>();
   /** Per-database quality store overrides (read from `quality.json`; `store` only, `onReject` stays global) */
   private readonly qualityStoreByDatabase = new Map<string, QualityStorePolicy>();
+  /** Per-database metric alias maps (read from `aliases.json`, cached lazily) */
+  private readonly metricAliasCache = new Map<string, Record<string, string>>();
   /** Metric names cached for `stats()`; avoids a full segment-index scan on every status scrape */
   private readonly metricSnapshots = new Map<string, MetricNameSnapshot>();
   /** Distinct metric-name union cached per database for `metricCount()` (database-level metrics.json + overlay) */
@@ -549,6 +566,9 @@ export class RtdbEngine {
   /** A sliced flush sweep is in progress (a tick that lands mid-sweep is skipped, not queued) */
   private flushSweepActive = false;
   private retentionTimer: NodeJS.Timeout | null = null;
+  private rollupTimer: NodeJS.Timeout | null = null;
+  /** A rollup tick is in progress (ticks that land mid-run are skipped, not queued) */
+  private rollupRunning = false;
   private opened = false;
   private openedAt = 0;
   private acceptedPointCount = 0;
@@ -595,6 +615,15 @@ export class RtdbEngine {
     this.cacheBlocks = clampAndWarn('cacheBlocks', options.cacheBlocks ?? ENGINE_DEFAULTS.cacheBlocks);
     this.cacheFdGroups = clampAndWarn('cacheFdGroups', options.cacheFdGroups ?? ENGINE_DEFAULTS.cacheFdGroups);
     this.walEnabled = options.walEnabled ?? ENGINE_DEFAULTS.walEnabled;
+    const formatVersion = options.formatVersion ?? ENGINE_DEFAULTS.formatVersion;
+    if (formatVersion !== 1 && formatVersion !== 2) {
+      throw new RtdbError(
+        ERROR_CODE.Internal,
+        `Unsupported segment format version (supported: 1, 2): ${String(formatVersion)}`,
+      );
+    }
+    this.formatVersion = formatVersion;
+    this.receivedTime = options.receivedTime ?? (this.formatVersion === 2 ? false : ENGINE_DEFAULTS.receivedTime);
     this.fsyncPolicy = options.fsyncPolicy ?? ENGINE_DEFAULTS.fsyncPolicy;
     this.minFreeBytes = clampAndWarn('minFreeBytes', options.minFreeBytes ?? ENGINE_DEFAULTS.minFreeBytes);
     this.archiveBeforeDelete = options.archiveBeforeDelete ?? ENGINE_DEFAULTS.archiveBeforeDelete;
@@ -606,12 +635,14 @@ export class RtdbEngine {
     });
     this.qualityStore = qualityPolicy.store;
     this.qualityOnReject = qualityPolicy.onReject;
+    this.rollup = normalizeRollupOptions(options.rollup);
 
     this.store = new SegmentStore({
       dataDir: this.dataDir,
       segmentMaxBytes: this.segmentMaxBytes,
       segmentMaxPerDay: this.segmentMaxPerDay,
       cacheFdGroups: this.cacheFdGroups,
+      formatVersion: this.formatVersion,
     });
     this.reader = new SegmentReader({ store: this.store, cacheBlocks: this.cacheBlocks });
     this.lock = new DataRootLock({ dataDir: this.dataDir });
@@ -657,6 +688,10 @@ export class RtdbEngine {
       this.flushTimer.unref();
       this.retentionTimer = setInterval(() => this.runRetentionTimer(), RETENTION_SWEEP_INTERVAL_MS);
       this.retentionTimer.unref();
+      if (this.rollup.enabled) {
+        this.rollupTimer = setInterval(() => this.runRollupTimer(), this.rollup.intervalMs);
+        this.rollupTimer.unref();
+      }
       this.opened = true;
       this.openedAt = Date.now();
       this.resetCpuBaseline();
@@ -686,6 +721,10 @@ export class RtdbEngine {
       clearInterval(this.retentionTimer);
       this.retentionTimer = null;
     }
+    if (this.rollupTimer !== null) {
+      clearInterval(this.rollupTimer);
+      this.rollupTimer = null;
+    }
     if (this.gcObserver !== null) {
       this.gcObserver.disconnect();
       this.gcObserver = null;
@@ -704,6 +743,8 @@ export class RtdbEngine {
       }
     }
     this.contexts.clear();
+    this.metricAliasCache.clear();
+    this.retentionPrefixesByDatabase.clear();
     this.metricCountCache.clear();
     this.metricMetadataVerified.clear();
     this.metricSnapshots.clear();
@@ -820,13 +861,14 @@ export class RtdbEngine {
       throw new RtdbError(ERROR_CODE.InvalidRange, `Illegal limit: ${String(opts.limit)}`);
     }
     const order = opts.order ?? 'asc';
+    const resolvedMetric = this.resolveMetricAlias(database, metricName);
     // Ascending takes the first limit; descending reads the "latest limit entries" directly (bounded memory
     // on both paths — neither materializes more than `limit` unique points, 2026-10-18 bounded-memory refactor)
     const receivedOut = { min: 0, max: 0 };
     const points =
       order === 'desc'
-        ? this.collectDescendingPoints(database, metricName, opts.start, opts.end, limit, receivedOut)
-        : this.collectAscendingPoints(database, metricName, opts.start, opts.end, limit, receivedOut).slice(0, limit);
+        ? this.collectDescendingPoints(database, resolvedMetric, opts.start, opts.end, limit, receivedOut)
+        : this.collectAscendingPoints(database, resolvedMetric, opts.start, opts.end, limit, receivedOut).slice(0, limit);
     const series: Series = { metricName, points };
     if (receivedOut.min !== 0 && receivedOut.max !== 0) series.received = receivedOut;
     return this.finishQuery(startedAt, series);
@@ -837,7 +879,7 @@ export class RtdbEngine {
     this.requireOpen();
     const startedAt = performance.now();
     const before = opts?.before ?? Number.MAX_SAFE_INTEGER;
-    return this.finishQuery(startedAt, this.latestPointAtOrBefore(database, metricName, before));
+    return this.finishQuery(startedAt, this.latestPointAtOrBefore(database, this.resolveMetricAlias(database, metricName), before));
   }
 
   /**
@@ -864,7 +906,9 @@ export class RtdbEngine {
       );
     }
     const before = opts?.before ?? Number.MAX_SAFE_INTEGER;
-    const points = metricNames.map((metricName) => this.latestPointAtOrBefore(database, metricName, before));
+    const points = metricNames.map((metricName) =>
+      this.latestPointAtOrBefore(database, this.resolveMetricAlias(database, metricName), before),
+    );
     return this.finishQuery(startedAt, points);
   }
 
@@ -880,11 +924,12 @@ export class RtdbEngine {
     this.requireOpen();
     const startedAt = performance.now();
     this.validateRange(opts.start, opts.end);
+    const resolvedMetric = this.resolveMetricAlias(database, metricName);
     if (opts.exact === true) {
       // Bounded-memory exact count: consume the merged cursor point by point without materializing
       // the point array (2026-10-18 fix for the ~2 GB heap growth on full-day `count exact` queries)
       let count = 0;
-      const cursor = this.mergedPointCursor(database, metricName, opts.start, opts.end, 'asc');
+      const cursor = this.mergedPointCursor(database, resolvedMetric, opts.start, opts.end, 'asc');
       let next = cursor.next();
       while (!next.done) {
         count += 1;
@@ -893,12 +938,12 @@ export class RtdbEngine {
       return this.finishQuery(startedAt, count);
     }
     let estimate = 0;
-    for (const location of this.reader.locateBlocks(database, metricName, opts.start, opts.end)) {
+    for (const location of this.reader.locateBlocks(database, resolvedMetric, opts.start, opts.end)) {
       estimate += location.entry.pointCount;
     }
     const context = this.contexts.get(database);
     if (context !== undefined) {
-      const buffered = context.writer.bufferedPointsOf(metricName);
+      const buffered = context.writer.bufferedPointsOf(resolvedMetric);
       for (const point of buffered) {
         if (point.timestamp >= opts.start && point.timestamp <= opts.end) estimate += 1;
       }
@@ -933,6 +978,7 @@ export class RtdbEngine {
       );
     }
     const lastWindowEnd = opts.start + windowCount * opts.windowMs;
+    const resolvedMetric = this.resolveMetricAlias(database, metricName);
 
     // Streaming aggregation (2026-10-18 bounded-memory refactor): points are fed once in ascending
     // order and each window is finalized as soon as the first point at/after its end arrives, so
@@ -948,24 +994,24 @@ export class RtdbEngine {
       windowCount,
     );
     if (opts.type === 'avg') {
-      const before = this.latestPointAtOrBefore(database, metricName, opts.start - 1);
+      const before = this.latestPointAtOrBefore(database, resolvedMetric, opts.start - 1);
       if (before !== null) aggregator.feed(before, false);
     }
     let interiorCount = 0;
-    for (const point of this.mergedPointCursor(database, metricName, opts.start, lastWindowEnd - 1, 'asc')) {
+    for (const point of this.mergedPointCursor(database, resolvedMetric, opts.start, lastWindowEnd - 1, 'asc')) {
       aggregator.feed(point, true);
       interiorCount += 1;
     }
     if (opts.type === 'avg') {
-      const after = this.earliestPointAtOrAfter(database, metricName, lastWindowEnd);
+      const after = this.earliestPointAtOrAfter(database, resolvedMetric, lastWindowEnd);
       if (after !== null) aggregator.feed(after, false);
     } else if (interiorCount === 0) {
       // Preserve the materialized-implementation semantics: as long as the metric holds any point (even
       // outside the queried range) all windows are returned; only a completely empty metric yields [].
-      const before = this.latestPointAtOrBefore(database, metricName, opts.start - 1);
+      const before = this.latestPointAtOrBefore(database, resolvedMetric, opts.start - 1);
       if (before !== null) aggregator.feed(before, false);
       if (!aggregator.hasPoints) {
-        const after = this.earliestPointAtOrAfter(database, metricName, lastWindowEnd);
+        const after = this.earliestPointAtOrAfter(database, resolvedMetric, lastWindowEnd);
         if (after !== null) aggregator.feed(after, false);
       }
     }
@@ -1023,9 +1069,10 @@ export class RtdbEngine {
       .sort((left, right) => left.timestamp - right.timestamp);
     const min = order[0].timestamp;
     const max = order[order.length - 1].timestamp;
+    const resolvedMetric = this.resolveMetricAlias(database, metricName);
 
     const results: AtPoint[] = new Array(timestamps.length);
-    const cursor = this.mergedPointCursor(database, metricName, min, max, 'asc');
+    const cursor = this.mergedPointCursor(database, resolvedMetric, min, max, 'asc');
     let cursorNext = cursor.next();
     let left: Point | null = null; // latest point <= current t
     let beforeFirst: Point | null = null;
@@ -1058,13 +1105,13 @@ export class RtdbEngine {
         // Left edge neighbor: needed only when no covered point <= t exists yet
         if (left === null && !beforeFirstFetched) {
           beforeFirstFetched = true;
-          beforeFirst = this.latestPointAtOrBefore(database, metricName, min);
+          beforeFirst = this.latestPointAtOrBefore(database, resolvedMetric, min);
           if (beforeFirst !== null) gateLinearValueType(beforeFirst);
         }
         // Right edge neighbor (linear only): the true right neighbor may live beyond `max`
         if (mode === 'linear' && right === null && !afterLastFetched) {
           afterLastFetched = true;
-          afterLast = this.earliestPointAtOrAfter(database, metricName, max);
+          afterLast = this.earliestPointAtOrAfter(database, resolvedMetric, max);
           if (afterLast !== null) gateLinearValueType(afterLast);
         }
         results[request.index] = evaluateQueryAtPoint(mode, request.timestamp, left, right, beforeFirst, afterLast);
@@ -1246,12 +1293,55 @@ export class RtdbEngine {
    */
   async hasMetric(database: string, metricName: string): Promise<boolean> {
     this.requireOpen();
+    const resolvedMetric = this.resolveMetricAlias(database, metricName);
     const context = this.contexts.get(database);
-    if (context !== undefined && context.writer.bufferedMetricNames().includes(metricName)) return true;
+    if (context !== undefined && context.writer.bufferedMetricNames().includes(resolvedMetric)) return true;
     for (const descriptor of this.reader.listSegments(database)) {
-      if (this.reader.hasMetric(descriptor, metricName)) return true;
+      if (this.reader.hasMetric(descriptor, resolvedMetric)) return true;
     }
     return false;
+  }
+
+  /**
+   * Resolve a metric name through the database's `aliases.json` (transitive, hop-limited; an unknown
+   * name, cycle or over-long chain returns the requested name unchanged). Read-side only: segment bytes
+   * are never rewritten.
+   */
+  resolveMetricAlias(database: string, metricName: string): string {
+    return followMetricAlias(this.loadMetricAliases(database), metricName);
+  }
+
+  /** Load (and cache) the database's alias map; missing/invalid file yields an empty map */
+  private loadMetricAliases(database: string): Record<string, string> {
+    const cached = this.metricAliasCache.get(database);
+    if (cached !== undefined) return cached;
+    const record = readMetricAliases(this.store.databaseDirectoryPath(database), database);
+    const aliases = record?.aliases ?? {};
+    this.metricAliasCache.set(database, aliases);
+    return aliases;
+  }
+
+  /**
+   * Metric names matching all `(key, value)` metadata tag pairs (AND semantics), sorted by UTF-8 bytes.
+   * Uses the derived `tag-index.json` cache when valid (rebuilt from `metrics.json` on demand) so a
+   * tag-only batch query does not have to rescan every metric's metadata.
+   */
+  listMetricNamesByTags(database: string, filter: ReadonlyArray<readonly [string, string]>): string[] {
+    this.requireOpen();
+    const directory = this.store.databaseDirectoryPath(database);
+    let record = readValidDatabaseMetricsFile(directory, database);
+    if (record === null) {
+      const metadata = this.listMetricMetadata(database);
+      record = readValidDatabaseMetricsFile(directory, database);
+      if (record === null) {
+        const matches = metadata
+          .filter((entry) => filter.every(([key, value]) => entry.tags[key] === value))
+          .map((entry) => entry.name)
+          .sort(compareUtf8Bytes);
+        return matches;
+      }
+    }
+    return queryTagIndex(directory, record, filter);
   }
 
   /** Set a database's retention days (clamped 0~3650; written to `{database}/retention.json`, still effective after restart) */
@@ -1259,8 +1349,13 @@ export class RtdbEngine {
     this.requireOpen();
     const clamped = clampEngineOption('retentionDays', days);
     this.store.ensureDatabase(database);
-    this.writeRetentionFile(database, clamped);
+    const directory = this.store.databaseDirectoryPath(database);
+    const existing = readRetentionPolicyFile(directory);
+    const prefixes = existing?.prefixes ?? [];
+    writeRetentionPolicyFile(directory, clamped, prefixes);
     this.retentionByDatabase.set(database, clamped);
+    if (prefixes.length > 0) this.retentionPrefixesByDatabase.set(database, prefixes);
+    else this.retentionPrefixesByDatabase.delete(database);
   }
 
   /**
@@ -1494,6 +1589,114 @@ export class RtdbEngine {
     return this.sweepAllDatabases();
   }
 
+  /* ---------- Scheduled rollup (§9.2.4) ---------- */
+
+  /**
+   * Run one scheduled-rollup tick immediately (the same path the configured interval triggers
+   * automatically). `nowMs` defaults to the current wall clock and is aligned down to the epoch
+   * window grid; only windows that ended at or before the current window start are processed, so
+   * repeating a tick is idempotent (ordinary duplicate writes). Returns a zeroed result when the
+   * rollup is disabled.
+   */
+  async runRollup(nowMs: number = Date.now()): Promise<RollupResult> {
+    this.requireOpen();
+    const options = this.rollup;
+    const result: RollupResult = {
+      enabled: options.enabled,
+      windowStart: 0,
+      rangeStart: 0,
+      sourceDatabases: [],
+      metrics: 0,
+      points: 0,
+      accepted: 0,
+    };
+    if (!options.enabled) return result;
+    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) {
+      throw new RtdbError(ERROR_CODE.InvalidRange, `Illegal rollup clock: ${String(nowMs)}`);
+    }
+    const windowStart = Math.floor(nowMs / options.windowMs) * options.windowMs;
+    const rangeStart = windowStart - options.lookbackWindows * options.windowMs;
+    result.windowStart = windowStart;
+    result.rangeStart = rangeStart;
+
+    const existing = this.store.listDatabases().filter((database) => database !== options.targetDatabase).sort();
+    const sources =
+      options.sourceDatabases.length > 0
+        ? options.sourceDatabases.filter((database) => existing.includes(database))
+        : existing;
+    result.sourceDatabases = sources;
+
+    const points: WritePoint[] = [];
+    const rolledBySource = new Map<string, string[]>();
+    for (const sourceDatabase of sources) {
+      const summaries = (await this.listMetrics(sourceDatabase))
+        .slice()
+        .sort((left, right) =>
+          left.metricName < right.metricName ? -1 : left.metricName > right.metricName ? 1 : 0,
+        );
+      const rolled: string[] = [];
+      for (const summary of summaries) {
+        if (summary.valueType !== ValueType.Float64 && summary.valueType !== ValueType.Int64) continue;
+        // Skip metrics without any point inside the completed range: a stale point before the range
+        // would otherwise be flat-extrapolated into every trailing window by the time-weighted avg.
+        if (summary.lastTs < rangeStart || summary.firstTs > windowStart - 1) continue;
+        let windows: AggregateWindow[];
+        try {
+          windows = await this.queryAggregate(sourceDatabase, summary.metricName, {
+            start: rangeStart,
+            end: windowStart,
+            type: options.aggregate,
+            windowMs: options.windowMs,
+          });
+        } catch (error) {
+          console.error(
+            `[ss-rtdb] Rollup aggregate failed (database ${sourceDatabase}, metric ${summary.metricName}):`,
+            error,
+          );
+          continue;
+        }
+        let produced = false;
+        for (const window of windows) {
+          if (window.start < rangeStart || window.end > windowStart || window.count <= 0) continue;
+          let value: number;
+          if (typeof window.value === 'bigint') value = Number(window.value);
+          else if (typeof window.value === 'number') value = window.value;
+          else continue;
+          if (!Number.isFinite(value)) continue;
+          points.push({ metricName: summary.metricName, timestamp: window.start, value });
+          produced = true;
+        }
+        if (produced) rolled.push(summary.metricName);
+      }
+      if (rolled.length > 0) rolledBySource.set(sourceDatabase, rolled);
+    }
+
+    result.metrics = [...rolledBySource.values()].reduce((sum, names) => sum + names.length, 0);
+    result.points = points.length;
+    if (points.length === 0) return result;
+    const written = await this.writeBatch(options.targetDatabase, points);
+    result.accepted = written.accepted;
+    this.syncRollupMetadata(options.targetDatabase, rolledBySource);
+    return result;
+  }
+
+  /** Copy display metadata (label / unit / tags) of rolled-up metrics to the target database */
+  private syncRollupMetadata(targetDatabase: string, rolledBySource: Map<string, string[]>): void {
+    const updates: Array<{ name: string; label: string; unit: string; tags: Record<string, string> }> = [];
+    const targetByName = new Map(this.listMetricMetadata(targetDatabase).map((entry) => [entry.name, entry]));
+    for (const [sourceDatabase, metricNames] of rolledBySource) {
+      const sourceByName = new Map(this.listMetricMetadata(sourceDatabase).map((entry) => [entry.name, entry]));
+      for (const metricName of metricNames) {
+        const source = sourceByName.get(metricName);
+        const target = targetByName.get(metricName);
+        if (source === undefined || target === undefined) continue;
+        if (source.label === target.label && source.unit === target.unit && sameTags(source.tags, target.tags)) continue;
+        updates.push({ name: metricName, label: source.label, unit: source.unit, tags: { ...source.tags } });
+      }
+    }
+    if (updates.length > 0) this.updateMetricMetadata(targetDatabase, updates);
+  }
+
   /**
    * Back up a database to `{targetDir}/{database}` (whole-database or day-granular range copy)
    *
@@ -1552,7 +1755,7 @@ export class RtdbEngine {
       sourceDirectory,
       targetDirectory,
       dateNumbers: days,
-      rootFileNames: [RETENTION_FILE_NAME, QUALITY_FILE_NAME],
+      rootFileNames: [RETENTION_FILE_NAME, QUALITY_FILE_NAME, METRIC_ALIASES_FILE_NAME],
     });
     const effectiveStart = startDay ?? days[0];
     const effectiveEnd = endDay ?? days[days.length - 1];
@@ -1622,7 +1825,7 @@ export class RtdbEngine {
         sourceDirectory,
         targetDirectory,
         dateNumbers: manifest.days,
-        rootFileNames: [RETENTION_FILE_NAME, QUALITY_FILE_NAME],
+        rootFileNames: [RETENTION_FILE_NAME, QUALITY_FILE_NAME, METRIC_ALIASES_FILE_NAME],
       });
       // The manifest is backup metadata; never let it leak into the live data root.
       try {
@@ -1645,9 +1848,9 @@ export class RtdbEngine {
       this.replayDatabase(databaseReport);
     }
 
-    const days = this.readRetentionFile(database);
-    if (days !== null) this.retentionByDatabase.set(database, days);
-    else this.retentionByDatabase.delete(database);
+    // Aliases may have been replaced/merged with the backup; drop the cached map.
+    this.metricAliasCache.delete(database);
+    this.applyRetentionPolicy(database);
     // The restored directory set may differ from the backup's metrics.json (merge) or its day
     // fingerprints may have changed during recovery: rebuild the database-level metadata eagerly.
     this.tryRefreshDatabaseMetrics(database);
@@ -1753,6 +1956,8 @@ export class RtdbEngine {
         // The WAL safe point must not be advanced before the segment's copy is on stable storage;
         // with `fsyncPolicy='none'` (reloadable scenarios) the extra fsync is skipped.
         fsyncSegments: this.fsyncPolicy === 'wal',
+        receivedTime: this.receivedTime,
+        formatVersion: this.formatVersion,
       }),
       wal: new WriteAheadLog({
         store: this.store,
@@ -1970,6 +2175,17 @@ export class RtdbEngine {
     }
   }
 
+  /** Rollup timer callback: one async tick at a time; failures are logged and do not stop the timer */
+  private runRollupTimer(): void {
+    if (!this.opened || this.rollupRunning) return;
+    this.rollupRunning = true;
+    void this.runRollup()
+      .catch((error) => console.error('[ss-rtdb] Scheduled rollup failed:', error))
+      .finally(() => {
+        this.rollupRunning = false;
+      });
+  }
+
   /** Sweep each database's retention (the database list comes from the data root directory, not depending on the write context) */
   private sweepAllDatabases(): RetentionSweepResult[] {
     const results: RetentionSweepResult[] = [];
@@ -1994,6 +2210,7 @@ export class RtdbEngine {
    */
   private sweepDatabase(database: string): RetentionSweepResult {
     const retentionDays = this.retentionByDatabase.get(database) ?? this.retentionDays;
+    const prefixes = this.retentionPrefixesByDatabase.get(database) ?? [];
     const result: RetentionSweepResult = {
       database,
       retentionDays,
@@ -2002,19 +2219,41 @@ export class RtdbEngine {
       skippedDateNumbers: [],
       deletedBytes: 0,
     };
-    if (retentionDays <= 0) return result;
+    if (retentionDays <= 0 && prefixes.length === 0) return result;
 
     const now = Date.now();
     const excludedDateNumbers: number[] = [dateNumberFromTimestamp(now)];
     const activeSegment = this.store.getActiveSegment(database);
     if (activeSegment !== null) excludedDateNumbers.push(activeSegment.dateNumber);
-
-    const candidates = planExpiredDayDirectories(
-      this.store.listDayDirectories(database),
-      retentionDays,
-      now,
-      excludedDateNumbers,
-    );
+    const excluded = new Set(excludedDateNumbers);
+    const policy: RetentionPolicy = { retentionDays, prefixes };
+    const candidates: number[] = [];
+    for (const dateNumber of this.store.listDayDirectories(database)) {
+      if (excluded.has(dateNumber)) continue;
+      if (isDayDirectoryExpired(dateNumber, retentionDays, now)) {
+        candidates.push(dateNumber);
+        continue;
+      }
+      if (prefixes.length === 0) continue;
+      // Partial prefix expiry requires offline compaction; only delete the whole day online when every
+      // metric in it has expired under its own effective retention.
+      let metrics: string[] = [];
+      try {
+        metrics = loadDayMetrics({
+          store: this.store,
+          reader: this.reader,
+          database,
+          dateNumber,
+          persist: false,
+        }).metrics;
+      } catch {
+        continue;
+      }
+      if (metrics.length === 0) continue;
+      if (metrics.every((metric) => isDayDirectoryExpired(dateNumber, effectiveRetentionDays(policy, metric, retentionDays), now))) {
+        candidates.push(dateNumber);
+      }
+    }
 
     for (const dateNumber of candidates) {
       const walBytes = this.store.segmentFileBytes(this.store.walFilePath(database, dateNumber));
@@ -2136,9 +2375,28 @@ export class RtdbEngine {
 
   /** Read each database's `retention.json` override (databases missing it are not registered, falling back to the global default) */
   private loadRetentionOverrides(): void {
-    for (const database of this.store.listDatabases()) {
-      const days = this.readRetentionFile(database);
-      if (days !== null) this.retentionByDatabase.set(database, days);
+    for (const database of this.store.listDatabases()) this.applyRetentionPolicy(database);
+  }
+
+  /** Refresh the in-memory retention override/prefix maps for one database from `retention.json` */
+  private applyRetentionPolicy(database: string): void {
+    const directory = this.store.databaseDirectoryPath(database);
+    let policy: RetentionPolicy | null;
+    try {
+      policy = readRetentionPolicyFile(directory);
+    } catch (error) {
+      console.warn(`[ss-rtdb] Failed to read retention policy for ${database}:`, error);
+      policy = null;
+    }
+    if (policy?.retentionDays !== null && policy !== null) {
+      this.retentionByDatabase.set(database, policy.retentionDays);
+    } else {
+      this.retentionByDatabase.delete(database);
+    }
+    if (policy !== null && policy.prefixes.length > 0) {
+      this.retentionPrefixesByDatabase.set(database, policy.prefixes);
+    } else {
+      this.retentionPrefixesByDatabase.delete(database);
     }
   }
 
@@ -2758,47 +3016,6 @@ export class RtdbEngine {
 
   /* ---------- Internal: retention policy file ---------- */
 
-  private retentionFilePath(database: string): string {
-    return join(this.store.databaseDirectoryPath(database), RETENTION_FILE_NAME);
-  }
-
-  private readRetentionFile(database: string): number | null {
-    let text: string;
-    try {
-      text = readFileSync(this.retentionFilePath(database), 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw new RtdbError(
-        ERROR_CODE.Io,
-        `Failed to read the retention policy file: ${this.retentionFilePath(database)} (${(error as Error).message})`,
-      );
-    }
-    try {
-      const parsed = JSON.parse(text) as { retentionDays?: unknown };
-      const days = parsed.retentionDays;
-      if (typeof days !== 'number' || !Number.isInteger(days)) return null;
-      return clampEngineOption('retentionDays', days);
-    } catch {
-      return null;
-    }
-  }
-
-  private writeRetentionFile(database: string, days: number): void {
-    const filePath = this.retentionFilePath(database);
-    const temporaryFilePath = `${filePath}.tmp`;
-    try {
-      writeFileSync(temporaryFilePath, `${JSON.stringify({ retentionDays: days })}\n`, 'utf8');
-      renameSync(temporaryFilePath, filePath);
-    } catch (error) {
-      try {
-        unlinkSync(temporaryFilePath);
-      } catch {
-        // Cleanup failure does not affect the main flow (`.tmp` does not match the database/day directory naming, so scanners naturally ignore it)
-      }
-      throw new RtdbError(ERROR_CODE.Io, `Failed to write the retention policy file: ${filePath} (${(error as Error).message})`);
-    }
-  }
-
   /* ---------- Internal: guards ---------- */
 
   private requireOpen(): void {
@@ -3253,6 +3470,17 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 /* ---------- Internal: statistics ---------- */
+
+/** Shallow equality of two tag maps (same key set and values; used by the rollup metadata copy) */
+function sameTags(left: Record<string, string>, right: Record<string, string>): boolean {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (left[key] !== right[key]) return false;
+  }
+  return true;
+}
 
 /** Nearest-rank quantile over an ascending sample array (0 samples → 0; `quantile` ∈ [0,1]) */
 function quantileOfSortedAscending(samples: readonly number[], quantile: number): number {

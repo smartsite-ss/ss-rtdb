@@ -55,11 +55,18 @@ import type { ValueType } from './types.ts';
 
 /* ---------- Constants ---------- */
 
-/** Segment file magic (8B ASCII, fixed for format version 1) */
+/** Segment file magic (8B ASCII) for format version 1 */
 export const SEGMENT_MAGIC = 'SSRTDB01';
+/** Segment file magic (8B ASCII) for format version 2 */
+export const SEGMENT_MAGIC_V2 = 'SSRTDB02';
 
-/** Format version (Header.version) */
+/** Format version (Header.version) of the default write format */
 export const FORMAT_VERSION = 1;
+/** Format version 2 (opt-in write format; see spec/format/segment-v2.md) */
+export const FORMAT_VERSION_V2 = 2;
+/** Format versions this implementation can read */
+export const SUPPORTED_FORMAT_VERSIONS: readonly number[] = [FORMAT_VERSION, FORMAT_VERSION_V2] as const;
+export type SegmentFormatVersion = 1 | 2;
 
 /** Segment file and index file extensions */
 export const SEGMENT_EXTENSION = '.seg';
@@ -110,7 +117,17 @@ export const BLOCK_FLAG = {
    * the flag read unchanged (`receivedMin/receivedMax` = null).
    */
   receivedTime: 0b0000_1000,
+  /**
+   * bit4 (format v2): the quality section uses the sparse encoding (`u32 nonGoodCount` plus
+   * `[u32 pointIndex][u8 quality]` records); the header `reserved` field then carries the quality
+   * section byte length. Requires bit2 (qualityPresent) to be set as well.
+   */
+  qualitySparse: 0b0001_0000,
 } as const;
+
+/** Union of the defined block header flags */
+const BLOCK_FLAG_MASK =
+  BLOCK_FLAG.backfill | BLOCK_FLAG.qualityPresent | BLOCK_FLAG.receivedTime | BLOCK_FLAG.qualitySparse;
 
 /** Byte size of the appended server receive-time window (`receivedMin` + `receivedMax`, two i64) */
 export const BLOCK_RECEIVED_WINDOW_SIZE = 16;
@@ -257,14 +274,30 @@ export interface SegmentHeader {
   createdAt: number;
 }
 
-export function createSegmentHeader(dateNumber: number, createdAt: number): SegmentHeader {
-  return { version: FORMAT_VERSION, flags: 0, date: dateNumber, createdAt };
+export function createSegmentHeader(
+  dateNumber: number,
+  createdAt: number,
+  version: number = FORMAT_VERSION,
+): SegmentHeader {
+  if (version !== FORMAT_VERSION && version !== FORMAT_VERSION_V2) {
+    throw new RtdbError(ERROR_CODE.Internal, `Unsupported segment format version: ${version}`);
+  }
+  return { version, flags: 0, date: dateNumber, createdAt };
 }
 
 export function encodeSegmentHeader(header: SegmentHeader): Uint8Array {
+  const magic =
+    header.version === FORMAT_VERSION_V2
+      ? SEGMENT_MAGIC_V2
+      : header.version === FORMAT_VERSION
+        ? SEGMENT_MAGIC
+        : '';
+  if (magic.length === 0) {
+    throw new RtdbError(ERROR_CODE.Internal, `Unsupported segment format version: ${header.version}`);
+  }
   const out = new Uint8Array(SEGMENT_HEADER_SIZE);
-  for (let index = 0; index < SEGMENT_MAGIC.length; index += 1) {
-    out[index] = SEGMENT_MAGIC.charCodeAt(index);
+  for (let index = 0; index < magic.length; index += 1) {
+    out[index] = magic.charCodeAt(index);
   }
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
   view.setUint16(0x08, header.version, true);
@@ -283,17 +316,21 @@ export function parseSegmentHeader(buffer: Uint8Array, offset = 0): SegmentHeade
       `Segment header out of range: offset=${offset}, length=${buffer.length}`,
     );
   }
+  let magic = '';
   for (let index = 0; index < SEGMENT_MAGIC.length; index += 1) {
-    if (buffer[offset + index] !== SEGMENT_MAGIC.charCodeAt(index)) {
-      throw new RtdbError(ERROR_CODE.CorruptSegment, 'Segment header magic mismatch (not an ss-rtdb segment file)');
-    }
+    magic += String.fromCharCode(buffer[offset + index]);
+  }
+  const expectedVersion =
+    magic === SEGMENT_MAGIC ? FORMAT_VERSION : magic === SEGMENT_MAGIC_V2 ? FORMAT_VERSION_V2 : 0;
+  if (expectedVersion === 0) {
+    throw new RtdbError(ERROR_CODE.CorruptSegment, 'Segment header magic mismatch (not an ss-rtdb segment file)');
   }
   const view = new DataView(buffer.buffer, buffer.byteOffset + offset, SEGMENT_HEADER_SIZE);
   const version = view.getUint16(0x08, true);
-  if (version !== FORMAT_VERSION) {
+  if (version !== expectedVersion) {
     throw new RtdbError(
       ERROR_CODE.CorruptSegment,
-      `Unsupported segment format version: file v${version}, local v${FORMAT_VERSION}`,
+      `Unsupported segment format version: file v${version} with magic ${magic}, local supports v${FORMAT_VERSION} and v${FORMAT_VERSION_V2}`,
     );
   }
   return {
@@ -324,6 +361,10 @@ export interface BlockHeader {
   /** ms epoch */
   timestampMax: number;
   flags: number;
+  /** Raw header `reserved` field (0 for v1/dense blocks; v2 sparse quality carries its byte length here) */
+  reserved: number;
+  /** Quality section byte count on disk (0 when the block has no quality section) */
+  qualityRawLength: number;
   crc32: number;
   /**
    * Whole-block byte count = block header + data (+ receive window when the `receivedTime` flag is set)
@@ -346,6 +387,8 @@ export interface BlockHeaderInput {
   timestampMin: number;
   timestampMax: number;
   flags: number;
+  /** Header `reserved` field; v2 sparse quality blocks store the quality section length here (default 0) */
+  reserved?: number;
   crc32: number;
 }
 
@@ -373,7 +416,7 @@ export function encodeBlockHeader(input: BlockHeaderInput): Uint8Array {
   view.setBigInt64(fieldsOffset + 15, BigInt(Math.trunc(input.timestampMin)), true);
   view.setBigInt64(fieldsOffset + 23, BigInt(Math.trunc(input.timestampMax)), true);
   view.setUint16(fieldsOffset + 31, input.flags, true);
-  view.setUint16(fieldsOffset + 33, 0, true);
+  view.setUint16(fieldsOffset + 33, input.reserved ?? 0, true);
   view.setUint32(fieldsOffset + 35, input.crc32, true);
   return out;
 }
@@ -411,19 +454,33 @@ export function tryParseBlockHeader(
   const timestampMax = Number(view.getBigInt64(fieldsOffset + 23, true));
   if (timestampMax < timestampMin) return null;
   const flags = view.getUint16(fieldsOffset + 31, true);
-  if ((flags & ~(BLOCK_FLAG.backfill | BLOCK_FLAG.qualityPresent | BLOCK_FLAG.receivedTime)) !== 0) return null;
+  if ((flags & ~BLOCK_FLAG_MASK) !== 0) return null;
+  const reserved = view.getUint16(fieldsOffset + 33, true);
 
   const hasQuality = (flags & BLOCK_FLAG.qualityPresent) !== 0;
+  const sparseQuality = (flags & BLOCK_FLAG.qualitySparse) !== 0;
+  if (sparseQuality && !hasQuality) return null;
   const hasReceivedTime = (flags & BLOCK_FLAG.receivedTime) !== 0;
   let receivedMin: number | null = null;
   let receivedMax: number | null = null;
   let totalLength = BLOCK_HEADER_FIXED_SIZE + metricLength + dataLength;
   let tailOffset = dataOffset + dataLength;
+  let qualityRawLength = 0;
   if (hasQuality) {
-    // One u8 quality flag per point, right after the value payload and before the receive window.
-    if (tailOffset + pointCount > limit) return null;
-    totalLength += pointCount;
-    tailOffset += pointCount;
+    if (sparseQuality) {
+      // v2 sparse quality: the header reserved field carries the section length; the section starts
+      // with a u32 non-good count followed by count * 5-byte records.
+      if (reserved < 9 || tailOffset + reserved > limit) return null;
+      const nonGoodCount = view.getUint32(tailOffset, true);
+      if (nonGoodCount < 1 || 4 + nonGoodCount * 5 !== reserved) return null;
+      qualityRawLength = reserved;
+    } else {
+      // One u8 quality flag per point, right after the value payload and before the receive window.
+      if (tailOffset + pointCount > limit) return null;
+      qualityRawLength = pointCount;
+    }
+    totalLength += qualityRawLength;
+    tailOffset += qualityRawLength;
   }
   if (hasReceivedTime) {
     if (tailOffset + BLOCK_RECEIVED_WINDOW_SIZE > limit) return null;
@@ -446,11 +503,95 @@ export function tryParseBlockHeader(
     timestampMin,
     timestampMax,
     flags,
+    reserved,
+    qualityRawLength,
     crc32: view.getUint32(fieldsOffset + 35, true),
     totalLength,
     receivedMin,
     receivedMax,
   };
+}
+
+/**
+ * Encode the optional quality section for a block.
+ *
+ * Returns `null` bytes when every quality is Good (no section). In format v2 a sparse section
+ * (`u32 nonGoodCount` + `[u32 pointIndex][u8 quality]` records) is used when it fits the header
+ * reserved field and is smaller than the dense array; otherwise the dense per-point array is kept.
+ */
+export function encodeBlockQualitySection(
+  qualities: readonly number[],
+  version: number,
+): { bytes: Uint8Array | null; sparse: boolean } {
+  let nonGoodCount = 0;
+  for (const quality of qualities) {
+    if (quality !== 0) nonGoodCount += 1;
+  }
+  if (nonGoodCount === 0) return { bytes: null, sparse: false };
+  if (version === FORMAT_VERSION_V2) {
+    const sparseLength = 4 + nonGoodCount * 5;
+    if (sparseLength <= 0xffff && sparseLength < qualities.length) {
+      const out = new Uint8Array(sparseLength);
+      const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+      view.setUint32(0, nonGoodCount, true);
+      let cursor = 4;
+      for (let index = 0; index < qualities.length; index += 1) {
+        const quality = qualities[index] & 0xff;
+        if (quality === 0) continue;
+        view.setUint32(cursor, index, true);
+        out[cursor + 4] = quality;
+        cursor += 5;
+      }
+      return { bytes: out, sparse: true };
+    }
+  }
+  const dense = new Uint8Array(qualities.length);
+  for (let index = 0; index < qualities.length; index += 1) dense[index] = qualities[index] & 0xff;
+  return { bytes: dense, sparse: false };
+}
+
+/** Decode a quality section (dense or v2 sparse) into one u8 per point; invalid payloads throw E_CORRUPT_BLOCK */
+export function decodeBlockQualitySection(
+  section: Uint8Array,
+  pointCount: number,
+  sparse: boolean,
+): Uint8Array {
+  if (!sparse) {
+    if (section.length !== pointCount) {
+      throw new RtdbError(
+        ERROR_CODE.CorruptBlock,
+        `Dense quality section length mismatch: expected ${pointCount}, actual ${section.length}`,
+      );
+    }
+    return new Uint8Array(section);
+  }
+  if (section.length < 9) {
+    throw new RtdbError(ERROR_CODE.CorruptBlock, `Sparse quality section too short: ${section.length}`);
+  }
+  const view = new DataView(section.buffer, section.byteOffset, section.byteLength);
+  const nonGoodCount = view.getUint32(0, true);
+  if (nonGoodCount < 1 || 4 + nonGoodCount * 5 !== section.length) {
+    throw new RtdbError(
+      ERROR_CODE.CorruptBlock,
+      `Sparse quality section count mismatch: count=${nonGoodCount}, length=${section.length}`,
+    );
+  }
+  const out = new Uint8Array(pointCount);
+  let previousIndex = -1;
+  for (let entry = 0; entry < nonGoodCount; entry += 1) {
+    const cursor = 4 + entry * 5;
+    const pointIndex = view.getUint32(cursor, true);
+    const quality = section[cursor + 4];
+    if (pointIndex <= previousIndex || pointIndex >= pointCount || quality === 0) {
+      throw new RtdbError(
+        ERROR_CODE.CorruptBlock,
+        `Sparse quality section entry out of order: index=${pointIndex}, quality=${quality}`,
+      );
+    }
+    out[pointIndex] = quality;
+    previousIndex = pointIndex;
+  }
+  return out;
 }
 
 /**
@@ -583,12 +724,73 @@ export function encodeIndexEntry(entry: SegmentBlockIndexEntry): Uint8Array {
   return builder.toUint8Array();
 }
 
-/** Encode the entire index region (`.idx` file content is fully isomorphic to the intra-segment index region) */
-export function encodeIndexRegion(entries: readonly SegmentBlockIndexEntry[]): Uint8Array {
+/** Encode the entire index region (`.idx` mirror of a v1 segment is isomorphic to its intra-segment index region) */
+export function encodeIndexRegion(
+  entries: readonly SegmentBlockIndexEntry[],
+  version: number = FORMAT_VERSION,
+): Uint8Array {
+  if (version === FORMAT_VERSION_V2) return encodeIndexRegionV2(entries);
   let total = 0;
   for (const entry of entries) total += indexEntryLength(entry.metricName);
   const builder = new BufferBuilder(total);
   for (const entry of entries) encodeIndexEntryInto(entry, builder);
+  return builder.toUint8Array();
+}
+
+/**
+ * Format v2 index region: a per-segment metric dictionary followed by fixed 38-byte entries that
+ * reference metric IDs. Names are assigned IDs 1..N in first-appearance order of the entries (which
+ * equals block write order within the segment). An empty entry list encodes to zero bytes.
+ */
+function encodeIndexRegionV2(entries: readonly SegmentBlockIndexEntry[]): Uint8Array {
+  if (entries.length === 0) return new Uint8Array(0);
+  const names: string[] = [];
+  const nameIds = new Map<string, number>();
+  const entryIds = new Array<number>(entries.length);
+  const nameBytesList: Uint8Array[] = [];
+  let dictionaryBytes = 0;
+  for (let index = 0; index < entries.length; index += 1) {
+    const metricName = entries[index].metricName;
+    let id = nameIds.get(metricName);
+    if (id === undefined) {
+      const bytes = UTF8_ENCODER.encode(metricName);
+      if (bytes.length < 1 || bytes.length > 0xffff) {
+        throw new RtdbError(
+          ERROR_CODE.BadMetricName,
+          `metric name UTF-8 byte length out of range (1~65535): ${bytes.length}`,
+        );
+      }
+      names.push(metricName);
+      nameBytesList.push(bytes);
+      id = names.length;
+      nameIds.set(metricName, id);
+      dictionaryBytes += 2 + bytes.length;
+    }
+    entryIds[index] = id;
+  }
+  if (names.length > 0x7fff) {
+    throw new RtdbError(
+      ERROR_CODE.Internal,
+      `Too many distinct metrics in one segment for the v2 index dictionary: ${names.length}`,
+    );
+  }
+  const total = 2 + dictionaryBytes + 4 + entries.length * INDEX_ENTRY_FIXED_SIZE;
+  const builder = new BufferBuilder(total);
+  builder.writeUint16(names.length);
+  for (const bytes of nameBytesList) {
+    builder.writeUint16(bytes.length);
+    builder.writeBytes(bytes);
+  }
+  builder.writeUint32(entries.length);
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    builder.writeUint16(entryIds[index]);
+    builder.writeBigUint64(entry.offset);
+    builder.writeBigUint64(entry.length);
+    builder.writeUint32(entry.pointCount);
+    builder.writeBigInt64(entry.timestampMin);
+    builder.writeBigInt64(entry.timestampMax);
+  }
   return builder.toUint8Array();
 }
 
@@ -597,6 +799,7 @@ export function parseIndexRegion(
   buffer: Uint8Array,
   indexOffset: number,
   endOffset: number = buffer.length,
+  version: number = FORMAT_VERSION,
 ): SegmentBlockIndexEntry[] {
   if (indexOffset < 0 || endOffset > buffer.length || indexOffset > endOffset) {
     throw new RtdbError(
@@ -604,6 +807,7 @@ export function parseIndexRegion(
       `Index region out of range: indexOffset=${indexOffset}, endOffset=${endOffset}, length=${buffer.length}`,
     );
   }
+  if (version === FORMAT_VERSION_V2) return parseIndexRegionV2(buffer, indexOffset, endOffset);
   const entries: SegmentBlockIndexEntry[] = [];
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   let cursor = indexOffset;
@@ -633,18 +837,89 @@ export function parseIndexRegion(
   return entries;
 }
 
+function parseIndexRegionV2(
+  buffer: Uint8Array,
+  indexOffset: number,
+  endOffset: number,
+): SegmentBlockIndexEntry[] {
+  if (indexOffset === endOffset) return [];
+  if (indexOffset + 6 > endOffset) {
+    throw new RtdbError(ERROR_CODE.CorruptSegment, `Truncated v2 index region header: offset=${indexOffset}`);
+  }
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  let cursor = indexOffset;
+  const dictionaryCount = view.getUint16(cursor, true);
+  cursor += 2;
+  if (dictionaryCount < 1 || dictionaryCount > 0x7fff) {
+    throw new RtdbError(ERROR_CODE.CorruptSegment, `Invalid v2 index dictionary size: ${dictionaryCount}`);
+  }
+  const names: string[] = new Array(dictionaryCount);
+  for (let index = 0; index < dictionaryCount; index += 1) {
+    if (cursor + 2 > endOffset) {
+      throw new RtdbError(ERROR_CODE.CorruptSegment, `Truncated v2 index dictionary at offset ${cursor}`);
+    }
+    const nameLength = view.getUint16(cursor, true);
+    cursor += 2;
+    if (nameLength < 1 || cursor + nameLength > endOffset) {
+      throw new RtdbError(
+        ERROR_CODE.CorruptSegment,
+        `Invalid v2 index dictionary name length: ${nameLength} at offset ${cursor - 2}`,
+      );
+    }
+    names[index] = UTF8_DECODER.decode(buffer.subarray(cursor, cursor + nameLength));
+    cursor += nameLength;
+  }
+  if (cursor + 4 > endOffset) {
+    throw new RtdbError(ERROR_CODE.CorruptSegment, `Truncated v2 index entry count at offset ${cursor}`);
+  }
+  const entryCount = view.getUint32(cursor, true);
+  cursor += 4;
+  if (cursor + entryCount * INDEX_ENTRY_FIXED_SIZE !== endOffset) {
+    throw new RtdbError(
+      ERROR_CODE.CorruptSegment,
+      `v2 index region length mismatch: entryCount=${entryCount}, remaining=${endOffset - cursor}`,
+    );
+  }
+  const entries: SegmentBlockIndexEntry[] = new Array(entryCount);
+  for (let index = 0; index < entryCount; index += 1) {
+    const metricId = view.getUint16(cursor, true);
+    cursor += 2;
+    if (metricId < 1 || metricId > dictionaryCount) {
+      throw new RtdbError(ERROR_CODE.CorruptSegment, `v2 index metric id out of range: ${metricId}`);
+    }
+    entries[index] = {
+      metricName: names[metricId - 1],
+      offset: Number(view.getBigUint64(cursor, true)),
+      length: Number(view.getBigUint64(cursor + 8, true)),
+      pointCount: view.getUint32(cursor + 16, true),
+      timestampMin: Number(view.getBigInt64(cursor + 20, true)),
+      timestampMax: Number(view.getBigInt64(cursor + 28, true)),
+    };
+    cursor += 36;
+  }
+  return entries;
+}
+
 /**
  * Collect only the metric names of an index region (in index order) without materializing block entries.
  *
  * Validation and error behavior match `parseIndexRegion`; used by the day metric inventory rebuild, which
  * never needs offsets, lengths or timestamps.
  */
-export function collectIndexMetricNames(buffer: Uint8Array, indexOffset = 0, endOffset = buffer.length): string[] {
+export function collectIndexMetricNames(
+  buffer: Uint8Array,
+  indexOffset = 0,
+  endOffset = buffer.length,
+  version: number = FORMAT_VERSION,
+): string[] {
   if (indexOffset < 0 || endOffset > buffer.length || indexOffset > endOffset) {
     throw new RtdbError(
       ERROR_CODE.CorruptSegment,
       `Index region out of range: indexOffset=${indexOffset}, endOffset=${endOffset}, length=${buffer.length}`,
     );
+  }
+  if (version === FORMAT_VERSION_V2) {
+    return parseIndexRegionV2(buffer, indexOffset, endOffset).map((entry) => entry.metricName);
   }
   const names: string[] = [];
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);

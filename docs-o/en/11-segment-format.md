@@ -21,6 +21,8 @@ look like and how data flows into them".
     ├── retention.json          # per-database retention override (optional; beats the global retentionDays)
     ├── quality.json            # per-database quality store override (optional, e.g. {"store":"good"}; beats quality.store)
     ├── metrics.json            # database metric metadata (derived cache, rebuildable; v2 carries per-metric metricInfo, see §1.1)
+    ├── aliases.json            # metric aliases for read-side redirection (optional operator config, see spec files-v1 §8.2)
+    ├── tag-index.json          # inverted tag index (derived cache built from metrics.json, see spec files-v1 §8.3)
     └── {yyyyMMdd}/             # one directory per day: retention / backup / quarantine unit
         ├── {yyyyMMdd}-NNN.seg  # capacity segment: physical IO / recovery unit; NNN is a 3-digit zero-padded sequence
         ├── {yyyyMMdd}-NNN.idx  # segment index mirror (a replaceable copy of the index region inside the .seg)
@@ -32,7 +34,7 @@ look like and how data flows into them".
   caps a day at 999 segments (`MAX_SEGMENT_SEQUENCE`).
 - `.idx` is a **replaceable mirror** of the index region inside the `.seg` (used to warm queries):
   if missing or inconsistent with the actual block region, recovery rebuilds it from the segment
-  file (§7).
+  file (§7). Only format version 1 sealed segments write `.idx`; format version 2 does not (§2.5).
 - `.metrics` is a **derived, rebuildable** day metric inventory (daily distinct metric names, sorted by
   UTF-8 byte order, guarded by a segment fingerprint) backing `GET /api/v1/databases/{db}` `metricCount`;
   it is written atomically when a new key appears or the file is missing, and ignored/rebuilt when stale or
@@ -91,8 +93,8 @@ Except for the ASCII magic, **every integer is little-endian (LE)**. Top to bott
 
 | Offset | Size | Field | Meaning |
 | ------ | ---- | ----- | ------- |
-| 0x00 | 8B | magic | ASCII `"SSRTDB01"` |
-| 0x08 | u16 | version | format version, currently `1`; mismatch throws `E_CORRUPT_SEGMENT` |
+| 0x00 | 8B | magic | ASCII `"SSRTDB01"` (version 1) / `"SSRTDB02"` (version 2) |
+| 0x08 | u16 | version | format version, currently `1` (default) and `2`; must match the magic, otherwise `E_CORRUPT_SEGMENT` |
 | 0x0A | u16 | flags | bit0 `zlibBlock` = the segment contains a zlib-wrapped whole block; bit1 `hasBackfillBlock` = the segment contains at least one backfill block (set by the write path when such a block is appended) |
 | 0x0C | u32 | date | `yyyyMMdd` |
 | 0x10 | i64 | createdAt | ms epoch |
@@ -118,8 +120,8 @@ verification.
 | tsRawLen | u32 | **on-disk** timestamp payload byte count (see below) |
 | valRawLen | u32 | **on-disk** value payload byte count (see below) |
 | tsMin / tsMax | i64×2 | ms timestamp range within the block |
-| flags | u16 | bit0 `backfill` = the block contains at least one backfill point (timestamp strictly earlier than the metric session's high-water mark when accepted); bit2 `qualityPresent` = a 1B-per-point quality array is appended at the block tail; bit3 `receivedTime` = a 16B server receive-time window is appended at the block tail |
-| reserved | u16 | 0 |
+| flags | u16 | bit0 `backfill` = the block contains at least one backfill point (timestamp strictly earlier than the metric session's high-water mark when accepted); bit2 `qualityPresent` = a 1B-per-point quality array is appended at the block tail; bit3 `receivedTime` = a 16B server receive-time window is appended at the block tail; bit4 `qualitySparse` = format v2 quality section uses sparse encoding (requires bit2) |
+| reserved | u16 | 0; for format v2 sparse-quality blocks it stores the quality section byte length (§2.5) |
 | crc32 | u32 | covers the whole BlockData (including the quality array and the receive-time window tail, §4) |
 
 Block data: `BlockData = tsEncoded(tsRawLen B) ++ valEncoded(valRawLen B) ++ quality(pointCount B, optional)`;
@@ -127,6 +129,10 @@ when flags bit3 is set it is followed by `receivedWindow(16B) = [receivedMin i64
 (ms epoch; `totalLength` and the block CRC scope grow accordingly). Legacy blocks without the flag
 parse as `receivedMin/receivedMax = null` with unchanged behavior — the receive-time window is arrival
 traceability at **block/batch granularity** (link-latency observation), not stored per point.
+The write path sets bit3 by default; setting `write.receivedTime: false` (engine option
+`receivedTime` / `ReceivedTimeDisabled` in Go) omits the window for new blocks, while readers accept
+both forms. Format v2 omits bit3 by default in the engine; the server config `write.receivedTime`
+still defaults to `true` and explicitly overrides that default.
 
 **Quality array (flags bit2)**: one u8 bit field per point, in the same order as `tsEncoded`:
 `bit7-6 severity` (00 Good / 01 Uncertain / 10 Bad / 11 Reserved, read as Bad),
@@ -135,7 +141,8 @@ traceability at **block/batch granularity** (link-latency observation), not stor
 6 BadReference, 7 ConfigurationError, 8 Maintenance, 9 Test, 10 Blocked, 11 CalculationError,
 12 Inconsistent, 13 Inaccurate, 14 Oscillatory). A block whose points are **all `0x00`** neither sets
 the flag nor appends the array, so existing all-Good data keeps its exact byte layout and size; a single
-non-zero quality makes the whole block append `pointCount` bytes (compressed together with the payload
+non-zero quality makes the whole block append `pointCount` bytes (format v2 switches to a sparse
+quality section when non-good qualities are sparse, see §2.5; compressed together with the payload
 under `valCodec=4`). The `.idx` mirror carries no quality — quality is decoded only with the block.
 
 **Key convention**: `tsRawLen` / `valRawLen` carry the **on-disk (encoded) payload byte counts**,
@@ -161,6 +168,30 @@ are **stably sorted ascending** before encoding (equal timestamps keep write ord
   seek, no need to recompute the header length.
 - Like the block region, the index region clusters by metric name: blocks of one metric are
   adjacent, and `tsMin/tsMax` serve range pruning.
+
+### 2.5 Format version 2 (`SSRTDB02`)
+
+Format version 2 is an opt-in write format (`write.formatVersion: 2` or `RTDB_WRITE_FORMAT_VERSION=2`);
+the default stays 1. v1 and v2 segments may coexist in one data root and readers dispatch on the
+segment header `version`. The byte-level contract is `spec/format/segment-v2.md`.
+
+- **Header**: magic `SSRTDB02`, `version = 2` (must match the magic); all other fields and the Footer
+  layout are unchanged from v1.
+- **No `.idx`**: a sealed v2 segment carries only its in-segment index region. Sealing is detected by
+  scanning block headers, accumulating block lengths and probing for a Footer at the block-region end
+  (`indexOffset == footer start + 16` with a matching Footer CRC); segment listing and `diagnose`
+  use the same logic.
+- **Dictionary index region**: `u16 dictionaryCount` + dictionary `{u16 nameLen, UTF-8 metric}` +
+  `u32 entryCount` + 38-byte entries `{u16 metricId, u64 offset, u64 length, u32 pointCount, i64 tsMin,
+  i64 tsMax}`; metric IDs are assigned `1..N` in first-appearance order.
+- **Sparse quality section**: with flags bit2 + bit4 and `reserved` = section length, the section is
+  `u32 nonGoodCount` + `nonGoodCount × {u32 pointIndex, u8 quality}` (strictly ascending indices);
+  a sparse section is written only when `n` non-good points satisfy `4 + 5n <= 0xffff` and
+  `4 + 5n < pointCount`, otherwise it falls back to the dense `pointCount` bytes.
+- **Receive-time window**: the engine omits bit3 by default (an explicit `write.receivedTime` wins).
+- **Resume and compaction**: resuming an active segment whose version differs from the configured
+  one seals it under its own version first; `compact` preserves the source segment version and emits
+  no `.idx` for v2; startup recovery skips `.idx` mirror checks/rebuilds for v2 segments.
 
 ---
 
@@ -204,7 +235,7 @@ codecIds are fixed into the format and **must not be reused or reordered**:
   detect the **end of the block region** (i.e. the footer start) instead of throwing — this is why a
   power-loss-truncated segment file remains readable up to the last complete block.
 - The `.idx` mirror and the in-segment index region hold identical content; the mirror is just a
-  cache and can be rebuilt at any time.
+  cache and can be rebuilt at any time (present for format v1 sealed segments only).
 
 ---
 
@@ -327,7 +358,7 @@ When a process opens the data root (`recoverDataRoot`):
    blocks sequentially (defensively, see §4), and stop at the footer or the first damage — a
    power-loss-truncated segment still yields every complete block.
 2. If the in-segment index region is missing or inconsistent with the actual block region, rebuild it
-   from the actual blocks and atomically rewrite the `.idx` mirror.
+   from the actual blocks and atomically rewrite the `.idx` mirror (skipped for format v2 segments).
 3. Read the WAL (the day's JSONL) and replay points **not yet in segments** (judged by batch
    completion state) into the engine in write order (through the normal write path, including dedupe
    and the type lock); leftover WAL content is registered as the adopted batch (§6.2). Replay runs
@@ -357,6 +388,7 @@ Engine defaults (`ENGINE_DEFAULTS`) and clamp ranges (`ENGINE_CLAMPS`):
 | cacheFdGroups | 32 | 4–256 | per-day file-handle group cache count |
 | walEnabled | true | — | disabling it makes writes unrecoverable after power loss (reloadable scenarios only) |
 | fsyncPolicy | `'wal'` | `'wal' \| 'none'` | `'none'` skips both the group-commit fsync and the segment fsync |
+| formatVersion | 1 | `1 \| 2` | segment format version for new segments (v2 in §2.5) |
 | qualityStore | `'all'` | `'all' \| 'good-uncertain' \| 'good'` | quality store threshold; per-database `quality.json` wins |
 | qualityOnReject | `'reject'` | `'reject' \| 'drop'` | below the threshold: fail the batch or drop and count in `write.qualityDropped` |
 
@@ -395,3 +427,6 @@ i64 ∈ ±2^53; ms-epoch timestamps; quality is an integer `0..255` (out of rang
 | 2026-12-19 | §1 file naming gains `{yyyyMMdd}.metrics` (derived day metric inventory sidecar, inactive days only, rebuildable) and states that `.seg` / `.idx` / WAL layouts are unchanged; contract in `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 updates the sidecar rule: written on new keys / missing files (today and active days included), body holds stable keys only; `.seg` / `.idx` / WAL layouts unchanged | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 directory tree gains the database-level `metrics.json`; new §1.1 defines the v2 format (`metricInfo` display data, fingerprint and validation, `GET`/`PUT` endpoints); §9 gains the implementation index and contract pointer | Tencent Hunyuan Hy |
+| 2026-12-28 | §2.2 notes that block flag bit3 is now configurable: `write.receivedTime: false` omits the 16 B receive window for new blocks, readers accept both forms | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1 directory tree adds `aliases.json` (read-side metric aliases) and `tag-index.json` (derived inverted tag index); segment/WAL layouts unchanged | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.1 / §2.2 / §2.5 add format version 2 (`SSRTDB02`, no `.idx`, dictionary index region, sparse quality bit4 with length in `reserved`, engine defaults to omitting the receive-time window); §1 / §4 / §7 note `.idx` is written for v1 sealed segments only; §8 adds `formatVersion`; byte-level contract in `spec/format/segment-v2.md` | DeepSeek-V4.1-Flash |

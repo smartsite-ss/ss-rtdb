@@ -510,6 +510,114 @@
     {
       "group": "query",
       "method": "POST",
+      "path": "/api/v1/query/batch",
+      "summary": "Run one query primitive over many metrics selected by metadata tags, optionally grouped by a tag.",
+      "scope": "query",
+      "body": {
+        "mediaTypes": [
+          "application/json"
+        ],
+        "fields": [
+          {
+            "name": "db",
+            "type": "string",
+            "required": true,
+            "description": "Database name."
+          },
+          {
+            "name": "op",
+            "type": "string",
+            "required": true,
+            "description": "Primitive to run: `range` | `last` | `count` | `aggregate` | `at`."
+          },
+          {
+            "name": "metricNames",
+            "type": "string[]",
+            "required": false,
+            "description": "Explicit metric names (1…1000); required when `tagFilter` is absent."
+          },
+          {
+            "name": "tagFilter",
+            "type": "object",
+            "required": false,
+            "description": "Metadata tag filter (`metrics.json` tags): every key/value pair must match; selects all matching metrics (max 1000)."
+          },
+          {
+            "name": "groupBy",
+            "type": "string",
+            "required": false,
+            "description": "Metadata tag key used to group results; a missing tag becomes the empty string."
+          },
+          {
+            "name": "start",
+            "type": "integer",
+            "required": false,
+            "description": "Inclusive start, ms epoch (required for `range` / `count` / `aggregate`)."
+          },
+          {
+            "name": "end",
+            "type": "integer",
+            "required": false,
+            "description": "Inclusive end, ms epoch (required for `range` / `count` / `aggregate`)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "required": false,
+            "description": "`range` only; defaults to `query.defaultLimit`."
+          },
+          {
+            "name": "order",
+            "type": "string",
+            "required": false,
+            "description": "`range` only: `asc` (default) or `desc`."
+          },
+          {
+            "name": "exact",
+            "type": "boolean",
+            "required": false,
+            "description": "`count` only: exact decode instead of index estimate."
+          },
+          {
+            "name": "type",
+            "type": "string",
+            "required": false,
+            "description": "`aggregate` only: `avg` | `sum` | `min` | `max` | `count` | `last`."
+          },
+          {
+            "name": "windowMs",
+            "type": "integer",
+            "required": false,
+            "description": "`aggregate` only: window size in ms."
+          },
+          {
+            "name": "timestamps",
+            "type": "integer[]",
+            "required": false,
+            "description": "`at` only: query timestamps, ms epoch."
+          },
+          {
+            "name": "mode",
+            "type": "string",
+            "required": false,
+            "description": "`at` only: `step` (default) or `linear`."
+          },
+          {
+            "name": "before",
+            "type": "integer",
+            "required": false,
+            "description": "`last` only: upper bound, ms epoch."
+          }
+        ]
+      },
+      "success": {
+        "status": 200,
+        "description": "`{\"op\":…,\"groups\":[{\"tags\":{…},\"results\":[{\"metricName\":…,\"series\"|\"point\"|\"count\"|\"windows\"|\"points\":…}]}],\"missing\":[…]}` — groups are sorted by group key (empty `tags` when `groupBy` is absent); unknown metrics are listed in `missing`."
+      }
+    },
+    {
+      "group": "query",
+      "method": "POST",
       "path": "/api/v1/query/count",
       "summary": "Point count of a range (index estimate or exact decode).",
       "scope": "query",

@@ -16,6 +16,8 @@
   },
   "write": {
     "walEnabled": true,
+    "receivedTime": true,
+    "formatVersion": 1,
     "fsyncPolicy": "wal"
   },
   "log": {

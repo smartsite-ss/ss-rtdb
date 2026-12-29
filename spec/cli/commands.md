@@ -1,6 +1,6 @@
 # `rtdbctl` 命令契约（`cliVersion` = 1）
 
-> 版本 v1.3 · 2026-12-24 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现）
+> 版本 v1.7 · 2026-12-28 · 适用实现：`rtdb-node`（参考实现 v0.1.0）、`rtdb-go`（对等实现）
 >
 > 本文件定义 `rtdbctl` 的**外部可观察行为**：语法、参数、传输方式、退出码、`--json` 载荷结构。
 > 两个实现必须逐项一致；文本排版的空格与列宽不属于契约，`--json` 的键名与类型属于契约。
@@ -60,6 +60,10 @@ rtdbctl <command> [arguments] [options]
 | `retention`（读） | `retention <db>` | 直接读 `retention.json` | — | **是** |
 | `retention`（写） | `retention <db> <days>` | `PUT /api/v1/retention/{db}` | write | 否 |
 | `size` | `size <db> [--by-day]` | 直接统计数据根 | — | **是** |
+| `diagnose` | `diagnose [<db>]` | 直接只读扫描数据根（`.seg`/`.idx`，不加锁） | — | **是**（只读，可在线） |
+| `alias`（读） | `alias <db>` | 直接读库目录 `aliases.json` | — | **是**（只读，可在线） |
+| `alias`（写） | `alias <db> <old> <new>` / `alias <db> --remove <old>` | 直接读写库目录 `aliases.json`（持数据根锁） | — | **是**（须停服） |
+| `compact` | `compact <db> [<yyyyMMdd>] [--expire]` | 直接读写数据根；按前缀保留规则重写段 | — | **是**（须停服，干跑也持锁） |
 | `repair` | `repair <db> [<yyyyMMdd>] [--recover-wal]` | 直接读写数据根 | — | **是** |
 | `metadata rebuild` | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | 直接读写数据根；重建日级 `.metrics` 与库级 `metrics.json` | — | **是** |
 | `user add` | `user add <name> --password <pw> [--role <role>] [--disabled]` | `POST /api/v1/admin/users` | admin | 否 |
@@ -79,12 +83,17 @@ rtdbctl <command> [arguments] [options]
 
 ### 4.1 离线命令的锁约束
 
-`size`、`repair`、`restore`、`archive`、`metadata rebuild`、`retention <db>`（不带天数）直接打开数据根，必须**在服务停止后**执行：
-数据根被运行中的实例持有时，返回 `E_DB_LOCKED`（退出码 `1`）。这类命令不得绕过锁写入。
+`size`、`repair`、`restore`、`archive`、`metadata rebuild`、`retention <db>`（不带天数）、`alias`（写）、`compact` 直接打开数据根，必须**在服务停止后**执行：
+数据根被运行中的实例持有时，返回 `E_DB_LOCKED`（退出码 `1`）。这类命令不得绕过锁写入（`compact` 的干跑同样获取数据根锁）。
+`diagnose` 与 `alias <db>`（只读列表）是**只读**命令：只读取 `.seg`/`.idx` 或 `aliases.json`、不打开引擎也不获取数据根锁，因此可在服务运行时执行；
+`diagnose` 无法解析的段文件计入 `corruptSegments` 并跳过。
+
+`alias` 的写形式校验名称（1..512 字节、非空、源与目标不同）并拒绝形成环的映射（`E_INVALID_POINT`，退出码 `1`）；数据库目录不存在返回 `E_DB_NOT_FOUND`（退出码 `1`）。
+`compact` 缺省为干跑（只统计不改文件），加 `--expire` 才删除/重写；WAL 非空的日计入 `skippedDays` 并保持原样；`retention.json` 的 `prefixes` 前缀规则按最长匹配生效（见 `../format/files-v1.md` §4.1 与 §8.4）。
 
 ### 4.2 日期与路径
 
-- 日期一律 `yyyyMMdd`（本地时区），`backup --from/--to` 与 `metadata rebuild --from/--to` 含两端；非法日期、
+- 日期一律 `yyyyMMdd`（本地时区），`backup --from/--to` 与 `metadata rebuild --from/--to` 含两端，`compact` 的可选日期为单个 `yyyyMMdd`；非法日期、
   `metadata rebuild` 的 `startDay > endDay` 都是用法错误（退出码 `2`）。
 - 备份落地目录固定为 `{dir}/{db}`；`restore` 从同一形状读取。
 - 归档目录固定为 `{dataDir}/archive/{db}/yyyyMMdd.tar.gz`。
@@ -104,9 +113,13 @@ rtdbctl <command> [arguments] [options]
 | `archive <day>` | `{"database","dayLabel","archiveFilePath","entryCount","totalBytes"}` |
 | `retention`（读） | `{"database","retentionDays"}`，`null` 表示未设置（沿用全局默认） |
 | `retention`（写） | `{"database","retentionDays","ok":true}` |
+| `diagnose` | `{"dataDir","databases":[{"database","days":[{"day","segmentFiles", …totals字段…}],"totals"}],"totals"}`；`day` 为 `yyyyMMdd` 数值，`segmentFiles` 为段文件名数组；`totals` 含 `segments`/`sealedSegments`/`unsealedSegments`/`corruptSegments`/`blocks`/`points`/`avgPointsPerBlock`/`segmentBytes`/`blockBytes`/`blockHeaderBytes`/`indexRegionBytes`/`indexMirrorBytes`/`trailingBytes`/`blockHeaderRatio`/`indexRegionRatio`/`indexMirrorRatio`/`qualityBlocks`/`receivedTimeBlocks`/`backfillBlocks` 与映射 `timestampCodecs`/`valueCodecs`/`valueTypes`（键为 codec 或 valueType 名称，值为块数） |
 | `size` | 不带 `--by-day`：`{"database","directory","fileCount","totalBytes","retentionDays"}`；带 `--by-day` 时追加 `"breakdown":{"segmentBytes","indexBytes","walBytes","otherBytes"}` 与 `"days":[{"dateNumber","dayLabel","fileCount","totalBytes","files":[{"name","bytes"}]}]`（`files` 中的 `name` 为相对日目录的路径，按名称排序） |
 | `repair` | `{"database","dateNumber","segmentCount","truncatedSegmentCount","truncatedBytes","rebuiltIndexCount","rebuiltSegmentIndexes","replayedEntryCount","discardedWalTailBytes","recoveredWalEntries","discardedCorruptWalBytes"}`，`dateNumber` 为 `null` 表示整库；`recoveredWalEntries` / `discardedCorruptWalBytes` 仅在 `--recover-wal` 时可能非零，缺省 `0` |
 | `metadata rebuild` | `{"database","startDay","endDay","rebuiltDays","metricCount"}`，`startDay` / `endDay` 为 `null` 或 `yyyyMMdd` 数值，`rebuiltDays` 为升序数值数组 |
+| `alias`（读） | `{"database","aliases":{...}}`，`aliases` 为按 UTF-8 字节序键排序的旧名→目标名映射（无别名时为 `{}`） |
+| `alias`（写） | `{"database","old","new","aliases":{...}}`（设置）或 `{"database","old","removed":bool,"aliases":{...}}`（`--remove`，删除不存在的映射时 `removed` 为 `false`） |
+| `compact` | `{"database","expire","dryRun","dateNumber","scannedDays","rewrittenSegments","deletedSegments","droppedBlocks","droppedPoints","deletedDays","skippedDays","freedBytes"}`；`dateNumber` 为 `null` 或 `yyyyMMdd` 数值，`deletedDays` / `skippedDays` 为升序数值数组，`droppedBlocks` / `droppedPoints` 为整数 |
 | `user add` / `user passwd` | `{"username","role","enabled","createdAt","updatedAt"}`（不含口令或哈希） |
 | `user list` | `{"users":[ …同上… ]}` |
 | `user remove` | `{"user","ok":true}` |
@@ -140,3 +153,7 @@ rtdbctl <command> [arguments] [options]
 | v1.1 | 2026-12-05 | 修正 `user passwd` 的传输方法笔误：`PATCH` → `PUT`（与 `spec/http/openapi.yaml` 及 Node/Go 两端服务端、SDK 实现一致） | GLM-5.3-Flash |
 | v1.2 | 2026-12-19 | 新增离线子命令 `metadata rebuild <db> [--from/--to]`：命令表、离线锁约束、日期取值规则与 `--json` 载荷（`database/startDay/endDay/rebuiltDays/metricCount`）登记 | DeepSeek-V4.1-Flash |
 | v1.3 | 2026-12-24 | `repair` 新增布尔开关 `--recover-wal`（显式离线回收坏行内嵌的完整 WAL 记录并原子重写，缺省保持严格），`--json` 载荷追加 `recoveredWalEntries` 与 `discardedCorruptWalBytes` 两个字段 | DeepSeek-V4.1-Flash |
+| v1.4 | 2026-12-28 | 新增只读离线子命令 `diagnose [<db>] [--json]`：命令表、无锁语义与 `--json` 载荷（`dataDir`、`databases[].days[]`、`totals` 的段/块/点数/字节/占比/codec 与标志分布，Node/Go 字段一致） | DeepSeek-V4.1-Flash |
+| v1.5 | 2026-12-28 | §5 补齐 `diagnose --json` 顶层结构与 `totals` 各字段（段/块/点数/字节/占比/标志块数/codec 与 valueType 映射），与 Node/Go 实现逐字段对齐 | DeepSeek-V4.1-Flash |
+| v1.6 | 2026-12-28 | 新增离线命令 `alias <db> [<old> <new>] [--remove <old>]`：命令表、锁约束、名称/环校验、`--json` 载荷（`database` / `old` / `new` / `removed` / `aliases`），与两侧实现一致 | DeepSeek-V4.1-Flash |
+| v1.7 | 2026-12-28 | 新增离线命令 `compact <db> [<yyyyMMdd>] [--expire]`：命令表、锁约束（干跑也持锁）、WAL 非空日跳过与前缀保留规则、`--json` 载荷（`database` / `expire` / `dryRun` / `dateNumber` / `scannedDays` / `rewrittenSegments` / `deletedSegments` / `droppedBlocks` / `droppedPoints` / `deletedDays` / `skippedDays` / `freedBytes`） | DeepSeek-V4.1-Flash |

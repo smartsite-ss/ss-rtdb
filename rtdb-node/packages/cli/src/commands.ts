@@ -19,6 +19,7 @@
  * | `restore <db> --archive <date>` | offline local data root (`local.ts`), one archived day |
  * | `archive <db> [<date>]`       | offline local data root (`local.ts`)                  |
  * | `metadata rebuild <db>`       | offline local data root (`local.ts`), `--from/--to`   |
+ * | `diagnose [<db>]`             | offline read-only (`core/diagnostics.ts`), no lock    |
  * | `user add|list|remove|passwd` | HTTP `/api/v1/admin/users` (scope = admin)            |
  * | `token issue|list|revoke`     | HTTP `/api/v1/admin/tokens` (scope = admin)           |
  *
@@ -35,6 +36,7 @@ import type { ServerConfig } from '../../server/src/config.ts';
 import { isUserRole } from '../../server/src/users.ts';
 import type { UserRole } from '../../server/src/users.ts';
 import { parseDateFolderName } from '../../core/src/format.ts';
+import { diagnoseDataRoot } from '../../core/src/diagnostics.ts';
 import { flagBoolean, flagString } from './args.ts';
 import type { ParsedArgs } from './args.ts';
 import {
@@ -42,7 +44,11 @@ import {
   archiveDirectoryPath,
   listDatabaseArchives,
   measureDatabaseSize,
+  compactDatabaseOffline,
+  listMetricAliases,
   readRetentionDays,
+  removeMetricAlias,
+  setMetricAlias,
   rebuildDatabaseMetricMetadata,
   repairDatabase,
   restoreDatabase,
@@ -93,9 +99,12 @@ export const COMMANDS: Readonly<Record<string, CommandHandler>> = {
   restore: restoreCommand,
   archive: archiveCommand,
   metadata: metadataCommand,
+  alias: aliasCommand,
+  compact: compactCommand,
   retention: retentionCommand,
   metrics: metricsCommand,
   size: sizeCommand,
+  diagnose: diagnoseCommand,
   repair: repairCommand,
   user: userCommand,
   token: tokenCommand,
@@ -405,6 +414,69 @@ async function sizeCommand(environment: CliEnvironment): Promise<number> {
   return 0;
 }
 
+/* ---------- diagnose (offline, read-only) ---------- */
+
+function ratioPercent(ratio: number): string {
+  return `${(ratio * 100).toFixed(2)}%`;
+}
+
+function codecSummary(record: Record<string, number>): string {
+  const entries = Object.entries(record);
+  if (entries.length === 0) return '(none)';
+  return entries.map(([key, count]) => `${key}=${count}`).join(', ');
+}
+
+async function diagnoseCommand(environment: CliEnvironment): Promise<number> {
+  const database = environment.parsed.positionals[0];
+  const report = diagnoseDataRoot(environment.dataDir, database);
+  if (environment.json) {
+    environment.out(JSON.stringify(report, null, 2));
+    return 0;
+  }
+  const totals = report.totals;
+  const dayCount = report.databases.reduce((sum, item) => sum + item.days.length, 0);
+  const lines: [string, string][] = [
+    ['dataDir', report.dataDir],
+    ['databases', String(report.databases.length)],
+    ['days', String(dayCount)],
+    [
+      'segments',
+      `${formatNumber(totals.segments)} (sealed ${totals.sealedSegments}, unsealed ${totals.unsealedSegments}, corrupt ${totals.corruptSegments})`,
+    ],
+    ['blocks', formatNumber(totals.blocks)],
+    ['points', formatNumber(totals.points)],
+    ['avgPointsPerBlock', String(totals.avgPointsPerBlock)],
+    ['segmentBytes', `${formatBytes(totals.segmentBytes)} (${formatNumber(totals.segmentBytes)} bytes)`],
+    ['blockBytes', `${formatBytes(totals.blockBytes)} (${formatNumber(totals.blockBytes)} bytes)`],
+    ['blockHeaderBytes', `${formatBytes(totals.blockHeaderBytes)} (${ratioPercent(totals.blockHeaderRatio)})`],
+    ['indexRegionBytes', `${formatBytes(totals.indexRegionBytes)} (${ratioPercent(totals.indexRegionRatio)})`],
+    ['indexMirrorBytes', `${formatBytes(totals.indexMirrorBytes)} (${ratioPercent(totals.indexMirrorRatio)})`],
+    ['trailingBytes', `${formatBytes(totals.trailingBytes)} (${formatNumber(totals.trailingBytes)} bytes)`],
+    ['qualityBlocks', formatNumber(totals.qualityBlocks)],
+    ['receivedTimeBlocks', formatNumber(totals.receivedTimeBlocks)],
+    ['backfillBlocks', formatNumber(totals.backfillBlocks)],
+    ['timestampCodecs', codecSummary(totals.timestampCodecs)],
+    ['valueCodecs', codecSummary(totals.valueCodecs)],
+    ['valueTypes', codecSummary(totals.valueTypes)],
+  ];
+  for (const [key, value] of lines) environment.out(`${key}: ${value}`);
+  if (report.databases.length > 0) {
+    environment.out('');
+    const rows = report.databases.map((item): string[] => [
+      item.database,
+      String(item.totals.segments),
+      formatNumber(item.totals.blocks),
+      formatNumber(item.totals.points),
+      formatBytes(item.totals.segmentBytes),
+      formatBytes(item.totals.indexMirrorBytes),
+    ]);
+    for (const line of renderTable(['Database', 'Segments', 'Blocks', 'Points', 'Size', 'Index'], rows)) {
+      environment.out(line);
+    }
+  }
+  return 0;
+}
+
 /* ---------- repair (offline) ---------- */
 
 async function repairCommand(environment: CliEnvironment): Promise<number> {
@@ -438,6 +510,108 @@ async function repairCommand(environment: CliEnvironment): Promise<number> {
     ],
     summary,
   );
+  return 0;
+}
+
+/* ---------- compact (offline, fine-grained retention rewrite) ---------- */
+
+async function compactCommand(environment: CliEnvironment): Promise<number> {
+  const database = requirePositional(environment, 0, 'database');
+  const dateArgument = environment.parsed.positionals[1];
+  let dateNumber: number | null = null;
+  if (dateArgument !== undefined) {
+    dateNumber = parseDateFolderName(dateArgument);
+    if (dateNumber === null) throw new UsageError(`date must use the yyyyMMdd form: ${dateArgument}`);
+  }
+  const summary = compactDatabaseOffline(environment.dataDir, database, {
+    expire: flagBoolean(environment.parsed, 'expire'),
+    dateNumber,
+    defaultRetentionDays: environment.config.retentionDays,
+  });
+  printRecord(
+    environment,
+    [
+      ['database', summary.database],
+      ['mode', summary.dryRun ? 'dry-run (pass --expire to apply)' : 'expire'],
+      ['date', summary.dateNumber === null ? '(all days)' : String(summary.dateNumber)],
+      ['scannedDays', String(summary.scannedDays)],
+      ['rewrittenSegments', String(summary.rewrittenSegments)],
+      ['deletedSegments', String(summary.deletedSegments)],
+      ['droppedBlocks', formatNumber(summary.droppedBlocks)],
+      ['droppedPoints', formatNumber(summary.droppedPoints)],
+      ['deletedDays', summary.deletedDays.length === 0 ? '(none)' : summary.deletedDays.join(', ')],
+      ['skippedDays', summary.skippedDays.length === 0 ? '(none)' : summary.skippedDays.join(', ')],
+      ['freedBytes', formatBytes(summary.freedBytes)],
+    ],
+    summary,
+  );
+  return 0;
+}
+
+/* ---------- alias (offline, read-time metric redirect) ---------- */
+
+async function aliasCommand(environment: CliEnvironment): Promise<number> {
+  const database = requirePositional(environment, 0, 'database');
+  const oldName = environment.parsed.positionals[1];
+  const targetName = environment.parsed.positionals[2];
+  const removeRequested = flagBoolean(environment.parsed, 'remove');
+  if (removeRequested) {
+    if (oldName === undefined || targetName !== undefined) {
+      throw new UsageError('usage: rtdbctl alias <db> --remove <old>');
+    }
+    const result = removeMetricAlias(environment.dataDir, database, oldName);
+    if (environment.json) {
+      environment.out(JSON.stringify({ database: result.database, old: oldName, removed: result.removed, aliases: result.aliases }, null, 2));
+      return 0;
+    }
+    printRecord(
+      environment,
+      [
+        ['database', result.database],
+        ['old', oldName],
+        ['removed', result.removed ? 'yes' : 'no'],
+        ['aliases', String(Object.keys(result.aliases).length)],
+      ],
+      { database: result.database, old: oldName, removed: result.removed, aliases: result.aliases },
+    );
+    return 0;
+  }
+  if (oldName !== undefined && targetName !== undefined) {
+    if (environment.parsed.positionals.length > 3) throw new UsageError('usage: rtdbctl alias <db> [<old> <new>]');
+    const result = setMetricAlias(environment.dataDir, database, oldName, targetName);
+    if (environment.json) {
+      environment.out(JSON.stringify({ database: result.database, old: oldName, new: targetName, aliases: result.aliases }, null, 2));
+      return 0;
+    }
+    printRecord(
+      environment,
+      [
+        ['database', result.database],
+        ['old', oldName],
+        ['new', targetName],
+        ['aliases', String(Object.keys(result.aliases).length)],
+      ],
+      { database: result.database, old: oldName, new: targetName, aliases: result.aliases },
+    );
+    return 0;
+  }
+  if (oldName !== undefined || targetName !== undefined) {
+    throw new UsageError('usage: rtdbctl alias <db> [<old> <new>] [--remove <old>]');
+  }
+  const summary = listMetricAliases(environment.dataDir, database);
+  if (environment.json) {
+    environment.out(JSON.stringify({ database: summary.database, aliases: summary.aliases }, null, 2));
+    return 0;
+  }
+  const keys = Object.keys(summary.aliases);
+  if (keys.length === 0) {
+    environment.out(`no metric aliases under database ${database}`);
+    return 0;
+  }
+  for (const line of renderTable(['Old metric', 'Target metric'], keys.map((key) => [key, summary.aliases[key]]))) {
+    environment.out(line);
+  }
+  environment.out(`${keys.length} alias(es)`);
   return 0;
 }
 

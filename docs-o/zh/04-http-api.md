@@ -89,6 +89,7 @@
 | `POST` | `/api/v1/query/range` | query | 时间区间内的原始点 |
 | `POST` | `/api/v1/query/last` | query | 某时刻或之前的最新点 |
 | `POST` | `/api/v1/query/last-batch` | query | 一次请求取回多指标（1…1000）的最新点 |
+| `POST` | `/api/v1/query/batch` | query | 按元数据标签和/或指标名选择多指标并执行同一查询原语，可按标签分组 |
 | `POST` | `/api/v1/query/count` | query | 点数（估算或精确） |
 | `POST` | `/api/v1/query/aggregate` | query | 窗口聚合 |
 | `POST` | `/api/v1/query/at` | query | 任意时刻插值取值 |
@@ -281,6 +282,45 @@ curl -X POST "http://127.0.0.1:6180/api/v1/query/last-batch" \
 中途被删除的名字不该让另外 999 个一起失败。`before` 与 `last` 完全一致。
 
 凡是“按页取数”的场景都该用它：控制台的指标清单就用一次请求读取当前页所有行，而不是一行一次请求。
+
+### 4.2.2 `batch`
+
+```bash
+curl -X POST "http://127.0.0.1:6180/api/v1/query/batch" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"db":"plant_a","op":"count","tagFilter":{"site":"A"},"groupBy":"site",
+       "start":1760688000000,"end":1760691600000,"exact":true}'
+```
+
+```json
+{
+  "op": "count",
+  "groups": [
+    { "tags": { "site": "A" }, "results": [ { "metricName": "station01.powerMeter.kwh", "count": 3600 } ] }
+  ],
+  "missing": []
+}
+```
+
+一次请求对**多个指标**执行同一查询原语（`op`：`range` | `last` | `count` | `aggregate` | `at`）。
+指标通过 `metricNames`（显式，1…1000）和/或 `tagFilter`（每个键值对都必须命中
+`GET`/`PUT /api/v1/metrics/:db/metadata` 维护的元数据 `tags`；最多命中 1000 个）选择；
+两者至少提供一个（否则 `400 E_INVALID_POINT`），超过 1000 个返回 `413 E_BATCH_TOO_LARGE`。
+原语参数与单指标端点一致（`start`/`end`/`limit`/`order`、`before`、`exact`、`type`/`windowMs`、
+`timestamps`/`mode`），非法参数沿用对应端点的错误码。
+
+`groups` 按分组键排序：未指定 `groupBy` 时只有一个 `tags` 为空的分组；指定
+`groupBy: "<tagKey>"` 时按该元数据标签值分桶（缺失标签为空字符串 `""`）。每个结果含
+`metricName` 以及与 `op` 对应的 `series` / `point` / `count` / `windows` / `points`。
+显式列出的未知指标名**不是错误**，而是列入 `missing`（与 `last-batch` 相同的容错口径），
+因此看板可以用一次请求读取整个标签分组。
+
+仅按标签选择（只给 `tagFilter`、不给 `metricNames`）时由派生倒排缓存 `{database}/tag-index.json` 提供：
+文件缺失、损坏或指纹与当前 `metrics.json` 不一致时自动重建并原子写回，每次写入指标元数据时同步刷新，
+因此删除该文件是安全的。同时提供 `metricNames` 与 `tagFilter` 时，显式指标名先经库目录 `aliases.json`
+别名映射解析后再匹配元数据标签（结果仍使用请求名）。指标别名（格式见 `spec/format/files-v1.md` §8.2，
+由离线命令 `rtdbctl alias` 维护）同样在读时重定向全部查询原语（`range` / `last` / `last-batch` / `count` /
+`aggregate` / `at` 及本批量端点）到目标指标；元数据写入与指标清单仍使用规范名。
 
 ### 4.3 `count`
 
@@ -869,3 +909,5 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 新增 `GET /api/v1/databases/:db/metadata/:file` 附件下载端点（白名单三文件、`query` 权限、404/400 语义）；端点目录与 `spec/api/api-docs.json` 同步 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 新增逐指标元数据 API（`GET` / `PUT /api/v1/metrics/:db/metadata`）：`metrics.json` v2 新增 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签，纳入指纹）；Node / Go 双端同步，API 契约端点 39 → 41，`spec/format/database-metrics-v1.md` 升级至 v2.0 | Tencent Hunyuan Hy |
 | 2026-12-24 | §1 错误码表更新 `E_IO` 说明（含 `write.minFreeBytes` 低水位写保护拒绝与 WAL 写入 / `fsync` 失败）与 `E_CORRUPT_SEGMENT` 说明（WAL 中间坏行同样报该错误，停服后 `repair --recover-wal` 修复） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1 端点目录与新增 §4.2.2 登记 `POST /api/v1/query/batch`：按 `metricNames` 和/或元数据 `tagFilter` 选择多指标执行同一原语（`range` / `last` / `count` / `aggregate` / `at`），支持 `groupBy`，响应 `{op, groups:[{tags, results}], missing}`；`spec/api/api-docs.json` 端点数 41 → 42 | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §4.2.2 说明纯标签批量查询使用派生缓存 `tag-index.json`（缺失/过期自动重建），以及显式名标签过滤与全部查询原语读时解析 `aliases.json` 指标别名 | DeepSeek-V4.1-Flash |

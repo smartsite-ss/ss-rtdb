@@ -223,9 +223,11 @@ func inspectSegment(segmentPath string, indexPath string, skipIndexMirror bool) 
 	if err != nil {
 		return nil, rtdberrors.Wrap(rtdberrors.CodeCorruptSegment, err, "recovery: read the segment header of %s", segmentPath)
 	}
-	if _, err := format.ParseHeader(headerBytes); err != nil {
+	header, err := format.ParseHeader(headerBytes)
+	if err != nil {
 		return nil, rtdberrors.Wrap(rtdberrors.CodeCorruptSegment, err, "recovery: %s", segmentPath)
 	}
+	formatVersion := header.Version
 
 	entries := make([]format.IndexEntry, 0, 8)
 	offset := int64(format.SegmentHeaderSize)
@@ -259,9 +261,14 @@ func inspectSegment(segmentPath string, indexPath string, skipIndexMirror bool) 
 		timestampRawLength := int64(binary.LittleEndian.Uint32(headerSlice[fieldsOffset+7:]))
 		valueRawLength := int64(binary.LittleEndian.Uint32(headerSlice[fieldsOffset+11:]))
 		flags := binary.LittleEndian.Uint16(headerSlice[fieldsOffset+31:])
+		reserved := binary.LittleEndian.Uint16(headerSlice[fieldsOffset+33:])
 		totalLength := headerLength + timestampRawLength + valueRawLength
 		if flags&format.BlockFlagQualityPresent != 0 {
-			totalLength += pointCount
+			if flags&format.BlockFlagQualitySparse != 0 {
+				totalLength += int64(reserved)
+			} else {
+				totalLength += pointCount
+			}
 		}
 		if flags&format.BlockFlagReceivedTime != 0 {
 			totalLength += format.BlockReceivedWindowSize
@@ -311,7 +318,8 @@ func inspectSegment(segmentPath string, indexPath string, skipIndexMirror bool) 
 		return result, nil
 	}
 
-	if !skipIndexMirror {
+	// Format v2 seals without a `.idx` mirror, so there is no mirror to verify or rebuild.
+	if !skipIndexMirror && formatVersion == format.FormatVersion {
 		needsRebuild, err := indexMirrorNeedsRebuild(indexPath, entries, blockRegionEnd, size)
 		if err != nil {
 			return nil, err

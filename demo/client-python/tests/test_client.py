@@ -406,5 +406,93 @@ class QueryParsingTests(unittest.TestCase):
         self.assertEqual(context.exception.code, CLIENT_ERROR_CODE["Transport"])
 
 
+class BatchSnapshotAndQueryTests(unittest.TestCase):
+    """write_snapshot / query_batch request bodies and response decoding."""
+
+    def test_write_snapshot_sends_one_batch_with_shared_timestamp(self) -> None:
+        client, transport = build_client(lambda call, index: json_response(200, {"accepted": 2, "duplicates": 0}))
+        result = client.write_snapshot("db1", 1000, {"a": 1.5, "b": True})
+
+        self.assertEqual(result, WriteBatchResult(accepted=2, duplicates=0))
+        self.assertEqual(transport.calls[0]["url"], BASE_URL + "/api/v1/write?db=db1")
+        body = transport.parsed_body(0)
+        self.assertEqual(len(body), 2)
+        self.assertEqual(sorted(point["metricName"] for point in body), ["a", "b"])
+        self.assertTrue(all(point["t"] == 1000 for point in body))
+
+    def test_write_snapshot_rejects_invalid_arguments_before_sending(self) -> None:
+        client, transport = build_client(lambda call, index: json_response(200, {"accepted": 0}))
+        with self.assertRaises(RtdbClientError):
+            client.write_snapshot("db1", 1000.5, {"a": 1})
+        with self.assertRaises(RtdbClientError):
+            client.write_snapshot("db1", 1000, {})
+        self.assertEqual(transport.calls, [])
+
+    def test_query_batch_decodes_groups_and_missing(self) -> None:
+        payload = {
+            "op": "range",
+            "groups": [
+                {
+                    "tags": {"site": "A"},
+                    "results": [
+                        {"metricName": "m.a", "series": {"metricName": "m.a", "points": [{"t": 10, "v": 1.5, "vt": 1}]}}
+                    ],
+                }
+            ],
+            "missing": ["ghost"],
+        }
+        client, transport = build_client(lambda call, index: json_response(200, payload))
+        response = client.query_batch(
+            "db1", {"op": "range", "tagFilter": {"site": "A"}, "groupBy": "site", "start": 0, "end": 100}
+        )
+
+        self.assertEqual(response["op"], "range")
+        self.assertEqual(response["missing"], ["ghost"])
+        group = response["groups"][0]
+        self.assertEqual(group["tags"], {"site": "A"})
+        result = group["results"][0]
+        self.assertEqual(result["metricName"], "m.a")
+        self.assertIsInstance(result["series"], Series)
+        self.assertEqual(result["series"].points[0], Point(timestamp=10, value=1.5))
+        self.assertEqual(
+            transport.parsed_body(0),
+            {"db": "db1", "op": "range", "tagFilter": {"site": "A"}, "groupBy": "site", "start": 0, "end": 100},
+        )
+        self.assertEqual(transport.calls[0]["url"], BASE_URL + "/api/v1/query/batch")
+
+    def test_query_batch_decodes_count_last_and_aggregate(self) -> None:
+        count_payload = {"op": "count", "groups": [{"tags": {}, "results": [{"metricName": "m", "count": 3}]}]}
+        client, _ = build_client(lambda call, index: json_response(200, count_payload))
+        counted = client.query_batch("db1", {"op": "count", "metricNames": ["m"], "start": 0, "end": 10})
+        self.assertEqual(counted["groups"][0]["results"][0]["count"], 3)
+
+        last_payload = {"op": "last", "groups": [{"tags": {}, "results": [{"metricName": "m", "point": None}]}]}
+        client, _ = build_client(lambda call, index: json_response(200, last_payload))
+        latest = client.query_batch("db1", {"op": "last", "metricNames": ["m"]})
+        self.assertIsNone(latest["groups"][0]["results"][0]["point"])
+
+        aggregate_payload = {
+            "op": "aggregate",
+            "groups": [
+                {
+                    "tags": {},
+                    "results": [
+                        {"metricName": "m", "windows": [{"start": 0, "end": 10, "v": 2.5, "vt": 1, "count": 4}]}
+                    ],
+                }
+            ],
+        }
+        client, _ = build_client(lambda call, index: json_response(200, aggregate_payload))
+        aggregated = client.query_batch("db1", {"op": "aggregate", "metricNames": ["m"], "start": 0, "end": 10, "type": "avg", "windowMs": 10})
+        self.assertEqual(aggregated["groups"][0]["results"][0]["windows"][0], AggregateWindow(start=0, end=10, value=2.5, count=4))
+
+    def test_query_batch_rejects_invalid_metric_name_locally(self) -> None:
+        client, transport = build_client(lambda call, index: json_response(200, {}))
+        with self.assertRaises(RtdbClientError) as context:
+            client.query_batch("db1", {"op": "range", "metricNames": [""], "start": 0, "end": 1})
+        self.assertEqual(context.exception.code, CLIENT_ERROR_CODE["InvalidArgument"])
+        self.assertEqual(transport.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

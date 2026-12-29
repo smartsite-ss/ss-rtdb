@@ -34,6 +34,10 @@ export type {
   WritePoint,
 } from './types.ts';
 
+/* ---------- Scheduled rollup (§9.2.4) ---------- */
+export { ROLLUP_AGGREGATES, ROLLUP_CLAMPS, ROLLUP_DEFAULTS, normalizeRollupOptions } from './rollup.ts';
+export type { RollupAggregate, RollupOptions, RollupResult } from './rollup.ts';
+
 /* ---------- Errors ---------- */
 export { ERROR_CODE, ERROR_CODE_HTTP_STATUS, RtdbError, isRtdbError } from './errors.ts';
 export type { ErrorCode } from './errors.ts';
@@ -75,6 +79,7 @@ export {
   DATABASE_METRICS_FILE_NAME,
   DAY_METRICS_EXTENSION,
   FORMAT_VERSION,
+  FORMAT_VERSION_V2,
   INDEX_ENTRY_FIXED_SIZE,
   INDEX_EXTENSION,
   MAX_SEGMENT_SEQUENCE,
@@ -83,14 +88,18 @@ export {
   SEGMENT_HEADER_FLAG,
   SEGMENT_HEADER_SIZE,
   SEGMENT_MAGIC,
+  SEGMENT_MAGIC_V2,
   SEGMENT_SEQUENCE_DIGITS,
+  SUPPORTED_FORMAT_VERSIONS,
   WAL_EXTENSION,
   blockDataCrc32,
   collectIndexMetricNames,
   crc32,
   createSegmentHeader,
   dateNumberFromTimestamp,
+  decodeBlockQualitySection,
   encodeBlockHeader,
+  encodeBlockQualitySection,
   encodeIndexEntry,
   encodeIndexRegion,
   encodeSegmentFooter,
@@ -119,6 +128,7 @@ export type {
   BlockHeaderInput,
   SegmentBlockIndexEntry,
   SegmentFooter,
+  SegmentFormatVersion,
   SegmentHeader,
 } from './format.ts';
 
@@ -252,7 +262,14 @@ export type {
   RestoreResult,
 } from './engine.ts';
 
-/* ---------- On-disk measurement (management API + `rtdbctl size`) ---------- */
+/* ---------- On-disk measurement (management API + `rtdbctl size` / `diagnose`) ---------- */
+export { diagnoseDataRoot } from './diagnostics.ts';
+export type {
+  DatabaseDiagnostics,
+  DayDiagnostics,
+  DiagnosticsReport,
+  DiagnosticsTotals,
+} from './diagnostics.ts';
 export { measureDatabaseSize, readDatabaseRetentionDays } from './size.ts';
 export type {
   DatabaseSizeBreakdown,
@@ -305,6 +322,49 @@ export type {
   DatabaseMetricsRefreshOptions,
   DatabaseMetricsRefreshResult,
 } from './database-metrics.ts';
+
+/* ---------- Metric aliases (read-side redirect) and tag index ---------- */
+export {
+  METRIC_ALIASES_FILE_NAME,
+  METRIC_ALIASES_MAX_BYTES,
+  METRIC_ALIASES_VERSION,
+  METRIC_ALIAS_MAX_HOPS,
+  encodeMetricAliasesFile,
+  hasMetricAliasCycle,
+  isValidDatabaseName,
+  metricAliasesFilePath,
+  normalizeAliases,
+  readMetricAliases,
+  resolveMetricAlias,
+  validateMetricAliasesRecord,
+  writeMetricAliases,
+} from './metric-alias.ts';
+export type { MetricAliasRecord } from './metric-alias.ts';
+export {
+  TAG_INDEX_FILE_NAME,
+  TAG_INDEX_MAX_BYTES,
+  TAG_INDEX_VERSION,
+  buildTagIndex,
+  encodeTagIndexFile,
+  queryTagIndex,
+  readValidTagIndexFile,
+  tagIndexFilePath,
+  validateTagIndexRecord,
+  writeTagIndexFile,
+} from './tag-index.ts';
+export type { TagIndexEntry, TagIndexRecord } from './tag-index.ts';
+
+export { compactDatabase } from './compaction.ts';
+export type { CompactionOptions, CompactionSummary } from './compaction.ts';
+export {
+  RETENTION_PREFIX_MAX_RULES,
+  effectiveRetentionDays,
+  encodeRetentionPolicyFile,
+  normalizeRetentionPrefixes,
+  readRetentionPolicyFile,
+  writeRetentionPolicyFile,
+} from './retention.ts';
+export type { RetentionPolicy, RetentionPrefixRule } from './retention.ts';
 
 /* ---------- Retention and operations (§2.9) ---------- */
 export {

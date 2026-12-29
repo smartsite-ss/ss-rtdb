@@ -400,6 +400,86 @@ describe('client: 六方法与 i64 vt 双向编解码', () => {
   });
 });
 
+/* ---------- writeSnapshot / queryBatch ---------- */
+
+describe('client: writeSnapshot 与 queryBatch', () => {
+  it('writeSnapshot 同时间戳写多指标，queryBatch 按标签过滤、分组并容忍未知指标', async () => {
+    const { server, baseUrl } = await startTestServer();
+    try {
+      const client = new RtdbClient({ baseUrl });
+      const snapshot = await client.writeSnapshot('batch', BASE, {
+        'station.a.kwh': 1.5,
+        'station.b.kwh': 3.5,
+        count: 7,
+      });
+      assert.equal(snapshot.accepted, 3);
+
+      const metadata = await fetch(`${baseUrl}/api/v1/metrics/batch/metadata`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          metrics: [
+            { name: 'station.a.kwh', tags: { site: 'A' } },
+            { name: 'station.b.kwh', tags: { site: 'B' } },
+          ],
+        }),
+      });
+      assert.equal(metadata.status, 200);
+
+      const ranged = await client.queryBatch('batch', {
+        op: 'range',
+        tagFilter: { site: 'A' },
+        start: BASE,
+        end: BASE + 1000,
+      });
+      assert.equal(ranged.op, 'range');
+      assert.equal(ranged.groups.length, 1);
+      assert.deepEqual(ranged.groups[0].tags, {});
+      assert.deepEqual(
+        ranged.groups[0].results.map((item) => item.metricName),
+        ['station.a.kwh'],
+      );
+      assert.equal(ranged.groups[0].results[0].series?.points[0].value, 1.5);
+      assert.deepEqual(ranged.missing, []);
+
+      const counted = await client.queryBatch('batch', {
+        op: 'count',
+        metricNames: ['station.a.kwh', 'station.b.kwh', 'ghost'],
+        groupBy: 'site',
+        start: BASE,
+        end: BASE + 1000,
+      });
+      assert.deepEqual(counted.missing, ['ghost']);
+      assert.deepEqual(
+        counted.groups.map((group) => group.tags.site),
+        ['A', 'B'],
+      );
+      assert.deepEqual(
+        counted.groups.map((group) => group.results[0].count),
+        [1, 1],
+      );
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('writeSnapshot / queryBatch 本地校验在发请求前抛出 E_CLIENT_INVALID_ARGUMENT', async () => {
+    const client = new RtdbClient({ baseUrl: 'http://127.0.0.1:1' });
+    const isInvalid = (error: unknown): boolean =>
+      error instanceof RtdbClientError && error.code === CLIENT_ERROR_CODE.InvalidArgument;
+    await assert.rejects(() => client.writeSnapshot('batch', BASE + 0.5, { m: 1 }), isInvalid);
+    await assert.rejects(() => client.writeSnapshot('batch', BASE, {}), isInvalid);
+    await assert.rejects(
+      () => client.queryBatch('batch', { op: 'range', metricNames: [''], start: BASE, end: BASE + 1 }),
+      isInvalid,
+    );
+    await assert.rejects(
+      () => client.queryBatch('', { op: 'range', metricNames: ['m'], start: BASE, end: BASE + 1 }),
+      isInvalid,
+    );
+  });
+});
+
 /* ---------- 自动分片 ---------- */
 
 describe('client: 批量自动分片', () => {

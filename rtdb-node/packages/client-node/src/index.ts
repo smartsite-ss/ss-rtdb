@@ -15,6 +15,11 @@ export type { RtdbMetricMetadata } from './client.ts';
 export type {
   AggregateQueryOptions,
   BackupRangeOptions,
+  BatchQueryGroup,
+  BatchQueryMetricResult,
+  BatchQueryOp,
+  BatchQueryRequest,
+  BatchQueryResponse,
   BackupRangeReport,
   BackupReport,
   CountQueryOptions,

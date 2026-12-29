@@ -13,6 +13,7 @@
 
 import { ERROR_CODE, RtdbError } from './errors.ts';
 import type { QualityOnReject, QualityStorePolicy } from './quality.ts';
+import type { RollupOptions } from './rollup.ts';
 
 /** Value type: locked on the first write of a metric; later type mismatches are rejected (E_TYPE_MISMATCH) */
 export const ValueType = {
@@ -150,6 +151,16 @@ export interface EngineOptions {
   cacheFdGroups?: number;
   /** Default true; false only for scenarios where data can be reloaded */
   walEnabled?: boolean;
+  /**
+   * Persist the per-block server receive-time window (16B, flag bit3); default true for v1 and false for
+   * v2 when omitted. Disabling it saves 16 bytes per block and drops the `received` query field for new blocks.
+   */
+  receivedTime?: boolean;
+  /**
+   * Segment format version for newly created segments: 1 (default) or 2 (opt-in; see
+   * spec/format/segment-v2.md). Existing v1/v2 segments stay readable; no migration is performed.
+   */
+  formatVersion?: 1 | 2;
   /** Default 'wal': group fsync after WAL append */
   fsyncPolicy?: 'wal' | 'none';
   /**
@@ -165,6 +176,11 @@ export interface EngineOptions {
   qualityStore?: QualityStorePolicy;
   /** Behavior below the store threshold: `'reject'` (default, whole batch fails) or `'drop'` (counted, not stored) */
   qualityOnReject?: QualityOnReject;
+  /**
+   * Scheduled rollup into a summary database (optimization plan §9.2.4); disabled by default.
+   * See `rollup.ts` for the fields and defaults.
+   */
+  rollup?: Partial<RollupOptions>;
 }
 
 /** Engine defaults (item-by-item consistent with the authoritative table in Detailed Design §6.2) */
@@ -181,6 +197,8 @@ export const ENGINE_DEFAULTS = {
   cacheBlocks: 256,
   cacheFdGroups: 32,
   walEnabled: true,
+  receivedTime: true,
+  formatVersion: 1,
   fsyncPolicy: 'wal',
   minFreeBytes: 0,
   qualityStore: 'all',

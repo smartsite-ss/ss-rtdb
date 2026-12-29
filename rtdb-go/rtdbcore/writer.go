@@ -29,6 +29,8 @@ type writer struct {
 	maxBufferBytes    int64
 	maxPendingPoints  int
 	fsyncSegments     bool
+	receivedTime      bool
+	formatVersion     uint16
 
 	buffers          map[string]*metricBuffer
 	lockedValueTypes map[string]types.ValueType
@@ -92,6 +94,8 @@ func newWriter(database string, options Options, appender *store.Appender) *writ
 		maxBufferBytes:    options.MaxBufferBytes,
 		maxPendingPoints:  options.MaxPendingPoints,
 		fsyncSegments:     options.FsyncPolicy == FsyncPolicyWAL,
+		receivedTime:      options.receivedTimeEnabled(),
+		formatVersion:     options.FormatVersion,
 		buffers:           make(map[string]*metricBuffer),
 		lockedValueTypes:  make(map[string]types.ValueType),
 		appendedByMetric:  make(map[string]int64),
@@ -455,18 +459,23 @@ func (w *writer) stageBlock(buffer *metricBuffer, offset int, count int) (int64,
 				break
 			}
 		}
-		receivedMin := buffer.receivedMin
-		receivedMax := buffer.receivedMax
-		encoded, err := store.EncodeBlock(store.Block{
+		var receivedMinPtr, receivedMaxPtr *int64
+		if w.receivedTime {
+			receivedMin := buffer.receivedMin
+			receivedMax := buffer.receivedMax
+			receivedMinPtr = &receivedMin
+			receivedMaxPtr = &receivedMax
+		}
+		encoded, err := store.EncodeBlockVersion(store.Block{
 			MetricName:  buffer.metric,
 			ValueType:   codecType(buffer.valueType),
 			Timestamps:  sortedTimestamps,
 			Values:      values,
 			Quality:     quality,
 			Backfill:    backfill,
-			ReceivedMin: &receivedMin,
-			ReceivedMax: &receivedMax,
-		})
+			ReceivedMin: receivedMinPtr,
+			ReceivedMax: receivedMaxPtr,
+		}, w.formatVersion)
 		if err != nil {
 			return released, rtdberrors.Wrap(rtdberrors.CodeInternal, err, "engine: encode block for metric %s", buffer.metric)
 		}

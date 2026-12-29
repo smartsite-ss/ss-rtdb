@@ -58,7 +58,7 @@ func ParseArgv(argv []string) (*ParsedArgs, error) {
 		if before, after, found := strings.Cut(name, "="); found {
 			name, value, hasValue = before, after, true
 		}
-		if _, isSwitch := map[string]bool{"h": true, "help": true, "v": true, "version": true, "json": true, "by-day": true, "disabled": true, "recover-wal": true}[name]; isSwitch && !hasValue {
+		if _, isSwitch := map[string]bool{"h": true, "help": true, "v": true, "version": true, "json": true, "by-day": true, "disabled": true, "recover-wal": true, "remove": true, "expire": true}[name]; isSwitch && !hasValue {
 			parsed.Options[name] = "true"
 			continue
 		}
@@ -115,8 +115,13 @@ Commands:
                               POST /api/v1/backup/{db}
   retention <db> [days]       Read offline; write via PUT /api/v1/retention/{db}
   size <db> [--by-day]        Offline: measure the data root
+  diagnose [<db>]             Offline read-only: block-level storage diagnostics (no lock needed)
   repair <db> [<date>] [--recover-wal]
                               Offline: recovery pass; --recover-wal salvages embedded WAL records
+  alias <db> [<old> <new>] [--remove]
+                              Offline: list, set or remove metric aliases (read-time redirect)
+  compact <db> [<date>] [--expire]
+                              Offline: rewrite day segments dropping expired metric blocks
   restore <db> <dir>          Offline: replace/merge from a backup directory
   restore <db> --archive <yyyyMMdd>
                               Offline: restore one archived day

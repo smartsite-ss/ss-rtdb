@@ -72,9 +72,20 @@ their default:
   "admin": { "enabled": true, "staticDir": "", "exposePaths": false },
   "cors": { "allowedOrigins": [] },
   "monitor": { "diskPath": "", "diskWarnPercent": 70, "diskCriticalPercent": 80 },
+  "rollup": {
+    "enabled": false,
+    "targetDatabase": "rollup",
+    "sourceDatabases": [],
+    "windowMs": 60000,
+    "intervalMs": 60000,
+    "lookbackWindows": 3,
+    "aggregate": "avg"
+  },
 
   "write": {
     "walEnabled": true,
+    "receivedTime": true,
+    "formatVersion": 1,
     "fsyncPolicy": "wal",
     "blockTargetPoints": 16384,
     "blockMinPoints": 1024,
@@ -134,6 +145,13 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `monitor.diskPath` | `""` | Disk monitoring path; empty = monitor the filesystem holding `dataDir` (e.g. `dataDir=/home/ss-rtdb/rtdb-data` monitors the `/home` partition). |
 | `monitor.diskWarnPercent` | `70` | Disk usage warning threshold (%); usage at or above it (but below the critical threshold) yields `status.disk.state='warning'`. |
 | `monitor.diskCriticalPercent` | `80` | Disk usage critical threshold (%); usage at or above it yields `status.disk.state='critical'`. |
+| `rollup.enabled` | `false` | Enable the scheduled rollup into a summary database (optimization plan §9.2.4); off by default. |
+| `rollup.targetDatabase` | `rollup` | Target database receiving rolled-up points (`^[a-zA-Z][a-zA-Z0-9_]{0,62}$`); invalid names fall back to `rollup`, and the target is excluded from the source list. |
+| `rollup.sourceDatabases` | `[]` | Source databases; empty = every existing database except the target (rediscovered on each tick). Invalid names and duplicates are dropped. |
+| `rollup.windowMs` | `60000` | Aggregate window width (ms, epoch aligned); only completed windows ending at or before the current window start are processed. |
+| `rollup.intervalMs` | `60000` | Rollup tick interval (ms). |
+| `rollup.lookbackWindows` | `3` | Trailing completed windows recomputed per tick; repeated windows are idempotent duplicate writes keyed by `(metric, windowStart)`. |
+| `rollup.aggregate` | `avg` | Aggregate primitive per metric/window: `avg` (time-weighted) \| `sum` \| `min` \| `max` \| `count` \| `last`. |
 | `compat.influx.enabled` | `true` | Master switch for the InfluxDB compatibility surface (`/write`, `/api/v2/write`, `/api/v3/write_lp`, `/ping`, `/query`). |
 | `compat.influx.metricPrefix` | `""` | Prefix of folded metric names; use `influx.` during migration to separate them from native metrics. |
 | `compat.influx.tagFolding` | `metric` | `metric` folds tags into the name; `ignore` drops them (explicitly lossy). |
@@ -147,6 +165,8 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `compat.influx.versionHeader` | `2.7.8` | `X-Influxdb-Version` value on `/ping` (declares the compatibility baseline). |
 | `compat.influx.cardinalityWarnThreshold` | `100000` | Warn once when the folded metric count exceeds this value. |
 | `write.walEnabled` | `true` | Write-ahead log. Set `false` only when data can be re-generated. |
+| `write.receivedTime` | `true` | Persist the per-block server receive-time window (16 B, block flag bit3); `false` omits it for new blocks (drops the `received` query field). Engine format version 2 omits the window by default; the server default `true` overrides that. |
+| `write.formatVersion` | `1` | Segment format version for new segments: `1` (default) or `2` (opt-in; `SSRTDB02`, dictionary index region, no `.idx` mirror, sparse quality section; see 11 §2.5 and `spec/format/segment-v2.md`). Existing v1/v2 segments stay readable; no migration is performed; only `2` selects v2, any other value falls back to `1`. |
 | `write.fsyncPolicy` | `wal` | `wal` = group fsync after each WAL append; `none` = rely on the OS. |
 | `write.blockTargetPoints` | `16384` | Primary block-finalize trigger (points per block). |
 | `write.blockMinPoints` | `1024` | Lower bound for the periodic fallback finalize. |
@@ -180,6 +200,9 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `storage.segment.maxPerDay` | 1 | 1 000 |
 | `monitor.diskWarnPercent` | 1 | 100 |
 | `monitor.diskCriticalPercent` | 1 | 100 |
+| `rollup.windowMs` | 1 000 | 86 400 000 |
+| `rollup.intervalMs` | 1 000 | 3 600 000 |
+| `rollup.lookbackWindows` | 1 | 1 440 |
 
 ### Compatibility layer (`compat.influx`)
 
@@ -207,6 +230,15 @@ The compatibility layer is a **side adapter**: it never changes the `/api/v1/*` 
 | `RTDB_RETENTION_DAYS` | `retentionDays` |
 | `RTDB_QUALITY_STORE` | `quality.store` |
 | `RTDB_QUALITY_ON_REJECT` | `quality.onReject` |
+| `RTDB_WRITE_RECEIVED_TIME` | `write.receivedTime` |
+| `RTDB_WRITE_FORMAT_VERSION` | `write.formatVersion` |
+| `RTDB_ROLLUP_ENABLED` | `rollup.enabled` (`true`/`1`, `false`/`0`) |
+| `RTDB_ROLLUP_TARGET_DATABASE` | `rollup.targetDatabase` |
+| `RTDB_ROLLUP_SOURCE_DATABASES` | `rollup.sourceDatabases` (comma separated) |
+| `RTDB_ROLLUP_WINDOW_MS` | `rollup.windowMs` |
+| `RTDB_ROLLUP_INTERVAL_MS` | `rollup.intervalMs` |
+| `RTDB_ROLLUP_LOOKBACK_WINDOWS` | `rollup.lookbackWindows` |
+| `RTDB_ROLLUP_AGGREGATE` | `rollup.aggregate` |
 | `RTDB_AUTH_ENABLED` | `auth.enabled` (`true`/`1`, `false`/`0`) |
 | `RTDB_TOKEN` | `auth.token` |
 | `RTDB_AUTH_USERNAME` | `auth.username` |
@@ -341,7 +373,9 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | `rtdb.token` | `auth.tokenFile` (default `./rtdb.token`) | Auto-generated bearer token, `0600`. |
 | `rtdb-users.json` | `{dataDir}/` | User directory (scrypt hashes only). |
 | `rtdb-tokens.json` | `{dataDir}/` | API token directory (hashes only). |
-| `retention.json` | `{dataDir}/{database}/` | Per-database retention override, written by `setRetention`. |
+| `retention.json` | `{dataDir}/{database}/` | Per-database retention override (written by `setRetention`; an optional `prefixes` array adds per-metric-prefix rules, see `spec/format/files-v1.md` §4.1). |
+| `aliases.json` | `{dataDir}/{database}/` | Optional metric alias map for read-side type migration (maintained offline by `rtdbctl alias`). |
+| `tag-index.json` | `{dataDir}/{database}/` | Derived inverted tag index built from `metrics.json`; rebuildable and safe to delete. |
 
 ## 8. Next steps
 
@@ -363,3 +397,7 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-12-06 | `auth.enabled` now defaults to `false` so the Web console enters `open access` without signing in; the bootstrap administrator is `admin` / `admin`. Configuration example, §3 key table, §6.4 and the Node/Go built-in defaults were updated | Tencent Hunyuan Hy |
 | 2026-12-15 | §2 / §3 add the `monitor` section: `diskPath` (empty = filesystem holding `dataDir`), `diskWarnPercent` (default 70) and `diskCriticalPercent` (default 80), with the 1..100 clamp range; disk monitoring endpoints are in 04 §8 and the operations baseline in 08 §9 | DeepSeek-V4.1-Flash |
 | 2026-12-24 | §2 example / §3 key table and clamp range add `write.minFreeBytes` (disk low-watermark write guard, default `0` disabled; when > 0, available space below the threshold rejects a batch with `500 E_IO` before the WAL, clamped to `0..1 PiB`); `spec/config/rtdb-server.schema.json` and `conf/rtdb-server.json` updated in sync | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2 example / §3 key table and environment table add `write.receivedTime` / `RTDB_WRITE_RECEIVED_TIME` (per-block 16-byte receive-time window, default `true`; `false` omits it for new blocks) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2 example / §3 key table, clamp table and environment table add the `rollup` section and its 7 `RTDB_ROLLUP_*` variables (scheduled rollup into a summary database, default disabled, window/interval/lookback clamps) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §7 runtime state table adds `aliases.json` / `tag-index.json` and notes the optional `retention.json` `prefixes` rules | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2 example / §3 key table and environment table add `write.formatVersion` / `RTDB_WRITE_FORMAT_VERSION` (new segment format version `1 \| 2`, default `1`; v2 in 11 §2.5 and `spec/format/segment-v2.md`); `write.receivedTime` notes the v2 engine default of omitting the window | DeepSeek-V4.1-Flash |

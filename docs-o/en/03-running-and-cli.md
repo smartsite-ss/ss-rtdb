@@ -136,8 +136,11 @@ rtdbctl <command> [arguments] [options]
 | `backup <db> <dir> [--from <day>] [--to <day>]` | HTTP `POST /api/v1/backup/:db` | Back a database up to `<dir>/<db>`; `--from`/`--to` restrict the day range (`yyyyMMdd`, inclusive) |
 | `retention <db> [days]` | HTTP `PUT` / local read | Print (no `days`) or set the retention policy |
 | `size <db> [--by-day]` | offline | On-disk size of a database |
+| `diagnose [<db>] [--json]` | offline, read-only | Block-level storage diagnostics (segments, blocks, points/block, headers, index sizes, codec/flag mix); reads only `.seg`/`.idx`, takes no lock and may run while the server is up |
 | `repair <db> [<yyyyMMdd>] [--recover-wal]` | offline | Rebuild indexes, truncate corrupt block tails; `--recover-wal` salvages WAL records embedded in malformed lines |
 | `metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` | offline | Rebuild the day and database metric inventories (derived caches) |
+| `alias <db> [<old> <new>] [--remove <old>]` | offline | List, set or remove metric aliases in `aliases.json` (read-side type migration); setting/removing requires the server stopped |
+| `compact <db> [<yyyyMMdd>] [--expire]` | offline | Plan (default) or apply fine-grained retention compaction of day segments; requires the server stopped |
 | `restore <db> <dir>` | offline | Restore a database from `<dir>/<db>` |
 | `restore <db> --archive <yyyyMMdd>` | offline | Restore one archived day |
 | `archive <db> [<yyyyMMdd>]` | offline | Archive a day (no date = list archives) |
@@ -348,6 +351,44 @@ this command must run with the server stopped. `--json` reports `database`, `sta
 or `null`), `rebuiltDays` (ascending) and `metricCount`. Formats: `spec/format/day-metrics-v1.md` and
 `spec/format/database-metrics-v1.md`; operational context: 08 §1.
 
+### 2.15 `alias`
+
+```bash
+rtdbctl alias plant_a                              # list aliases (read-only, no lock)
+rtdbctl alias plant_a old.metric new.metric        # set old.metric -> new.metric
+rtdbctl alias plant_a --remove old.metric          # remove one mapping
+rtdbctl alias plant_a --json                       # machine-readable payload
+```
+
+Metric aliases implement read-side type migration: write a new metric with the new value type and map
+the old name to it; queries issued with the old name are redirected to the target at read time without
+rewriting segment bytes. Setting or removing entries takes the data-root lock (the server must be
+stopped and the process answers `E_DB_LOCKED` otherwise) and rejects cycles and self mappings
+(`E_INVALID_POINT`); the mapping file lives at `{dataDir}/{db}/aliases.json` (format:/n`spec/format/files-v1.md` §8.2). Listing only reads the file and takes no lock. The running server
+caches aliases per database, so restart it after offline edits. `--json` returns `{"database",
+"aliases"}` for the list form, `{"database", "old", "new", "aliases"}` for set, and `{"database",
+"old", "removed", "aliases"}` for `--remove`.
+
+### 2.16 `compact`
+
+```bash
+rtdbctl compact plant_a                 # dry run: report planned drops, modify nothing
+rtdbctl compact plant_a 20261220        # dry run restricted to one yyyyMMdd day
+rtdbctl compact plant_a --expire        # rewrite segments / delete days for real
+```
+
+Offline fine-grained retention compaction. Online sweeps can only delete a whole day directory when
+**every** metric in it has expired; `compact` handles mixed days by rewriting each segment and dropping
+only the blocks whose effective retention (longest matching `retention.json` `prefixes` rule, else the
+database `retentionDays`, else the global default) has expired for that day. Kept blocks are copied
+byte-for-byte; segment header flags, Footer CRC and the index region are recomputed and `.seg` / `.idx`
+are replaced atomically. A segment with no remaining block is deleted, and a day directory with no
+remaining segment is removed and listed in `deletedDays`. Days whose WAL file is non-empty are skipped
+(`skippedDays`) so unflushed points are never lost. Both modes take the data-root lock. `--json` returns
+`{"database", "expire", "dryRun", "dateNumber", "scannedDays", "rewrittenSegments",
+"deletedSegments", "droppedBlocks", "droppedPoints", "deletedDays", "skippedDays", "freedBytes"}`
+(`dateNumber` is `null` when unbounded; day lists are ascending).
+
 ### Release upload with a private deploy config
 
 `bin\upload-rtdb.bat` builds the package and uploads the zip plus its `.sha256` over SCP. Besides CLI
@@ -434,3 +475,5 @@ systemctl start ss-rtdb
 | 2026-12-19 | §2 adds the offline `metadata rebuild <db> [--from/--to]` subcommand to the command table and §2.14 (day + database metric inventories, `--json` payload, server-stopped requirement); 08 §1 now cross-references §2.14 | Tencent Hunyuan Hy |
 | 2026-12-19 | §2.14 now states that today and the active day are persisted too, with buffered metric keys merged in | Tencent Hunyuan Hy |
 | 2026-12-24 | §2.2 command table and §2.11 `repair` document the `--recover-wal` boolean switch (explicit offline salvage of complete WAL records embedded in malformed lines, atomic rewrite, idempotent; the report adds `recoveredWalEntries` / `discardedCorruptWalBytes`; the default stays strict with `E_CORRUPT_SEGMENT`) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2.2 command table adds the read-only offline `diagnose [<db>] [--json]` subcommand (block-level storage summary; no data-root lock required) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2.2 command table and new §2.15 / §2.16 document the offline `alias` (list/set/remove metric aliases) and `compact` (dry-run / `--expire` prefix-retention segment rewrite) subcommands with their lock rules and `--json` payloads | DeepSeek-V4.1-Flash |

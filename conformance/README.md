@@ -1,6 +1,6 @@
 # ss-rtdb 跨运行时一致性用例（`conformance/`）
 
-> 版本 v1.2 · 2026-12-19 · 状态：骨架 + 格式用例 + 双端运行器已交付
+> 版本 v1.3 · 2026-12-29 · 状态：骨架 + 格式用例 + 双端运行器已交付
 
 本目录承载**跨运行时一致性用例**（接口矩阵 SDKG-06）：同一个用例由 `rtdb-node`（参考实现）与
 `rtdb-go`（对等实现）各自执行，两半都必须对同一份夹具得到相同结论。夹具本体在
@@ -24,7 +24,7 @@ conformance/
 
 | kind | 两端必须做到 | 夹具字段 |
 | ---- | ------------ | -------- |
-| `segment-decode` | 把 `fileHex`/`indexHex` 落成数据根后读出，逐点对齐 `expectedPoints`（时间戳 / 值 / quality） | `segment/basic.json` |
+| `segment-decode` | 把 `fileHex`/`indexHex`（为空时不写 `.idx`，格式 v2）落成数据根后读出，逐点对齐 `expectedPoints`（时间戳 / 值 / quality） | `segment/basic.json`（v1）、`segment/v2.json`（v2） |
 | `wal-decode` | 解析 `fileHex` 的 JSON Lines，逐条对齐 `expectedEntries`，行数与 `discardedTailBytes` 一致 | `wal/basic.json` |
 | `users-json` | 解析 `document.users`，用 `passwordHash`（`scrypt$N$r$p$salt$hash`）验证 `password` 字段 | `files/users.json` |
 | `tokens-json` | 解析 `document.tokens`，断言 `tokenHash` == `sha256(plaintextToken)` 小写十六进制 | `files/tokens.json` |
@@ -55,3 +55,4 @@ cd rtdb-go && go test ./conformance/                        # 仅 Go 半边
 | v1.0 | 2026-12-05 | 首版：目录结构、5 个格式类用例（段解码 / WAL 解码 / 用户哈希 / 令牌哈希 / 锁文档）、kind 分派表与双端运行器（`run.mjs` + `rtdb-node/__tests__/conformance.format.test.ts` + `rtdb-go/conformance/conformance_test.go`） | GLM-5.3-Flash |
 | v1.1 | 2026-12-19 | 新增 `FMT-DAYMETRICS-01`（`day-metrics-decode`，夹具 `spec/fixtures/files/day-metrics.json`）与 kind 分派表行 | DeepSeek-V4.1-Flash |
 | v1.2 | 2026-12-19 | 新增 `FMT-DBMETRICS-01`（`database-metrics-decode`，夹具 `spec/fixtures/files/database-metrics.json`），kind 分派表新增库级元数据行 | DeepSeek-V4.1-Flash |
+| v1.3 | 2026-12-29 | 新增 `FMT-SEG-02`（`segment-decode`，夹具 `spec/fixtures/segment/v2.json`，格式 v2 无 `.idx`）；`segment-decode` kind 两端仅在 `indexHex` 非空时写出 `.idx` | DeepSeek-V4.1-Flash |

@@ -91,6 +91,7 @@ Every non-2xx response is JSON:
 | `POST` | `/api/v1/query/range` | query | Raw points in a time range |
 | `POST` | `/api/v1/query/last` | query | Latest point at or before a timestamp |
 | `POST` | `/api/v1/query/last-batch` | query | Latest point of many metrics (1…1000) in one round trip |
+| `POST` | `/api/v1/query/batch` | query | One primitive over many metrics selected by metadata tags and/or names, optionally grouped by a tag |
 | `POST` | `/api/v1/query/count` | query | Point count (estimated or exact) |
 | `POST` | `/api/v1/query/aggregate` | query | Windowed aggregation |
 | `POST` | `/api/v1/query/at` | query | Point-in-time interpolated lookup |
@@ -294,6 +295,48 @@ name deleted in between must not fail the other 999 entries. `before` behaves ex
 
 Use it for anything page-shaped: the console's inventory reads every visible row in one request instead
 of one request per row.
+
+### 4.2.2 `batch`
+
+```bash
+curl -X POST "http://127.0.0.1:6180/api/v1/query/batch" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"db":"plant_a","op":"count","tagFilter":{"site":"A"},"groupBy":"site",
+       "start":1760688000000,"end":1760691600000,"exact":true}'
+```
+
+```json
+{
+  "op": "count",
+  "groups": [
+    { "tags": { "site": "A" }, "results": [ { "metricName": "station01.powerMeter.kwh", "count": 3600 } ] }
+  ],
+  "missing": []
+}
+```
+
+One primitive (`op`: `range` | `last` | `count` | `aggregate` | `at`) over **many metrics in one
+request**. Metrics are selected by `metricNames` (explicit, 1…1000) and/or `tagFilter` (every
+key/value pair must match the database metric metadata `tags` maintained by `GET`/`PUT
+/api/v1/metrics/:db/metadata`; at most 1000 matches). At least one selector is required (`400
+E_INVALID_POINT`); more than 1000 names/matches is `413 E_BATCH_TOO_LARGE`. Primitive parameters mirror
+the single-metric endpoints (`start`/`end`/`limit`/`order`, `before`, `exact`, `type`/`windowMs`,
+`timestamps`/`mode`). Invalid primitive parameters use the same error codes as those endpoints.
+
+`groups` is sorted by group key: without `groupBy` there is one group with empty `tags`; with
+`groupBy: "<tagKey>"` metrics are bucketed by that metadata tag value (a missing tag becomes `""`).
+Each result carries `metricName` plus `series` / `point` / `count` / `windows` / `points` matching
+`op`. Explicit metric names that do not exist are **not** an error; they are listed in `missing`
+(same tolerance as `last-batch`), so a dashboard can query a whole tag group in one round trip.
+
+Tag-only selection (`tagFilter` without `metricNames`) is served by the derived inverted cache
+`{database}/tag-index.json`: it is rebuilt from `metrics.json` when missing, malformed or stale
+(fingerprint mismatch) and refreshed on every metadata write, so deleting it is safe. When both
+`metricNames` and `tagFilter` are given, each explicit name is resolved through the database's
+`aliases.json` mapping before its metadata tags are matched (the result keeps the requested name).
+Metric aliases (`spec/format/files-v1.md` §8.2, maintained offline with `rtdbctl alias`) also redirect
+all query primitives (`range` / `last` / `last-batch` / `count` / `aggregate` / `at` and this batch
+endpoint) to the target metric at read time; metadata writes and metric listings keep canonical names.
 
 ### 4.3 `count`
 
@@ -929,3 +972,5 @@ curl -G "http://127.0.0.1:6180/query" --data-urlencode "db=plant_a" --data-urlen
 | 2026-12-19 | §5.1 adds the `GET /api/v1/databases/:db/metadata/:file` attachment-download endpoint (three-file whitelist, `query` scope, 404/400 semantics); the endpoint catalogue and `spec/api/api-docs.json` were updated | Tencent Hunyuan Hy |
 | 2026-12-19 | §5.1 adds the per-metric metadata API (`GET` / `PUT /api/v1/metrics/:db/metadata`): `metrics.json` v2 adds `metricInfo` (name / probed valueType / label / unit / tags, fingerprint-bound); Node / Go dual-runtime sync, API contract endpoints 39 → 41, `spec/format/database-metrics-v1.md` upgraded to v2.0 | Tencent Hunyuan Hy |
 | 2026-12-24 | §1 error table updates `E_IO` (now also covers `write.minFreeBytes` low-watermark write rejection and WAL write / `fsync` failures) and `E_CORRUPT_SEGMENT` (a malformed middle WAL line reports it too; repair offline with `repair --recover-wal`) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1 endpoint catalogue and new §4.2.2 add `POST /api/v1/query/batch`: one primitive (`range` / `last` / `count` / `aggregate` / `at`) over many metrics selected by `metricNames` and/or metadata `tagFilter`, optional `groupBy`, `{op, groups:[{tags, results}], missing}` response; `spec/api/api-docs.json` endpoints 41 → 42 | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §4.2.2 notes that tag-only batch selection uses the derived `tag-index.json` cache (rebuilt on missing/stale) and that explicit-name tag filtering plus all query primitives resolve `aliases.json` metric aliases at read time | DeepSeek-V4.1-Flash |

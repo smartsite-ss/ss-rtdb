@@ -20,6 +20,8 @@ CRC 作用域、写入十步链路、WAL 行格式与安全点、启动恢复，
     ├── retention.json          # 库级保留天数覆盖（可选，优先于全局 retentionDays）
     ├── quality.json            # 库级质量落盘覆盖（可选，如 {"store":"good"}，优先于全局 quality.store）
     ├── metrics.json            # 库级指标元数据（派生缓存、可重建；v2 含逐指标 metricInfo，见 §1.1）
+    ├── aliases.json            # 指标别名（读侧重定向，可选运维配置，见 spec files-v1 §8.2）
+    ├── tag-index.json          # 标签倒排索引（由 metrics.json 建立的派生缓存，见 spec files-v1 §8.3）
     └── {yyyyMMdd}/             # 一天一个目录：保留 / 备份 / 损坏隔离的单位
         ├── {yyyyMMdd}-NNN.seg  # 容量段：物理 IO / 恢复单位；NNN 为 3 位零填充序号
         ├── {yyyyMMdd}-NNN.idx  # 段索引镜像（.seg 内索引区的可替换副本）
@@ -30,7 +32,7 @@ CRC 作用域、写入十步链路、WAL 行格式与安全点、启动恢复，
 - 3 位零填充序号保证**字典序 = 时间序**；格式版本 1 限制每天最多 999 个段
   （`MAX_SEGMENT_SEQUENCE`）。
 - `.idx` 是 `.seg` 内索引区的**可替换镜像**（查询预热用）：缺失或与实际块区不一致时，
-  恢复流程会从段文件重建（§7）。
+  恢复流程会从段文件重建（§7）。仅格式版本 1 封口段写 `.idx`；格式版本 2 不写 `.idx`（§2.5）。
 - `.metrics` 是**派生、可重建**的日级指标清单（该日去重指标名，按 UTF-8 字节序升序，由段指纹校验），
   支撑 `GET /api/v1/databases/{db}` 的 `metricCount`；只在新 key 首次出现或文件缺失时原子写回，缺失、
   失效或损坏时忽略并重建。清单体只含稳定的指标名，不含实时值与时间戳。`.seg` / `.idx` / WAL 格式不变。
@@ -74,8 +76,8 @@ CRC 作用域、写入十步链路、WAL 行格式与安全点、启动恢复，
 
 | 偏移 | 大小 | 字段 | 说明 |
 | ---- | ---- | ---- | ---- |
-| 0x00 | 8B | magic | ASCII `"SSRTDB01"` |
-| 0x08 | u16 | version | 格式版本，当前 `1`；不匹配抛 `E_CORRUPT_SEGMENT` |
+| 0x00 | 8B | magic | ASCII `"SSRTDB01"`（版本 1）/ `"SSRTDB02"`（版本 2） |
+| 0x08 | u16 | version | 格式版本，当前支持 `1`（默认）与 `2`；必须与 magic 匹配，否则抛 `E_CORRUPT_SEGMENT` |
 | 0x0A | u16 | flags | bit0 `zlibBlock`＝段内含整块 zlib 包装的块；bit1 `hasBackfillBlock`＝段内含至少一个回填块（写路径在追加回填块时置位） |
 | 0x0C | u32 | date | `yyyyMMdd` |
 | 0x10 | i64 | createdAt | 毫秒 epoch |
@@ -99,8 +101,8 @@ flags 的时序约束：段头在**建段时**一次性写入（flags=0）；写
 | tsRawLen | u32 | **落盘**时间戳负载字节数（见下） |
 | valRawLen | u32 | **落盘**值负载字节数（见下） |
 | tsMin / tsMax | i64×2 | 块内毫秒时间戳范围 |
-| flags | u16 | bit0 `backfill`＝块内含至少一个回补点（接受时时间戳严格早于该指标会话高水位线）；bit2 `qualityPresent`＝块尾附带每点 1B 质量数组；bit3 `receivedTime`＝块尾附带 16B 服务器接收时间窗口 |
-| reserved | u16 | 0 |
+| flags | u16 | bit0 `backfill`＝块内含至少一个回补点（接受时时间戳严格早于该指标会话高水位线）；bit2 `qualityPresent`＝块尾附带每点 1B 质量数组；bit3 `receivedTime`＝块尾附带 16B 服务器接收时间窗口；bit4 `qualitySparse`＝格式 v2 质量段使用稀疏编码（必须同时置 bit2） |
+| reserved | u16 | 0；格式 v2 稀疏质量块时存质量段字节长度（§2.5） |
 | crc32 | u32 | 覆盖整个 BlockData（含质量数组与接收时间窗口尾，见 §4） |
 
 块数据 `BlockData = tsEncoded(tsRawLen B) ++ valEncoded(valRawLen B) ++ quality(pointCount B, 可选)`；
@@ -116,7 +118,12 @@ flags bit3 置位时其后跟 `receivedWindow(16B) = [receivedMin i64][receivedM
 6 BadReference、7 ConfigurationError、8 Maintenance、9 Test、10 Blocked、11 CalculationError、
 12 Inconsistent、13 Inaccurate、14 Oscillatory）。块内**全部点为 `0x00`** 时不置位、不追加，
 现有全 Good 数据的字节布局与体积完全不变；只要有一个非 0 质量，整块追加 `pointCount` 字节
-（可被 `valCodec=4` 的整块 zlib 一并压缩）。`.idx` 不含质量，质量仅随块解码。
+（格式 v2 在非 Good 稀疏时改用稀疏质量段，见 §2.5；可被 `valCodec=4` 的整块 zlib 一并压缩）。
+`.idx` 不含质量，质量仅随块解码。
+
+写路径默认置位 bit3；配置 `write.receivedTime: false`（引擎选项 `receivedTime` / Go 的
+`ReceivedTimeDisabled`）时新块不写该窗口，读侧同时兼容两种形式。格式 v2 的引擎默认省略 bit3，
+服务端配置 `write.receivedTime` 默认仍为 `true` 并显式覆盖该默认值。
 
 **关键口径**：`tsRawLen` / `valRawLen` 填的是**落盘（编码后）负载字节数**，不是解压后字节数
 ——读侧靠这两个数切分 BlockData。块内时间戳按**稳定升序**排序（相同时间戳保持写入顺序），
@@ -140,6 +147,24 @@ flags bit3 置位时其后跟 `receivedWindow(16B) = [receivedMin i64][receivedM
   查询一次 seek 即可读入整块，无需重算块头长度。
 - 索引区与块区一样按 metric 名内聚：同一 metric 的块相邻排列，`tsMin/tsMax` 供
   区间剪枝。
+
+### 2.5 格式版本 2（`SSRTDB02`）
+
+格式版本 2 是可选写入格式（配置 `write.formatVersion: 2` 或 `RTDB_WRITE_FORMAT_VERSION=2`），默认仍为 1；
+同一数据根内 v1 与 v2 段可以混存，读取方按段头 `version` 分别解析。字节级契约见 `spec/format/segment-v2.md`。
+
+- **Header**：magic `SSRTDB02`、`version = 2`（与 magic 必须匹配）；其余字段与 Footer 布局同 v1。
+- **不写 `.idx`**：v2 封口段只有段内索引区。封口判定改为按块头扫描累计块长度，在块区终点探测 Footer
+  （`indexOffset == Footer 起点 + 16` 且 Footer CRC 匹配）；列段与 `diagnose` 同此逻辑。
+- **字典索引区**：`u16 dictionaryCount` + 字典 `{u16 nameLen, UTF-8 metric}` + `u32 entryCount` +
+  每条 38B `{u16 metricId, u64 offset, u64 length, u32 pointCount, i64 tsMin, i64 tsMax}`；指标 ID 按首次
+  出现顺序分配为 `1..N`。
+- **稀疏质量段**：flags bit2 + bit4 且 `reserved` = 段长度时，质量段为 `u32 nonGoodCount` +
+  `nonGoodCount × {u32 pointIndex, u8 quality}`（索引严格升序）；非 Good 点数 `n` 满足
+  `4 + 5n <= 0xffff` 且 `4 + 5n < pointCount` 才写稀疏段，否则回退稠密 `pointCount` 字节。
+- **接收时间窗**：引擎默认省略 bit3（显式配置 `write.receivedTime` 时以配置为准）。
+- **续写与压缩**：续写活跃段时若其版本与当前配置不一致，先按旧版本封口再建新段；`compact` 保留源段
+  版本并不为 v2 产出 `.idx`；启动恢复对 v2 段跳过 `.idx` 镜像校验与重建。
 
 ---
 
@@ -178,7 +203,7 @@ codecId 已固定进格式，**不得复用或重排**：
 - 块头解析（`tryParseBlockHeader`）是"防御式"的：字段越界 / `tsMax < tsMin` / 非法
   valueType 或 codecId / 未知 flags 位 → 返回 null，扫描据此判定**块区结束**（即 Footer
   起点），而不是抛错——这是掉电截断后段文件仍可读的原因。
-- `.idx` 镜像与段内索引区内容一致，二者互为冗余；镜像仅是缓存，任何时刻可重建。
+- `.idx` 镜像与段内索引区内容一致，二者互为冗余；镜像仅是缓存，任何时刻可重建（仅格式 v1 封口段有）。
 
 ---
 
@@ -274,7 +299,7 @@ codecId 已固定进格式，**不得复用或重排**：
 
 1. 逐库逐日扫描：读段头（magic / version 校验），从块区顺序解析块（防御式，见 §4），
    遇到 Footer / 损坏即停——掉电截断的段文件仍能读出全部完整块。
-2. 段内索引区缺失或与实际块区不一致 → 从实际块区重建，并原子重写 `.idx` 镜像。
+2. 段内索引区缺失或与实际块区不一致 → 从实际块区重建，并原子重写 `.idx` 镜像（格式 v2 段跳过该项）。
 3. 读 WAL（当日 JSONL），解析出**尚未落段**的点（按批次完成状态判断），按写入顺序重放
    进引擎（走正常写入路径，含去重与类型锁定）；遗留 WAL 注册为收养批次（§6.2）。两个运行时
    都按 64K 点分批重放，最后刷完剩余缓冲并完成收养批次后才开始监听；这样峰值启动内存有界，
@@ -302,6 +327,7 @@ codecId 已固定进格式，**不得复用或重排**：
 | cacheFdGroups | 32 | 4–256 | 段文件句柄按天分组缓存数 |
 | walEnabled | true | — | 关闭后写不可掉电恢复（仅限可重灌场景） |
 | fsyncPolicy | `'wal'` | `'wal' \| 'none'` | `'none'` 跳过组提交 fsync 与段 fsync |
+| formatVersion | 1 | `1 \| 2` | 新段写入格式版本（v2 见 §2.5） |
 | qualityStore | `'all'` | `'all' \| 'good-uncertain' \| 'good'` | 质量落盘阈值；库级 `quality.json` 优先 |
 | qualityOnReject | `'reject'` | `'reject' \| 'drop'` | 低于阈值：整批拒绝或丢弃并计入 `write.qualityDropped` |
 
@@ -340,3 +366,6 @@ i64 ∈ ±2^53；时间戳毫秒 epoch；质量位为整数 `0..255`（越界抛
 | 2026-12-19 | §1 文件命名新增 `{yyyyMMdd}.metrics`（派生日级指标清单侧车，仅非活跃日落盘、可重建），并注明 `.seg` / `.idx` / WAL 布局不变；契约见 `spec/format/day-metrics-v1.md` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 更新侧车规则：新 key / 文件缺失时写盘（含当天与活跃日），清单体只含稳定指标名；`.seg` / `.idx` / WAL 布局不变 | Tencent Hunyuan Hy |
 | 2026-12-19 | §1 目录树新增库级 `metrics.json`；新增 §1.1 定义 v2 格式（`metricInfo` 逐指标展示数据、指纹与校验、`GET`/`PUT` 端点），§9 补实现索引与契约指针 | Tencent Hunyuan Hy |
+| 2026-12-28 | §2.2 补充块标志位 bit3 可配置：`write.receivedTime: false` 时新块省略 16 B 接收时间窗，读侧兼容两种形式 | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1 目录树新增 `aliases.json`（读侧指标别名）与 `tag-index.json`（标签倒排索引派生缓存）；段与 WAL 布局不变 | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2.1 / §2.2 / §2.5 新增格式版本 2（`SSRTDB02`、无 `.idx`、字典索引区、稀疏质量段 bit4 与 `reserved` 长度、引擎默认省略接收时间窗），§1 / §4 / §7 注明 `.idx` 仅 v1 封口段写出，§8 常量表补 `formatVersion`；字节级契约见 `spec/format/segment-v2.md` | DeepSeek-V4.1-Flash |

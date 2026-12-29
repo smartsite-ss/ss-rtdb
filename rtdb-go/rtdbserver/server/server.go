@@ -206,6 +206,8 @@ func (s *Server) routeQuery(writer http.ResponseWriter, request *http.Request, a
 		s.require(writer, request, scopeQuery, s.handleQueryLast)
 	case "last-batch":
 		s.require(writer, request, scopeQuery, s.handleQueryLastBatch)
+	case "batch":
+		s.require(writer, request, scopeQuery, s.handleQueryBatch)
 	case "count":
 		s.require(writer, request, scopeQuery, s.handleQueryCount)
 	case "aggregate":

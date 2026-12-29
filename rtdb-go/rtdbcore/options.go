@@ -62,13 +62,23 @@ type Options struct {
 	// WALDisabled turns the write-ahead log off (only for scenarios where data can be reloaded).
 	// The zero value keeps the WAL enabled, matching the reference default.
 	WALDisabled bool
-	FsyncPolicy FsyncPolicy
+	// ReceivedTimeDisabled drops the per-block server receive-time window (16 bytes, flag bit3).
+	// The zero value keeps the window enabled for v1; format v2 omits it by default. ReceivedTime,
+	// when non-nil, overrides both defaults explicitly (the server config maps write.receivedTime here).
+	ReceivedTimeDisabled bool
+	ReceivedTime         *bool
+	// FormatVersion selects the written segment format: 1 (default) or 2 (opt-in, see
+	// spec/format/segment-v2.md). Existing segments of either version stay readable.
+	FormatVersion uint16
+	FsyncPolicy   FsyncPolicy
 	// MinFreeBytes is the disk low-watermark write guard in bytes: while the free space of the
 	// data-root filesystem stays below this threshold, WriteBatch fails with E_IO before touching
 	// the WAL. 0 disables the guard (default 0).
 	MinFreeBytes    int64
 	QualityStore    QualityStorePolicy
 	QualityOnReject QualityOnReject
+	// Rollup configures the scheduled rollup into a summary database (zero value = disabled).
+	Rollup RollupOptions
 }
 
 // Defaults mirrors ENGINE_DEFAULTS of the reference implementation (Detailed Design §6.2).
@@ -84,9 +94,11 @@ var Defaults = Options{
 	MaxPendingPoints:    2_000_000,
 	CacheBlocks:         256,
 	CacheFdGroups:       32,
+	FormatVersion:       1,
 	FsyncPolicy:         FsyncPolicyWAL,
 	QualityStore:        QualityStoreAll,
 	QualityOnReject:     QualityReject,
+	Rollup:              DefaultRollupOptions,
 }
 
 type clampRange struct {
@@ -173,6 +185,14 @@ func (o Options) Normalize() (Options, []ClampWarning, error) {
 	if options.QualityOnReject == "" {
 		options.QualityOnReject = Defaults.QualityOnReject
 	}
+	if options.FormatVersion == 0 {
+		options.FormatVersion = Defaults.FormatVersion
+	}
+	if options.FormatVersion != 1 && options.FormatVersion != 2 {
+		return o, nil, rtdberrors.New(rtdberrors.CodeInternal,
+			"options: unsupported formatVersion %d (supported: 1, 2)", options.FormatVersion)
+	}
+	options.Rollup = normalizeRollupOptions(options.Rollup)
 
 	warnings := make([]ClampWarning, 0, 2)
 	clamp := func(name string, value int64) int64 {
@@ -220,7 +240,20 @@ func (o Options) Normalize() (Options, []ClampWarning, error) {
 
 // String renders the effective options for a startup log line.
 func (o Options) String() string {
-	return fmt.Sprintf("dataDir=%s segmentMaxBytes=%d blockTargetPoints=%d blockMinPoints=%d flushIntervalMs=%d cacheBlocks=%d cacheFdGroups=%d retentionDays=%d walEnabled=%t fsync=%s minFreeBytes=%d quality.store=%s quality.onReject=%s",
+	return fmt.Sprintf("dataDir=%s segmentMaxBytes=%d blockTargetPoints=%d blockMinPoints=%d flushIntervalMs=%d cacheBlocks=%d cacheFdGroups=%d retentionDays=%d walEnabled=%t receivedTime=%t formatVersion=%d fsync=%s minFreeBytes=%d quality.store=%s quality.onReject=%s rollup=%t",
 		o.DataDir, o.SegmentMaxBytes, o.BlockTargetPoints, o.BlockMinPoints, o.FlushIntervalMs,
-		o.CacheBlocks, o.CacheFdGroups, o.RetentionDays, !o.WALDisabled, o.FsyncPolicy, o.MinFreeBytes, o.QualityStore, o.QualityOnReject)
+		o.CacheBlocks, o.CacheFdGroups, o.RetentionDays, !o.WALDisabled, o.receivedTimeEnabled(), o.FormatVersion,
+		o.FsyncPolicy, o.MinFreeBytes, o.QualityStore, o.QualityOnReject, o.Rollup.Enabled)
+}
+
+// receivedTimeEnabled resolves the effective receive-window setting: an explicit ReceivedTime wins;
+// otherwise v1 keeps the window and v2 omits it, unless ReceivedTimeDisabled turns it off.
+func (o Options) receivedTimeEnabled() bool {
+	if o.ReceivedTimeDisabled {
+		return false
+	}
+	if o.ReceivedTime != nil {
+		return *o.ReceivedTime
+	}
+	return o.FormatVersion != 2
 }

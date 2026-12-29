@@ -126,6 +126,38 @@ const windows = await client.queryAggregate('plant_a', 'station01.powerMeter.kwh
 for (const w of windows) console.log(w.start, w.end, w.value, w.count);
 ```
 
+Batch queries and atomic multi-field snapshots:
+
+```ts
+// Multi-metric batch query: selected by metadata tags and/or explicit names, optionally grouped by a tag
+const batch = await client.queryBatch('plant_a', {
+  op: 'range',
+  tagFilter: { site: 'A' },
+  groupBy: 'site',
+  start: startMs,
+  end: endMs,
+});
+for (const group of batch.groups) {
+  for (const result of group.results) {
+    console.log(group.tags.site, result.metricName, result.series?.points.length);
+  }
+}
+console.log('missing metrics:', batch.missing);
+
+// Atomic multi-field snapshot: one timestamp, many metrics, one request (all-or-nothing)
+const { accepted } = await client.writeSnapshot('plant_a', Date.now(), {
+  'station01.powerMeter.kwh': 1024.5,
+  'station01.temperature': 21.5,
+  'station01.valve.open': true,
+});
+```
+
+`queryBatch` supports `op: 'range' | 'last' | 'count' | 'aggregate' | 'at'` and returns
+`{ op, groups: [{ tags, results }], missing }`; each result carries `metricName` plus `series`,
+`point`, `count`, `windows` or `points` matching `op` (see [04 — HTTP API](./04-http-api.md) §4.2.2).
+`writeSnapshot` sends all fields at the same timestamp in a single write batch, so the request is
+accepted or rejected as a whole.
+
 ### 1.5 Status and metadata
 
 ```ts
@@ -268,6 +300,32 @@ status = client.status()        # dict of GET /api/v1/status
 Note the signature of `query_aggregate`: the operator is the **positional** `aggregate_type`
 parameter (not `type`, which is a Python builtin), and the window width is `window_ms`.
 
+Batch queries and atomic multi-field snapshots:
+
+```python
+batch = client.query_batch("plant_a", {
+    "op": "range",
+    "tagFilter": {"site": "A"},
+    "groupBy": "site",
+    "start": start_ms,
+    "end": end_ms,
+})
+for group in batch["groups"]:
+    for result in group["results"]:
+        print(group["tags"].get("site"), result["metricName"], len(result["series"].points))
+
+# Atomic multi-field snapshot (one timestamp per request)
+client.write_snapshot("plant_a", 1760688000000, {
+    "station01.powerMeter.kwh": 1024.5,
+    "station01.temperature": 21.5,
+    "station01.valve.open": True,
+})
+```
+
+`query_batch` returns `{"op", "groups": [{"tags", "results"}], "missing"}` with each result decoded
+into the same dataclasses as the single-metric methods; see [04 — HTTP API](./04-http-api.md) §4.2.2.
+The Go SDK (`demo/client-go`) exposes the same capabilities as `QueryBatch` / `WriteSnapshot`.
+
 ### 2.5 Errors
 
 ```python
@@ -322,3 +380,4 @@ Same retry policy as the Node SDK: only `429` and transport failures are retried
 | 2026-12-05 | Repository restructured for the dual-runtime layout: the Node workspace moved from `src/` to `rtdb-node/` and the Web console was extracted from `packages/admin` to the standalone `rtdb-web/` project (own `package.json`, lockfile and build); the workspace-source import example is now relative to `rtdb-node/` | DeepSeek-V4.1-Flash |
 | 2026-12-05 | Cross-runtime demo assets moved out of `rtdb-node/packages/demo`: the Node SDK stays at `rtdb-node/packages/client-node` while the Python SDK moved to the repository-level `demo/client-python`; the SDK directory table, source-import example and `pip install` paths were updated | DeepSeek-V4.1-Flash |
 | 2026-12-17 | §1.4 `queryAt` example includes the returned point's `quality` field; §1.5 lists the `StatusReport.write` fields and adds `backfilled` (the Python `status()` dict carries it too) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1.4 / §2.4 document `queryBatch` + `writeSnapshot` (Node) and `query_batch` + `write_snapshot` (Python) plus the matching Go SDK `QueryBatch` / `WriteSnapshot` over `POST /api/v1/query/batch` | DeepSeek-V4.1-Flash |

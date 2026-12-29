@@ -126,6 +126,51 @@ export interface WriteBatchResult {
   accepted: number;
 }
 
+/** Query primitive selector of `queryBatch` */
+export type BatchQueryOp = 'range' | 'last' | 'count' | 'aggregate' | 'at';
+
+/** `queryBatch` request (mirrors the `POST /api/v1/query/batch` body without `db`) */
+export interface BatchQueryRequest {
+  op: BatchQueryOp;
+  metricNames?: readonly string[];
+  tagFilter?: Record<string, string>;
+  groupBy?: string;
+  start?: number;
+  end?: number;
+  limit?: number;
+  order?: 'asc' | 'desc';
+  exact?: boolean;
+  before?: number;
+  type?: AggregateType;
+  windowMs?: number;
+  timestamps?: readonly number[];
+  mode?: 'step' | 'linear';
+}
+
+/** One metric result inside a `queryBatch` group (only the field matching `op` is set) */
+export interface BatchQueryMetricResult {
+  metricName: string;
+  series?: ClientSeries;
+  point?: ClientPoint | null;
+  count?: number;
+  windows?: AggregateWindowResult[];
+  points?: ClientAtPoint[];
+}
+
+/** One `queryBatch` group; `tags` is empty when `groupBy` was not requested */
+export interface BatchQueryGroup {
+  tags: Record<string, string>;
+  results: BatchQueryMetricResult[];
+}
+
+/** `queryBatch` response */
+export interface BatchQueryResponse {
+  op: BatchQueryOp;
+  groups: BatchQueryGroup[];
+  /** Explicit metric names that do not exist on this database */
+  missing: string[];
+}
+
 /** Day-granular selection for `backup` (`yyyy-MM-dd` or `yyyyMMdd`, inclusive, server local time) */
 export interface BackupRangeOptions {
   startDay?: string | number;
@@ -332,6 +377,31 @@ export class RtdbClient {
     return { accepted };
   }
 
+  /**
+   * Write one snapshot: many metrics sharing a single timestamp in one request. The batch is accepted
+   * or rejected as a whole (no partial success), keeping the fields aligned in time.
+   */
+  async writeSnapshot(
+    database: string,
+    timestamp: number,
+    fields: Readonly<Record<string, ClientWritePoint['value']>>,
+  ): Promise<WriteBatchResult> {
+    if (!Number.isInteger(timestamp)) {
+      throw new RtdbClientError(
+        CLIENT_ERROR_CODE.InvalidArgument,
+        `writeSnapshot.timestamp must be an integer ms epoch: ${String(timestamp)}`,
+      );
+    }
+    const metricNames = Object.keys(fields);
+    if (metricNames.length === 0) {
+      throw new RtdbClientError(CLIENT_ERROR_CODE.InvalidArgument, 'writeSnapshot.fields must contain at least one metric');
+    }
+    return this.writeBatch(
+      database,
+      metricNames.map((metricName) => ({ metricName, timestamp, value: fields[metricName] })),
+    );
+  }
+
   /* ---------- Query ---------- */
 
   async queryRange(database: string, metricName: string, options: RangeQueryOptions): Promise<ClientSeries> {
@@ -401,6 +471,80 @@ export class RtdbClient {
       );
     }
     return latest;
+  }
+
+  /**
+   * Batch query (`POST /api/v1/query/batch`): run one primitive over many metrics selected by
+   * `metricNames` and/or metadata `tagFilter`, optionally grouped by a metadata tag (`groupBy`).
+   * Unknown metrics are listed in `missing` instead of failing the whole request.
+   */
+  async queryBatch(database: string, request: BatchQueryRequest): Promise<BatchQueryResponse> {
+    const requestBody: Record<string, unknown> = {
+      ...request,
+      db: requireDatabaseName(database),
+    };
+    if (request.metricNames !== undefined) {
+      requestBody.metricNames = request.metricNames.map((metricName) => requireMetricName(metricName));
+    }
+    const body = await this.request('POST', '/api/v1/query/batch', requestBody);
+    const record = requireObject(body, 'query/batch response body');
+    const op = record.op;
+    if (op !== 'range' && op !== 'last' && op !== 'count' && op !== 'aggregate' && op !== 'at') {
+      throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, `query/batch response op is invalid: ${String(op)}`);
+    }
+    if (!Array.isArray(record.groups)) {
+      throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/batch response body.groups must be an array');
+    }
+    const groups: BatchQueryGroup[] = record.groups.map((rawGroup): BatchQueryGroup => {
+      const group = requireObject(rawGroup, 'query/batch group');
+      const tags: Record<string, string> = {};
+      const tagsRaw = group.tags;
+      if (tagsRaw !== undefined && tagsRaw !== null) {
+        if (typeof tagsRaw !== 'object' || Array.isArray(tagsRaw)) {
+          throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/batch group.tags must be an object');
+        }
+        for (const [key, value] of Object.entries(tagsRaw as Record<string, unknown>)) {
+          if (typeof value !== 'string') {
+            throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/batch group tag values must be strings');
+          }
+          tags[key] = value;
+        }
+      }
+      if (!Array.isArray(group.results)) {
+        throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/batch group.results must be an array');
+      }
+      const results = group.results.map((rawResult): BatchQueryMetricResult => {
+        const item = requireObject(rawResult, 'query/batch result');
+        if (typeof item.metricName !== 'string') {
+          throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/batch result.metricName must be a string');
+        }
+        const result: BatchQueryMetricResult = { metricName: item.metricName };
+        if (op === 'range') {
+          result.series = decodeSeries(requireObject(item.series, 'query/batch result.series') as unknown as JsonSeries);
+        } else if (op === 'last') {
+          result.point =
+            item.point === null || item.point === undefined
+              ? null
+              : decodePoint(requireJsonPoint(item.point, 'query/batch result.point'));
+        } else if (op === 'count') {
+          result.count = readIntegerField(item, 'count');
+        } else if (op === 'aggregate') {
+          if (!Array.isArray(item.windows)) {
+            throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/batch result.windows must be an array');
+          }
+          result.windows = decodeAggregateWindows(item.windows.map((value) => requireJsonWindow(value)));
+        } else {
+          if (!Array.isArray(item.points)) {
+            throw new RtdbClientError(CLIENT_ERROR_CODE.Transport, 'query/batch result.points must be an array');
+          }
+          result.points = decodeAtPoints(item.points.map((value) => requireJsonAtPoint(value)));
+        }
+        return result;
+      });
+      return { tags, results };
+    });
+    const missing = Array.isArray(record.missing) ? record.missing.map((value) => String(value)) : [];
+    return { op, groups, missing };
   }
 
   async queryCount(database: string, metricName: string, options: CountQueryOptions): Promise<number> {

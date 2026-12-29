@@ -168,6 +168,23 @@ const stats = await rtdb.stats();            // 运行时指标（见 §7）
 rebuiltDays, metricCount }`；日期非法或 `startDay > endDay` 抛 `E_INVALID_RANGE`。契约见
 `spec/format/database-metrics-v1.md` §6.3。
 
+读侧指标别名与标签选择：
+
+```ts
+rtdb.resolveMetricAlias('plant_a', 'old.metric');            // Go: Engine.ResolveMetricAlias(database, metric)
+await rtdb.listMetricNamesByTags('plant_a', [['site', 'A']]); // Go: Engine.ListMetricNamesByTags(ctx, database, [][2]string)
+```
+
+`resolveMetricAlias` 按 `{database}/aliases.json` 传递解析（最多 16 跳；未知名称、环与超长链返回请求名）。
+别名对 `resolveMetricAlias` 与读原语（`queryRange`、`queryLast`、`queryLastMany`、`queryCount`、
+`queryAggregate`、`queryAt`、`hasMetric`）生效；`listMetricNamesByTags` 返回同时命中全部标签对的规范指标名，
+使用派生缓存 `tag-index.json`（缺失或过期时重建）。离线维护函数从包入口导出：Node 为
+`compactDatabase(dataDir, database, { expire, dateNumber?, defaultRetentionDays?, nowMs? })` 及
+`readMetricAliases` / `writeMetricAliases` / `validateMetricAliasesRecord` / `hasMetricAliasCycle` /
+`encodeMetricAliasesFile` 与标签索引辅助函数；Go 为 `rtdbcore.CompactDatabase`、
+`rtdbcore.CompactionOptions`、`rtdbcore.CompactionSummary` 及 `rtdbcore/store` 中对应的别名/标签索引函数。
+格式契约见 `spec/format/files-v1.md` §4.1 与 §8.2–§8.4。
+
 ---
 
 ## 6. 错误
@@ -294,3 +311,4 @@ main()
 | 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` 改为今天与活动日也落盘；新 key 触发一次派生文件刷新，且只存稳定指标名 | Tencent Hunyuan Hy |
 | 2026-12-19 | §5 说明两级指标元数据在 `open()` 期间预加载（含 WAL 重放稳定指标名与仅有 WAL 的日期），`metricCount` 快速路径随之更新 | DeepSeek-V4.1-Flash |
 | 2026-12-24 | §1 / §2 / §3 补充 WAL 追加失败回滚（失败回滚全部已触及日期文件，回滚失败则实例拒绝后续写入）与 `minFreeBytes` 磁盘低水位写保护（默认 0 关闭，可用空间不足时整批 `E_IO` 且无任何状态变更） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §5 补充 `resolveMetricAlias` / `listMetricNamesByTags`、离线 `compactDatabase` 与别名/标签索引辅助导出（Node/Go）及格式指针 | DeepSeek-V4.1-Flash |

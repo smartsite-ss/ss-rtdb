@@ -18,6 +18,8 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 
 import { ERROR_CODE, RtdbError } from '../../core/src/errors.ts';
 import type { QualityOnReject, QualityStorePolicy } from '../../core/src/quality.ts';
+import { ROLLUP_AGGREGATES } from '../../core/src/rollup.ts';
+import type { RollupAggregate } from '../../core/src/rollup.ts';
 import type { EngineOptions } from '../../core/src/types.ts';
 import { isAuthMode } from './auth.ts';
 import type { AuthMode } from './auth.ts';
@@ -81,6 +83,17 @@ export interface MonitorConfig {
   diskCriticalPercent: number;
 }
 
+/** Scheduled rollup into a summary database (optimization plan §9.2.4) */
+export interface RollupConfig {
+  enabled: boolean;
+  targetDatabase: string;
+  sourceDatabases: string[];
+  windowMs: number;
+  intervalMs: number;
+  lookbackWindows: number;
+  aggregate: RollupAggregate;
+}
+
 /** InfluxDB compatibility: how tags/fields are folded into a metric name */
 export type InfluxTagFolding = 'metric' | 'ignore';
 export type InfluxFieldFolding = 'metric' | 'reject';
@@ -142,9 +155,14 @@ export interface ServerConfig {
   admin: AdminConfig;
   cors: CorsConfig;
   monitor: MonitorConfig;
+  rollup: RollupConfig;
   compat: CompatConfig;
   write: {
     walEnabled: boolean;
+    /** Persist the per-block receive-time window (16B); default true */
+    receivedTime: boolean;
+    /** Segment format version written for new segments: 1 (default) or 2 (opt-in, spec/format/segment-v2.md) */
+    formatVersion: 1 | 2;
     fsyncPolicy: 'wal' | 'none';
     blockTargetPoints: number;
     blockMinPoints: number;
@@ -212,6 +230,15 @@ export const SERVER_CONFIG_DEFAULTS: ServerConfig = {
   admin: { enabled: true, staticDir: '', exposePaths: false },
   cors: { allowedOrigins: [] },
   monitor: { diskPath: '', diskWarnPercent: 70, diskCriticalPercent: 80 },
+  rollup: {
+    enabled: false,
+    targetDatabase: 'rollup',
+    sourceDatabases: [],
+    windowMs: 60_000,
+    intervalMs: 60_000,
+    lookbackWindows: 3,
+    aggregate: 'avg',
+  },
   compat: {
     influx: {
       enabled: true,
@@ -230,6 +257,8 @@ export const SERVER_CONFIG_DEFAULTS: ServerConfig = {
   },
   write: {
     walEnabled: true,
+    receivedTime: true,
+    formatVersion: 1,
     fsyncPolicy: 'wal',
     blockTargetPoints: 16_384,
     blockMinPoints: 1_024,
@@ -308,6 +337,8 @@ function applyEnvironment(raw: JsonObject, env: NodeJS.ProcessEnv): void {
   setNumberAt(raw, ['retentionDays'], env.RTDB_RETENTION_DAYS);
   setStringAt(raw, ['quality', 'store'], env.RTDB_QUALITY_STORE);
   setStringAt(raw, ['quality', 'onReject'], env.RTDB_QUALITY_ON_REJECT);
+  setBooleanAt(raw, ['write', 'receivedTime'], env.RTDB_WRITE_RECEIVED_TIME);
+  setNumberAt(raw, ['write', 'formatVersion'], env.RTDB_WRITE_FORMAT_VERSION);
   setBooleanAt(raw, ['auth', 'enabled'], env.RTDB_AUTH_ENABLED);
   setStringAt(raw, ['auth', 'token'], env.RTDB_TOKEN);
   setStringAt(raw, ['auth', 'username'], env.RTDB_AUTH_USERNAME);
@@ -319,6 +350,13 @@ function applyEnvironment(raw: JsonObject, env: NodeJS.ProcessEnv): void {
   setBooleanAt(raw, ['admin', 'enabled'], env.RTDB_ADMIN_ENABLED);
   setBooleanAt(raw, ['admin', 'exposePaths'], env.RTDB_ADMIN_EXPOSE_PATHS);
   setStringListAt(raw, ['cors', 'allowedOrigins'], env.RTDB_CORS_ALLOWED_ORIGINS);
+  setBooleanAt(raw, ['rollup', 'enabled'], env.RTDB_ROLLUP_ENABLED);
+  setStringAt(raw, ['rollup', 'targetDatabase'], env.RTDB_ROLLUP_TARGET_DATABASE);
+  setStringListAt(raw, ['rollup', 'sourceDatabases'], env.RTDB_ROLLUP_SOURCE_DATABASES);
+  setNumberAt(raw, ['rollup', 'windowMs'], env.RTDB_ROLLUP_WINDOW_MS);
+  setNumberAt(raw, ['rollup', 'intervalMs'], env.RTDB_ROLLUP_INTERVAL_MS);
+  setNumberAt(raw, ['rollup', 'lookbackWindows'], env.RTDB_ROLLUP_LOOKBACK_WINDOWS);
+  setStringAt(raw, ['rollup', 'aggregate'], env.RTDB_ROLLUP_AGGREGATE);
   setBooleanAt(raw, ['compat', 'influx', 'enabled'], env.RTDB_COMPAT_INFLUX_ENABLED);
   setStringAt(raw, ['compat', 'influx', 'metricPrefix'], env.RTDB_COMPAT_INFLUX_METRIC_PREFIX);
   setStringAt(raw, ['compat', 'influx', 'tagFolding'], env.RTDB_COMPAT_INFLUX_TAG_FOLDING);
@@ -344,6 +382,7 @@ function normalizeServerConfig(raw: JsonObject): ServerConfig {
   const admin = readObject(raw, 'admin');
   const cors = readObject(raw, 'cors');
   const monitor = readObject(raw, 'monitor');
+  const rollup = readObject(raw, 'rollup');
   const compat = readObject(raw, 'compat');
   const influxCompat = readObject(compat, 'influx');
   const write = readObject(raw, 'write');
@@ -395,6 +434,15 @@ function normalizeServerConfig(raw: JsonObject): ServerConfig {
       diskWarnPercent: clampPercent(monitor.diskWarnPercent, defaults.monitor.diskWarnPercent),
       diskCriticalPercent: clampPercent(monitor.diskCriticalPercent, defaults.monitor.diskCriticalPercent),
     },
+    rollup: {
+      enabled: asBoolean(rollup.enabled, defaults.rollup.enabled),
+      targetDatabase: asString(rollup.targetDatabase, defaults.rollup.targetDatabase),
+      sourceDatabases: asStringList(rollup.sourceDatabases, defaults.rollup.sourceDatabases),
+      windowMs: clampIntegerInRange(rollup.windowMs, 1_000, 86_400_000, defaults.rollup.windowMs),
+      intervalMs: clampIntegerInRange(rollup.intervalMs, 1_000, 3_600_000, defaults.rollup.intervalMs),
+      lookbackWindows: clampIntegerInRange(rollup.lookbackWindows, 1, 1_440, defaults.rollup.lookbackWindows),
+      aggregate: isRollupAggregate(rollup.aggregate) ? rollup.aggregate : defaults.rollup.aggregate,
+    },
     compat: {
       influx: {
         enabled: asBoolean(influxCompat.enabled, defaults.compat.influx.enabled),
@@ -419,6 +467,8 @@ function normalizeServerConfig(raw: JsonObject): ServerConfig {
     },
     write: {
       walEnabled: asBoolean(write.walEnabled, defaults.write.walEnabled),
+      receivedTime: asBoolean(write.receivedTime, defaults.write.receivedTime),
+      formatVersion: write.formatVersion === 2 ? 2 : 1,
       fsyncPolicy: write.fsyncPolicy === 'none' ? 'none' : defaults.write.fsyncPolicy,
       blockTargetPoints: asInteger(write.blockTargetPoints, defaults.write.blockTargetPoints),
       blockMinPoints: asInteger(write.blockMinPoints, defaults.write.blockMinPoints),
@@ -519,8 +569,11 @@ export function toEngineOptions(config: ServerConfig): EngineOptions {
     cacheBlocks: config.cache.blocks,
     cacheFdGroups: config.cache.fdGroups,
     walEnabled: config.write.walEnabled,
+    receivedTime: config.write.receivedTime,
+    formatVersion: config.write.formatVersion,
     fsyncPolicy: config.write.fsyncPolicy,
     minFreeBytes: config.write.minFreeBytes,
+    rollup: config.rollup,
   };
 }
 
@@ -603,6 +656,16 @@ function asInteger(value: unknown, fallback: number): number {
 function clampPercent(value: unknown, fallback: number): number {
   const clamped = Math.min(100, Math.max(1, asInteger(value, fallback)));
   return Number.isFinite(clamped) ? clamped : fallback;
+}
+
+/** Integer clamped to [min, max] (rollup window / interval / lookback; out-of-range saturates) */
+function clampIntegerInRange(value: unknown, min: number, max: number, fallback: number): number {
+  const parsed = asInteger(value, fallback);
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function isRollupAggregate(value: unknown): value is RollupAggregate {
+  return typeof value === 'string' && (ROLLUP_AGGREGATES as readonly string[]).includes(value);
 }
 
 function asBoolean(value: unknown, fallback: boolean): boolean {

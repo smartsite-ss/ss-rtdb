@@ -41,6 +41,7 @@ import {
   SEGMENT_HEADER_SIZE,
   blockDataCrc32Full,
   collectIndexMetricNames,
+  decodeBlockQualitySection,
   footerCrc32,
   nextDayTimestampFromDateNumber,
   parseIndexRegion,
@@ -89,6 +90,8 @@ export interface SegmentFileDescriptor {
   blockRegionEnd: number;
   /** Whether sealed (Footer CRC check passed) */
   sealed: boolean;
+  /** Segment format version from the file header (1 or 2) */
+  formatVersion: number;
 }
 
 /** Block location result (index entry + owning segment) */
@@ -153,6 +156,8 @@ interface CachedSegmentIndex {
   scannedEnd: number;
   /** Whether the entries came from the `.idx` mirror (sealed segment: never re-read or re-scanned) */
   fromMirror: boolean;
+  /** Segment format version of the file */
+  formatVersion: number;
 }
 
 export class SegmentReader {
@@ -177,6 +182,14 @@ export class SegmentReader {
   private readonly indexCache = new Map<string, CachedSegmentIndex>();
   /** Total entries currently held by `indexCache` (eviction budget) */
   private cachedIndexEntryCount = 0;
+  /**
+   * Sealed-layout detection cache for format v2 segments (which carry no `.idx` mirror): keyed by
+   * `segmentFilePath|bytes`, storing the block region end and whether a valid Footer ends there.
+   */
+  private readonly layoutCache = new Map<
+    string,
+    { sealed: boolean; blockRegionEnd: number; formatVersion: number }
+  >();
 
   constructor(options: SegmentReaderOptions) {
     this.store = options.store;
@@ -250,6 +263,7 @@ export class SegmentReader {
         bytes: descriptor.bytes,
         scannedEnd: descriptor.blockRegionEnd,
         fromMirror: true,
+        formatVersion: descriptor.formatVersion,
       });
       return fromIndexFile;
     }
@@ -259,6 +273,7 @@ export class SegmentReader {
       bytes: descriptor.bytes,
       scannedEnd: scanned.regionEnd,
       fromMirror: false,
+      formatVersion: descriptor.formatVersion,
     });
     return scanned.entries;
   }
@@ -321,7 +336,7 @@ export class SegmentReader {
     const names = new Set<string>();
     if (bytes >= SEGMENT_HEADER_SIZE) {
       try {
-        requireSegmentHeader(this.store, segmentFilePath);
+        const segmentHeader = requireSegmentHeader(this.store, segmentFilePath);
         let blockRegionEnd = bytes;
         let fromMirror = false;
         const indexBytes = this.store.segmentFileBytes(indexFilePath);
@@ -332,7 +347,9 @@ export class SegmentReader {
             const mirrorBytes = readFileBytesIfExists(indexFilePath);
             if (mirrorBytes !== null && bytes - footerStart === SEGMENT_FOOTER_SIZE + mirrorBytes.length) {
               try {
-                for (const name of collectIndexMetricNames(mirrorBytes, 0, mirrorBytes.length)) names.add(name);
+                for (const name of collectIndexMetricNames(mirrorBytes, 0, mirrorBytes.length, segmentHeader.version)) {
+                  names.add(name);
+                }
                 fromMirror = true;
               } catch (error) {
                 if (!isRtdbError(error)) throw error;
@@ -350,6 +367,7 @@ export class SegmentReader {
             bytes,
             blockRegionEnd,
             sealed: false,
+            formatVersion: segmentHeader.version,
           };
           const scanned = this.scanBlockHeaders(descriptor, SEGMENT_HEADER_SIZE);
           for (const header of scanned.headers) names.add(header.metricName);
@@ -641,7 +659,7 @@ export class SegmentReader {
         indexMirrorRebuildNeeded: false,
       };
     }
-    requireSegmentHeader(this.store, segmentFilePath);
+    const segmentHeader = requireSegmentHeader(this.store, segmentFilePath);
 
     // Scan blocks with "file end" as the block region upper bound, letting the endpoint be fully determined by the block structure (without reverse-engineering via `.idx`)
     const rawDescriptor: SegmentFileDescriptor = {
@@ -653,6 +671,7 @@ export class SegmentReader {
       bytes: fileBytes,
       blockRegionEnd: fileBytes,
       sealed: false,
+      formatVersion: segmentHeader.version,
     };
     const scanned = this.scanBlockHeaders(rawDescriptor);
     let headers = scanned.headers;
@@ -688,7 +707,9 @@ export class SegmentReader {
       blockRegionEnd,
       entries,
       truncatedBytes: sealed ? 0 : fileBytes - blockRegionEnd,
-      indexMirrorRebuildNeeded: sealed && !this.indexMirrorMatches(rawDescriptor, entries, blockRegionEnd),
+      // Format v2 seals without the `.idx` mirror by design; only v1 sealed segments require the mirror.
+      indexMirrorRebuildNeeded:
+        sealed && segmentHeader.version === 1 && !this.indexMirrorMatches(rawDescriptor, entries, blockRegionEnd),
     };
   }
 
@@ -714,6 +735,7 @@ export class SegmentReader {
     this.indexCache.clear();
     this.cachedIndexEntryCount = 0;
     this.metricNamesBySegment.clear();
+    this.layoutCache.clear();
   }
 
   /**
@@ -739,6 +761,9 @@ export class SegmentReader {
     }
     for (const cacheKey of [...this.metricNamesBySegment.keys()]) {
       if (cacheKey.startsWith(prefix)) this.metricNamesBySegment.delete(cacheKey);
+    }
+    for (const cacheKey of [...this.layoutCache.keys()]) {
+      if (cacheKey.startsWith(prefix)) this.layoutCache.delete(cacheKey);
     }
     return evicted;
   }
@@ -768,9 +793,11 @@ export class SegmentReader {
         bytes,
         blockRegionEnd: bytes,
         sealed: false,
+        formatVersion: 1,
       };
     }
-    requireSegmentHeader(this.store, segmentFilePath);
+    const header = requireSegmentHeader(this.store, segmentFilePath);
+    const formatVersion = header.version;
 
     // Sealed segment: the `.idx` length is the in-segment index region length -> Footer start = file end - index region - 16, allowing precise location and CRC verification.
     // Only the mirror *length* is needed here, so stat it: reading the whole `.idx` (megabytes per segment) just to
@@ -788,8 +815,66 @@ export class SegmentReader {
           bytes,
           blockRegionEnd: footerStart,
           sealed: true,
+          formatVersion,
         };
       }
+    }
+
+    // Format v2 seals without a `.idx` mirror; locate the Footer by a block scan once and cache the
+    // layout for the file length (a v2 segment is immutable once sealed, and an active segment is
+    // described as unsealed while it grows).
+    if (formatVersion === 2) {
+      const cacheKey = `${segmentFilePath}|${bytes}`;
+      const cached = this.layoutCache.get(cacheKey);
+      if (cached !== undefined) {
+        this.layoutCache.delete(cacheKey);
+        this.layoutCache.set(cacheKey, cached);
+        return {
+          database,
+          dateNumber,
+          sequence,
+          segmentFilePath,
+          indexFilePath,
+          bytes,
+          blockRegionEnd: cached.blockRegionEnd,
+          sealed: cached.sealed,
+          formatVersion: cached.formatVersion,
+        };
+      }
+      const rawDescriptor: SegmentFileDescriptor = {
+        database,
+        dateNumber,
+        sequence,
+        segmentFilePath,
+        indexFilePath,
+        bytes,
+        blockRegionEnd: bytes,
+        sealed: false,
+        formatVersion,
+      };
+      const scanned = this.scanBlockHeaders(rawDescriptor, SEGMENT_HEADER_SIZE);
+      const sealed = this.footerMatches(segmentFilePath, scanned.regionEnd);
+      const layout = {
+        sealed,
+        blockRegionEnd: sealed ? scanned.regionEnd : bytes,
+        formatVersion,
+      };
+      this.layoutCache.set(cacheKey, layout);
+      if (this.layoutCache.size > 4096) {
+        const oldest = this.layoutCache.keys().next();
+        if (!oldest.done) this.layoutCache.delete(oldest.value);
+      }
+      return {
+        database,
+        dateNumber,
+        sequence,
+        segmentFilePath,
+        indexFilePath,
+        bytes,
+        blockRegionEnd: layout.blockRegionEnd,
+        sealed: layout.sealed,
+        formatVersion,
+      };
     }
 
     // Active segment (no Footer yet) or untrusted `.idx`: the block region extends to the file end, and the block region end is detected by block scanning
@@ -802,6 +887,7 @@ export class SegmentReader {
       bytes,
       blockRegionEnd: bytes,
       sealed: false,
+      formatVersion,
     };
   }
 
@@ -829,7 +915,7 @@ export class SegmentReader {
     if (indexBytes === null) return null;
     if (descriptor.bytes - descriptor.blockRegionEnd !== SEGMENT_FOOTER_SIZE + indexBytes.length) return null;
     try {
-      return parseIndexRegion(indexBytes, 0, indexBytes.length);
+      return parseIndexRegion(indexBytes, 0, indexBytes.length, descriptor.formatVersion);
     } catch (error) {
       if (isRtdbError(error)) return null;
       throw error;
@@ -905,6 +991,7 @@ export class SegmentReader {
       bytes,
       blockRegionEnd: bytes,
       sealed: false,
+      formatVersion: cached.formatVersion,
     };
     const scanned = this.scanIndexEntries(descriptor, cached.scannedEnd);
     for (const entry of scanned.entries) cached.entries.push(entry);
@@ -922,7 +1009,7 @@ export class SegmentReader {
       const hasQuality = (header.flags & BLOCK_FLAG.qualityPresent) !== 0;
       const hasReceived = (header.flags & BLOCK_FLAG.receivedTime) !== 0;
       const dataEnd = hasReceived ? header.totalLength - 16 : header.totalLength;
-      const qualityStart = hasQuality ? dataEnd - header.pointCount : dataEnd;
+      const qualityStart = hasQuality ? dataEnd - header.qualityRawLength : dataEnd;
       const qualityEncoded = hasQuality ? blockBytes.subarray(qualityStart, dataEnd) : null;
       const dataOffset = qualityStart - header.timestampRawLength - header.valueRawLength;
       const timestampEncoded = blockBytes.subarray(dataOffset, dataOffset + header.timestampRawLength);
@@ -953,7 +1040,7 @@ export class SegmentReader {
 
     let mirrorEntries: SegmentBlockIndexEntry[];
     try {
-      mirrorEntries = parseIndexRegion(indexBytes, 0, indexBytes.length);
+      mirrorEntries = parseIndexRegion(indexBytes, 0, indexBytes.length, descriptor.formatVersion);
     } catch (error) {
       if (isRtdbError(error)) return false;
       throw error;
@@ -1008,11 +1095,16 @@ export class SegmentReader {
       const timestampRawLength = headerView.getUint32(fieldsOffset + 7, true);
       const valueRawLength = headerView.getUint32(fieldsOffset + 11, true);
       const flags = headerView.getUint16(fieldsOffset + 31, true);
+      const reserved = headerView.getUint16(fieldsOffset + 33, true);
+      let qualityLength = 0;
+      if ((flags & BLOCK_FLAG.qualityPresent) !== 0) {
+        qualityLength = (flags & BLOCK_FLAG.qualitySparse) !== 0 ? reserved : pointCount;
+      }
       const totalLength =
         headerLength +
         timestampRawLength +
         valueRawLength +
-        ((flags & BLOCK_FLAG.qualityPresent) !== 0 ? pointCount : 0) +
+        qualityLength +
         ((flags & BLOCK_FLAG.receivedTime) !== 0 ? 16 : 0);
       if (offset + totalLength > descriptor.blockRegionEnd) break;
 
@@ -1058,7 +1150,7 @@ export class SegmentReader {
     const hasQuality = (header.flags & BLOCK_FLAG.qualityPresent) !== 0;
     const hasReceived = (header.flags & BLOCK_FLAG.receivedTime) !== 0;
     const dataEnd = hasReceived ? header.totalLength - 16 : header.totalLength;
-    const qualityStart = hasQuality ? dataEnd - header.pointCount : dataEnd;
+    const qualityStart = hasQuality ? dataEnd - header.qualityRawLength : dataEnd;
     const qualityEncoded = hasQuality ? blockBytes.subarray(qualityStart, dataEnd) : null;
     const dataOffset = qualityStart - header.timestampRawLength - header.valueRawLength;
     const timestampEncoded = blockBytes.subarray(dataOffset, dataOffset + header.timestampRawLength);
@@ -1078,6 +1170,15 @@ export class SegmentReader {
     const decoded = decodeValues(header.valueType, header.valueCodecId, valueEncoded, header.pointCount);
     const values = toPointValues(header.valueType, decoded, header.pointCount);
 
+    const qualities =
+      qualityEncoded === null
+        ? null
+        : decodeBlockQualitySection(
+            qualityEncoded,
+            header.pointCount,
+            (header.flags & BLOCK_FLAG.qualitySparse) !== 0,
+          );
+
     const block: DecodedBlock = {
       metricName: header.metricName,
       valueType: header.valueType,
@@ -1085,8 +1186,8 @@ export class SegmentReader {
       values,
       receivedMin: header.receivedMin,
       receivedMax: header.receivedMax,
-      // Copy out of the block buffer so the cache entry does not pin the whole segment slice.
-      qualities: qualityEncoded === null ? null : new Uint8Array(qualityEncoded),
+      // Qualities are decoded into a fresh array so the cache entry does not pin the encoded bytes.
+      qualities,
     };
     this.blockCache.set(cacheKey, block);
     this.evictBlockCache();

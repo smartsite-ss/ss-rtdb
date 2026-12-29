@@ -39,9 +39,12 @@ import {
 } from '../packages/core/src/database-metrics.ts';
 import {
   BLOCK_FLAG,
+  FORMAT_VERSION_V2,
   SEGMENT_HEADER_FLAG,
+  SEGMENT_MAGIC_V2,
   crc32,
   encodeBlockHeader,
+  encodeBlockQualitySection,
   encodeIndexRegion,
   encodeSegmentFooter,
   encodeSegmentHeader,
@@ -276,17 +279,25 @@ interface BuiltBlock {
   valueCodecId: number;
 }
 
-function buildBlock(sample: BlockSample): BuiltBlock {
+function buildBlock(sample: BlockSample, formatVersion: number = 1): BuiltBlock {
   const count = sample.timestamps.length;
   const timestampPayload = encodeTimestamps(sample.timestamps, count);
   const encoded = encodeValues(sample.valueType, sample.values, count);
 
   let flags = 0;
+  let reserved = 0;
   let data = concatBytes(timestampPayload, encoded.payload);
   if (sample.quality !== undefined) {
     if (sample.quality.length !== count) throw new Error(`quality length mismatch for ${sample.metricName}`);
-    flags |= BLOCK_FLAG.qualityPresent;
-    data = concatBytes(data, Uint8Array.from(sample.quality));
+    const quality = encodeBlockQualitySection(sample.quality, formatVersion);
+    if (quality.bytes !== null) {
+      flags |= BLOCK_FLAG.qualityPresent;
+      if (quality.sparse) {
+        flags |= BLOCK_FLAG.qualitySparse;
+        reserved = quality.bytes.length;
+      }
+      data = concatBytes(data, quality.bytes);
+    }
   }
   if (sample.receivedWindow !== undefined) {
     flags |= BLOCK_FLAG.receivedTime;
@@ -308,6 +319,7 @@ function buildBlock(sample: BlockSample): BuiltBlock {
     timestampMin: sample.timestamps[0],
     timestampMax: sample.timestamps[count - 1],
     flags,
+    reserved,
     crc32: crc32(data),
   });
 
@@ -371,6 +383,7 @@ function buildSegmentFile(
   samples: readonly BlockSample[],
   dateNumber = DATE_NUMBER,
   createdAt = CREATED_AT,
+  formatVersion: number = 1,
 ): {
   fileBytes: Uint8Array;
   indexBytes: Uint8Array;
@@ -380,14 +393,14 @@ function buildSegmentFile(
 } {
   const blocks: BuiltBlock[] = [];
   for (const sample of samples) {
-    blocks.push(buildBlock(sample));
+    blocks.push(buildBlock(sample, formatVersion));
   }
 
   const headerFlags = blocks.some((block) => block.valueCodecId === CODEC_ID.zlibWrap)
     ? SEGMENT_HEADER_FLAG.zlibBlock
     : 0;
   const headerBytes = encodeSegmentHeader({
-    version: 1,
+    version: formatVersion,
     flags: headerFlags,
     date: dateNumber,
     createdAt,
@@ -406,19 +419,26 @@ function buildSegmentFile(
   });
 
   const footerStart = 32 + blocks.reduce((total, block) => total + block.bytes.length, 0);
-  const indexBytes = encodeIndexRegion(entries);
+  const indexBytes = encodeIndexRegion(entries, formatVersion);
   const footerBytes = encodeSegmentFooter(headerBytes, footerStart + 16);
   const fileBytes = concatBytes(headerBytes, ...blocks.map((block) => block.bytes), footerBytes, indexBytes);
   return { fileBytes, indexBytes, entries, blocks, headerFlags };
 }
 
-function verifySegmentWithReader(fileBytes: Uint8Array, indexBytes: Uint8Array, samples: readonly BlockSample[]): void {
+function verifySegmentWithReader(
+  fileBytes: Uint8Array,
+  indexBytes: Uint8Array | null,
+  samples: readonly BlockSample[],
+): void {
   const root = mkdtempSync(join(tmpdir(), 'rtdb-fixture-'));
   try {
     const store = new SegmentStore({ dataDir: root });
     store.ensureDayDirectory(DATABASE, DATE_NUMBER);
     writeFileSync(store.segmentFilePath(DATABASE, DATE_NUMBER, 1), fileBytes);
-    writeFileSync(store.indexFilePathOfSegment(DATABASE, DATE_NUMBER, 1), indexBytes);
+    // Format v2 seals without a .idx mirror: only version 1 writes the mirror file.
+    if (indexBytes !== null) {
+      writeFileSync(store.indexFilePathOfSegment(DATABASE, DATE_NUMBER, 1), indexBytes);
+    }
 
     const reader = new SegmentReader({ store });
     const descriptors = reader.listSegments(DATABASE);
@@ -512,6 +532,95 @@ function writeSegmentFixture(): void {
       'A sealed segment: 32-byte header, five blocks, 16-byte footer, then the intra-segment index region.',
       'indexHex is byte-identical to the .idx mirror.',
       'Block 3 carries a quality array (flags bit2); block 1 carries a received-time window (flags bit3).',
+      'All timestamps belong to the same local day (2026-12-05).',
+    ],
+  });
+}
+
+/* ---------- Segment v2 sample ---------- */
+
+function writeSegmentV2Fixture(): void {
+  const sparseTimestamps: number[] = [];
+  const sparseValues: number[] = [];
+  const sparseQualities: number[] = [];
+  for (let index = 0; index < 40; index += 1) {
+    sparseTimestamps.push(CREATED_AT + index * 1_000);
+    sparseValues.push(index * 0.25);
+    sparseQualities.push(index === 3 ? 0x40 : index === 35 ? 0x51 : 0x00);
+  }
+  const samples: BlockSample[] = [
+    {
+      metricName: 'station01.powerMeter.kwh',
+      valueType: ValueType.Float64,
+      timestamps: sparseTimestamps,
+      values: Float64Array.from(sparseValues),
+      jsonValues: sparseValues,
+      quality: sparseQualities,
+    },
+    {
+      metricName: 'station01.mode',
+      valueType: ValueType.String,
+      timestamps: [CREATED_AT, CREATED_AT + 1_000, CREATED_AT + 2_000],
+      values: ['auto', 'manual', 'auto'],
+      jsonValues: ['auto', 'manual', 'auto'],
+    },
+    {
+      metricName: 'station01.counter',
+      valueType: ValueType.Int64,
+      timestamps: [CREATED_AT, CREATED_AT + 1_000, CREATED_AT + 2_000],
+      values: new BigInt64Array([12_345n, 12_346n, 12_347n]),
+      jsonValues: ['12345', '12346', '12347'],
+      // Three non-good flags over three points: sparse would be larger, so v2 keeps the dense array.
+      quality: [0x00, 0x40, 0x51],
+    },
+  ];
+  const built = buildSegmentFile(samples, DATE_NUMBER, CREATED_AT, FORMAT_VERSION_V2);
+  verifySegmentWithReader(built.fileBytes, null, samples);
+
+  writeJson('segment/v2.json', {
+    formatVersion: 2,
+    fileName: '20261205-001.seg',
+    database: DATABASE,
+    date: DATE_NUMBER,
+    header: {
+      magic: SEGMENT_MAGIC_V2,
+      version: 2,
+      flags: built.headerFlags,
+      createdAt: CREATED_AT,
+    },
+    fileBytes: built.fileBytes.length,
+    fileHex: toHex(built.fileBytes),
+    indexBytes: 0,
+    indexHex: '',
+    blocks: built.blocks.map((block, index) => {
+      const entry = built.entries[index];
+      return {
+        offset: entry.offset,
+        length: entry.length,
+        metricName: block.sample.metricName,
+        valueType: block.sample.valueType,
+        valueCodecId: block.valueCodecId,
+        pointCount: block.sample.timestamps.length,
+        timestampMin: entry.timestampMin,
+        timestampMax: entry.timestampMax,
+        quality: block.sample.quality ?? null,
+        receivedWindow: null,
+      };
+    }),
+    expectedPoints: samples.map((sample) => ({
+      metricName: sample.metricName,
+      valueType: sample.valueType,
+      points: sample.timestamps.map((timestamp, index) => ({
+        t: timestamp,
+        v: sample.jsonValues[index],
+        ...(sample.quality === undefined ? {} : { q: sample.quality[index] }),
+      })),
+    })),
+    notes: [
+      'A sealed format v2 segment (SSRTDB02): no `.idx` mirror, the dictionary index region follows the footer inside the segment.',
+      'Block 0 has 40 points with two non-good qualities -> sparse quality section (flag bit4, length in header reserved).',
+      'Block 2 has three non-good flags over three points -> sparse is larger, so the dense per-point array is kept.',
+      'v2 blocks omit the 16-byte receive-time window unless explicitly enabled.',
       'All timestamps belong to the same local day (2026-12-05).',
     ],
   });
@@ -951,6 +1060,7 @@ function writeDatabaseMetricsFixture(): void {
 function main(): void {
   writeCodecFixtures();
   writeSegmentFixture();
+  writeSegmentV2Fixture();
   writeWalFixture();
   writeFileFixtures();
   writeDayMetricsFixture();

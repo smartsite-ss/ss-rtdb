@@ -157,3 +157,73 @@ describe('server: 配置加载', () => {
     );
   });
 });
+
+describe('server: rollup 配置', () => {
+  it('默认值、环境变量覆盖与范围钳制', () => {
+    const bare = join(tempRoot, 'runtime-rollup');
+    mkdirSync(bare, { recursive: true });
+    const defaults = inWorkingDirectory(bare, () => loadServerConfig({ env: {} }));
+    assert.equal(defaults.rollup.enabled, false);
+    assert.equal(defaults.rollup.targetDatabase, 'rollup');
+    assert.deepEqual(defaults.rollup.sourceDatabases, []);
+    assert.equal(defaults.rollup.windowMs, 60_000);
+    assert.equal(defaults.rollup.intervalMs, 60_000);
+    assert.equal(defaults.rollup.lookbackWindows, 3);
+    assert.equal(defaults.rollup.aggregate, 'avg');
+
+    const envLoaded = inWorkingDirectory(bare, () =>
+      loadServerConfig({
+        env: {
+          RTDB_ROLLUP_ENABLED: 'true',
+          RTDB_ROLLUP_TARGET_DATABASE: 'summary',
+          RTDB_ROLLUP_SOURCE_DATABASES: 'alpha, beta',
+          RTDB_ROLLUP_WINDOW_MS: '100',
+          RTDB_ROLLUP_INTERVAL_MS: '999999999',
+          RTDB_ROLLUP_LOOKBACK_WINDOWS: '5000',
+          RTDB_ROLLUP_AGGREGATE: 'max',
+        },
+      }),
+    );
+    assert.equal(envLoaded.rollup.enabled, true);
+    assert.equal(envLoaded.rollup.targetDatabase, 'summary');
+    assert.deepEqual(envLoaded.rollup.sourceDatabases, ['alpha', 'beta']);
+    assert.equal(envLoaded.rollup.windowMs, 1_000);
+    assert.equal(envLoaded.rollup.intervalMs, 3_600_000);
+    assert.equal(envLoaded.rollup.lookbackWindows, 1_440);
+    assert.equal(envLoaded.rollup.aggregate, 'max');
+  });
+});
+
+describe('server: write.formatVersion 配置', () => {
+  it('defaults to 1, accepts 2 from config or env, and falls back to 1 for other values', () => {
+    const bare = join(tempRoot, 'runtime-format-version');
+    mkdirSync(bare, { recursive: true });
+    const defaults = inWorkingDirectory(bare, () => loadServerConfig({ env: {} }));
+    assert.equal(defaults.write.formatVersion, 1);
+    assert.equal(defaults.write.receivedTime, true);
+
+    const workspace = createWorkspace('runtime-format-version-file', {
+      write: { formatVersion: 2, receivedTime: false },
+    });
+    const fromFile = inWorkingDirectory(workspace, () => loadServerConfig({ env: {} }));
+    assert.equal(fromFile.write.formatVersion, 2);
+    assert.equal(fromFile.write.receivedTime, false);
+
+    const invalidFile = createWorkspace('runtime-format-version-invalid', {
+      write: { formatVersion: 3 },
+    });
+    const fallback = inWorkingDirectory(invalidFile, () => loadServerConfig({ env: {} }));
+    assert.equal(fallback.write.formatVersion, 1);
+
+    const fromEnv = inWorkingDirectory(bare, () =>
+      loadServerConfig({ env: { RTDB_WRITE_FORMAT_VERSION: '2', RTDB_WRITE_RECEIVED_TIME: 'false' } }),
+    );
+    assert.equal(fromEnv.write.formatVersion, 2);
+    assert.equal(fromEnv.write.receivedTime, false);
+
+    const invalidEnv = inWorkingDirectory(bare, () =>
+      loadServerConfig({ env: { RTDB_WRITE_FORMAT_VERSION: '9' } }),
+    );
+    assert.equal(invalidEnv.write.formatVersion, 1);
+  });
+});

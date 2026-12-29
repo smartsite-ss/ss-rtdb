@@ -415,3 +415,94 @@ func TestIsLoopbackHost(t *testing.T) {
 		}
 	}
 }
+
+func TestRollupDefaultsEnvAndClamp(t *testing.T) {
+	clearEnv(t)
+	config, _, err := Load("")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if config.RollupEnabled || config.RollupTargetDatabase != "rollup" || len(config.RollupSourceDatabases) != 0 ||
+		config.RollupWindowMs != 60_000 || config.RollupIntervalMs != 60_000 || config.RollupLookbackWindows != 3 ||
+		config.RollupAggregate != "avg" {
+		t.Fatalf("rollup defaults: %+v", config)
+	}
+	t.Setenv("RTDB_ROLLUP_ENABLED", "true")
+	t.Setenv("RTDB_ROLLUP_TARGET_DATABASE", "summary")
+	t.Setenv("RTDB_ROLLUP_SOURCE_DATABASES", "alpha, beta")
+	t.Setenv("RTDB_ROLLUP_WINDOW_MS", "100")
+	t.Setenv("RTDB_ROLLUP_INTERVAL_MS", "999999999")
+	t.Setenv("RTDB_ROLLUP_LOOKBACK_WINDOWS", "5000")
+	t.Setenv("RTDB_ROLLUP_AGGREGATE", "max")
+	loaded, _, err := Load("")
+	if err != nil {
+		t.Fatalf("Load() with env error = %v", err)
+	}
+	if !loaded.RollupEnabled || loaded.RollupTargetDatabase != "summary" ||
+		len(loaded.RollupSourceDatabases) != 2 || loaded.RollupSourceDatabases[0] != "alpha" ||
+		loaded.RollupSourceDatabases[1] != "beta" {
+		t.Fatalf("rollup env: %+v", loaded)
+	}
+	if loaded.RollupWindowMs != 1_000 || loaded.RollupIntervalMs != 3_600_000 ||
+		loaded.RollupLookbackWindows != 1_440 || loaded.RollupAggregate != "max" {
+		t.Fatalf("rollup clamps: %+v", loaded)
+	}
+}
+
+func TestWriteFormatVersionConfig(t *testing.T) {
+	clearEnv(t)
+	defaults, _, err := Load("")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if defaults.WriteFormatVersion != 1 || !defaults.WriteReceivedTime {
+		t.Fatalf("write defaults: formatVersion=%d receivedTime=%t",
+			defaults.WriteFormatVersion, defaults.WriteReceivedTime)
+	}
+
+	dir := t.TempDir()
+	writeConfig := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		return path
+	}
+
+	v2, _, err := Load(writeConfig("v2.json", `{"write":{"formatVersion":2,"receivedTime":false}}`))
+	if err != nil {
+		t.Fatalf("Load(v2) error = %v", err)
+	}
+	if v2.WriteFormatVersion != 2 || v2.WriteReceivedTime {
+		t.Fatalf("write file config: formatVersion=%d receivedTime=%t",
+			v2.WriteFormatVersion, v2.WriteReceivedTime)
+	}
+
+	invalid, _, err := Load(writeConfig("invalid.json", `{"write":{"formatVersion":3}}`))
+	if err != nil {
+		t.Fatalf("Load(invalid) error = %v", err)
+	}
+	if invalid.WriteFormatVersion != 1 {
+		t.Fatalf("formatVersion 3 must fall back to 1, got %d", invalid.WriteFormatVersion)
+	}
+
+	t.Setenv("RTDB_WRITE_FORMAT_VERSION", "2")
+	t.Setenv("RTDB_WRITE_RECEIVED_TIME", "false")
+	fromEnv, _, err := Load("")
+	if err != nil {
+		t.Fatalf("Load(env) error = %v", err)
+	}
+	if fromEnv.WriteFormatVersion != 2 || fromEnv.WriteReceivedTime {
+		t.Fatalf("write env config: formatVersion=%d receivedTime=%t",
+			fromEnv.WriteFormatVersion, fromEnv.WriteReceivedTime)
+	}
+
+	t.Setenv("RTDB_WRITE_FORMAT_VERSION", "9")
+	invalidEnv, _, err := Load("")
+	if err != nil {
+		t.Fatalf("Load(invalid env) error = %v", err)
+	}
+	if invalidEnv.WriteFormatVersion != 1 {
+		t.Fatalf("env formatVersion 9 must fall back to 1, got %d", invalidEnv.WriteFormatVersion)
+	}
+}

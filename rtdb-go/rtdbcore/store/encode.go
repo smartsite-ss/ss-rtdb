@@ -17,10 +17,15 @@ type EncodedBlock struct {
 	SegmentFlags uint16
 }
 
-// EncodeBlock encodes one block exactly like WriteSegments does. The write path uses it to append
+// EncodeBlock encodes one v1 block exactly like WriteSegments does. The write path uses it to append
 // blocks one by one through Appender while keeping the byte layout identical.
 func EncodeBlock(block Block) (EncodedBlock, error) {
-	encoded, err := encodeBlock(block)
+	return EncodeBlockVersion(block, format.FormatVersion)
+}
+
+// EncodeBlockVersion encodes one block for the given segment format version.
+func EncodeBlockVersion(block Block, formatVersion uint16) (EncodedBlock, error) {
+	encoded, err := encodeBlock(block, formatVersion)
 	if err != nil {
 		return EncodedBlock{}, err
 	}

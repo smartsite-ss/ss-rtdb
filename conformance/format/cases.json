@@ -17,6 +17,15 @@
       "runtimes": ["node", "go"]
     },
     {
+      "id": "FMT-SEG-02",
+      "area": "format",
+      "title": "Segment v2 decode: a sealed v2 segment without .idx (dictionary index inside the segment, sparse quality) yields exactly the documented points",
+      "contract": "spec/format/segment-v2.md",
+      "kind": "segment-decode",
+      "fixture": "spec/fixtures/segment/v2.json",
+      "runtimes": ["node", "go"]
+    },
+    {
       "id": "FMT-WAL-01",
       "area": "format",
       "title": "WAL v1 decode: JSON Lines parse to the documented entries with the documented tail discard",

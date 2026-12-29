@@ -5,11 +5,20 @@
 
 package format
 
-// SegmentMagic is the 8-byte ASCII magic at the start of every segment file.
-const SegmentMagic = "SSRTDB01"
+// SegmentMagicV1 is the 8-byte ASCII magic of format version 1 segment files.
+const SegmentMagicV1 = "SSRTDB01"
 
-// FormatVersion is the only segment format version this implementation accepts.
+// SegmentMagicV2 is the 8-byte ASCII magic of format version 2 segment files.
+const SegmentMagicV2 = "SSRTDB02"
+
+// SegmentMagic is the format version 1 magic (kept as the default reference).
+const SegmentMagic = SegmentMagicV1
+
+// FormatVersion is the default write format version.
 const FormatVersion uint16 = 1
+
+// FormatVersionV2 is the opt-in format version 2 (see spec/format/segment-v2.md).
+const FormatVersionV2 uint16 = 2
 
 // BackfillMarker is the reserved backfill segment marker (`yyyyMMdd.bfill.seg`).
 const BackfillMarker = "bfill"
@@ -41,7 +50,10 @@ const (
 const (
 	BlockFlagBackfill       uint16 = 1
 	BlockFlagQualityPresent uint16 = 4
-	BlockFlagReceivedTime   uint16 = 8
+	BlockFlagReceivedTime uint16 = 8
+	// BlockFlagQualitySparse marks a v2 sparse quality section; the header Reserved field then
+	// carries the quality section byte length.
+	BlockFlagQualitySparse uint16 = 16
 	// blockFlagMask is the union of the defined block flag bits.
-	blockFlagMask uint16 = BlockFlagBackfill | BlockFlagQualityPresent | BlockFlagReceivedTime
+	blockFlagMask uint16 = BlockFlagBackfill | BlockFlagQualityPresent | BlockFlagReceivedTime | BlockFlagQualitySparse
 )

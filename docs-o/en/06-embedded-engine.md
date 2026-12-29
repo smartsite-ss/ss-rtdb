@@ -179,6 +179,23 @@ rebuilt as a fallback; the database file is then written atomically and engine c
 `{ database, startDay, endDay, rebuiltDays, metricCount }`; an invalid day or `startDay > endDay` throws
 `E_INVALID_RANGE`. See `spec/format/database-metrics-v1.md` §6.3.
 
+Read-side metric aliases and tag selection:/n/n```ts
+rtdb.resolveMetricAlias('plant_a', 'old.metric');            // Go: Engine.ResolveMetricAlias(database, metric)
+await rtdb.listMetricNamesByTags('plant_a', [['site', 'A']]); // Go: Engine.ListMetricNamesByTags(ctx, database, [][2]string)
+```
+
+`resolveMetricAlias` follows `{database}/aliases.json` transitively (max 16 hops; unknown names, cycles
+and over-long chains return the requested name). `resolveMetricAlias` and the read primitives
+(`queryRange`, `queryLast`, `queryLastMany`, `queryCount`, `queryAggregate`, `queryAt`, `hasMetric`)
+resolve aliases; `listMetricNamesByTags` returns canonical metric names matching all tag pairs and uses
+the derived `tag-index.json` cache (rebuilt when missing or stale). Offline maintenance helpers are
+exported from the package entry points: Node `compactDatabase(dataDir, database, { expire, dateNumber?,
+ defaultRetentionDays?, nowMs? })` plus `readMetricAliases` / `writeMetricAliases` /
+`validateMetricAliasesRecord` / `hasMetricAliasCycle` / `encodeMetricAliasesFile` and the tag-index
+helpers; Go `rtdbcore.CompactDatabase`, `rtdbcore.CompactionOptions`, `rtdbcore.CompactionSummary` and
+the matching `rtdbcore/store` alias/tag-index functions. Formats: `spec/format/files-v1.md` §4.1 and
+§8.2–§8.4.
+
 ---
 
 ## 6. Errors
@@ -306,3 +323,4 @@ main()
 | 2026-12-19 | §5 `metricCount` / `rebuildMetricMetadata` now persist today and the active day; a new metric key refreshes the derived files once, with only stable keys stored | Tencent Hunyuan Hy |
 | 2026-12-19 | §5 documents that the two metadata levels are preloaded during `open()` (including WAL-replayed stable keys and WAL-only days); the `metricCount` fast-path wording follows | DeepSeek-V4.1-Flash |
 | 2026-12-24 | §1 / §2 / §3 add WAL append-failure rollback (all touched day files are truncated back; a failed rollback makes the instance refuse further writes) and the `minFreeBytes` disk low-watermark write guard (default 0 disabled; below the threshold a batch fails with `E_IO` and no state changes) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §5 adds `resolveMetricAlias` / `listMetricNamesByTags`, offline `compactDatabase` and the alias/tag-index helper exports (Node/Go), with format pointers | DeepSeek-V4.1-Flash |

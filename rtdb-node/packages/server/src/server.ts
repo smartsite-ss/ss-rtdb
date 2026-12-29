@@ -456,6 +456,11 @@ export class RtdbServer {
       await this.handleQueryLastBatch(request, response);
       return;
     }
+    if (pathname === '/api/v1/query/batch') {
+      if (method !== 'POST') throw methodNotAllowed('POST');
+      await this.handleQueryBatch(request, response);
+      return;
+    }
     if (pathname === '/api/v1/query/count') {
       if (method !== 'POST') throw methodNotAllowed('POST');
       await this.handleQueryCount(request, response);
@@ -886,6 +891,148 @@ export class RtdbServer {
         return { metricName, point: point === null ? null : encodePoint(point) };
       }),
     });
+  }
+
+  /**
+   * Multi-metric batch query (`query/batch`): runs one primitive (`op`: range / last / count / aggregate /
+   * at) over many metrics in one request. Metrics are selected by explicit `metricNames` and/or a metadata
+   * `tagFilter` (`metrics.json` tags, all key/value pairs must match). `groupBy` groups the per-metric
+   * results by one metadata tag (missing tag becomes an empty string). Metrics that do not exist are
+   * reported in `missing` instead of failing the whole batch.
+   */
+  private async handleQueryBatch(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const principal = this.requireAuth(request, 'query');
+    const body = requireJsonObject(
+      this.parseJsonBody(await this.readRequestBody(request), 'query/batch'),
+      'query/batch',
+    );
+    const database = requireDatabaseName(readOptionalString(body.db));
+    this.tokenUsage.touch(principal?.tokenId, database);
+    const op = requireBatchOp(body.op);
+    const params = parseBatchQueryParams(body, op);
+
+    let tagFilterEntries: [string, string][] | null = null;
+    if (body.tagFilter !== undefined) {
+      if (body.tagFilter === null || typeof body.tagFilter !== 'object' || Array.isArray(body.tagFilter)) {
+        throw new RtdbError(ERROR_CODE.InvalidPoint, 'query/batch body.tagFilter must be an object of string values');
+      }
+      const entries = Object.entries(body.tagFilter as Record<string, unknown>);
+      if (entries.length === 0) {
+        throw new RtdbError(ERROR_CODE.InvalidPoint, 'query/batch body.tagFilter must contain at least one tag');
+      }
+      tagFilterEntries = [];
+      for (const [key, value] of entries) {
+        if (key.length === 0 || typeof value !== 'string') {
+          throw new RtdbError(ERROR_CODE.InvalidPoint, `query/batch body.tagFilter.${key} must be a string`);
+        }
+        tagFilterEntries.push([key, value]);
+      }
+    }
+    let groupBy: string | null = null;
+    if (body.groupBy !== undefined && body.groupBy !== null) {
+      if (typeof body.groupBy !== 'string' || body.groupBy.length === 0) {
+        throw new RtdbError(ERROR_CODE.InvalidPoint, 'query/batch body.groupBy must be a non-empty string');
+      }
+      groupBy = body.groupBy;
+    }
+
+    let requestedNames: string[] | null = null;
+    if (body.metricNames !== undefined) {
+      const requested = body.metricNames;
+      if (!Array.isArray(requested) || requested.length === 0) {
+        throw new RtdbError(ERROR_CODE.InvalidPoint, 'query/batch body.metricNames must be a non-empty string array');
+      }
+      if (requested.length > MAX_QUERY_LAST_METRICS) {
+        throw new RtdbError(
+          ERROR_CODE.BatchTooLarge,
+          `query/batch accepts at most ${MAX_QUERY_LAST_METRICS} metric names per call (got ${requested.length})`,
+        );
+      }
+      requestedNames = [];
+      for (let index = 0; index < requested.length; index += 1) {
+        const value = requested[index];
+        if (typeof value !== 'string') {
+          throw new RtdbError(ERROR_CODE.InvalidPoint, `query/batch body.metricNames[${index}] must be a string`);
+        }
+        requestedNames.push(requireMetricName(value));
+      }
+    }
+    if (requestedNames === null && tagFilterEntries === null) {
+      throw new RtdbError(ERROR_CODE.InvalidPoint, 'query/batch requires body.metricNames or body.tagFilter');
+    }
+
+    await this.requireDatabaseExists(database);
+    // Metadata (tags / groupBy) is only needed for groupBy or tag-filtering explicit names; a tag-only
+    // selection is served by the persistent inverted tag index (tag-index.json, rebuilt on demand).
+    const needsMetadata =
+      groupBy !== null || (requestedNames !== null && tagFilterEntries !== null);
+    const metadata = needsMetadata ? this.engine.listMetricMetadata(database) : [];
+    const metadataByName = new Map(metadata.map((item) => [item.name, item]));
+    const matchesTagFilter = (name: string): boolean => {
+      if (tagFilterEntries === null) return true;
+      const tags =
+        metadataByName.get(this.engine.resolveMetricAlias(database, name))?.tags ??
+        metadataByName.get(name)?.tags;
+      if (tags === undefined) return false;
+      for (const [key, value] of tagFilterEntries) {
+        if (tags[key] !== value) return false;
+      }
+      return true;
+    };
+    let metricNames: string[];
+    if (requestedNames !== null) {
+      metricNames = tagFilterEntries === null ? requestedNames : requestedNames.filter((name) => matchesTagFilter(name));
+    } else {
+      metricNames = this.engine.listMetricNamesByTags(database, tagFilterEntries ?? []);
+    }
+    if (metricNames.length > MAX_QUERY_LAST_METRICS) {
+      throw new RtdbError(
+        ERROR_CODE.BatchTooLarge,
+        `query/batch matched ${metricNames.length} metrics, exceeding the limit of ${MAX_QUERY_LAST_METRICS}; narrow tagFilter`,
+      );
+    }
+
+    const existingNames: string[] = [];
+    const missing: string[] = [];
+    for (const metricName of metricNames) {
+      if (await this.engine.hasMetric(database, metricName)) existingNames.push(metricName);
+      else missing.push(metricName);
+    }
+
+    interface BatchGroup {
+      tags: Record<string, string>;
+      results: Record<string, unknown>[];
+    }
+    const groupMap = new Map<string, BatchGroup>();
+    for (const metricName of existingNames) {
+      const resolvedName = this.engine.resolveMetricAlias(database, metricName);
+      const groupValue = groupBy === null ? '' : (metadataByName.get(resolvedName)?.tags?.[groupBy] ?? metadataByName.get(metricName)?.tags?.[groupBy] ?? '');
+      let group = groupMap.get(groupValue);
+      if (group === undefined) {
+        group = { tags: groupBy === null ? {} : { [groupBy]: groupValue }, results: [] };
+        groupMap.set(groupValue, group);
+      }
+      if (params.kind === 'range') {
+        const series = await this.engine.queryRange(database, metricName, params.options);
+        group.results.push({ metricName, series: encodeSeries(series) });
+      } else if (params.kind === 'last') {
+        const point = await this.engine.queryLast(database, metricName, params.before === undefined ? {} : { before: params.before });
+        group.results.push({ metricName, point: point === null ? null : encodePoint(point) });
+      } else if (params.kind === 'count') {
+        const count = await this.engine.queryCount(database, metricName, params.options);
+        group.results.push({ metricName, count });
+      } else if (params.kind === 'aggregate') {
+        const windows = await this.engine.queryAggregate(database, metricName, params.options);
+        group.results.push({ metricName, windows: encodeAggregateWindows(windows) });
+      } else {
+        const points = await this.engine.queryAt(database, metricName, params.options);
+        group.results.push({ metricName, points: encodeAtPoints(points) });
+      }
+    }
+    const groups = Array.from(groupMap.keys())
+      .sort()
+      .map((key) => groupMap.get(key) as BatchGroup);
+    this.sendJson(response, 200, { op, groups, missing });
   }
 
   private async handleQueryCount(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -1464,6 +1611,83 @@ function readOptionalDay(value: unknown, fieldName: string): number | null {
     throw new RtdbError(ERROR_CODE.InvalidRange, `${fieldName} must be a yyyy-MM-dd or yyyyMMdd day: ${digits}`);
   }
   return Number(digits);
+}
+
+type BatchQueryOp = 'range' | 'last' | 'count' | 'aggregate' | 'at';
+
+type BatchQueryParams =
+  | { kind: 'range'; options: RangeOptions }
+  | { kind: 'last'; before: number | undefined }
+  | { kind: 'count'; options: { start: number; end: number; exact: boolean } }
+  | { kind: 'aggregate'; options: { start: number; end: number; type: AggregateType; windowMs: number } }
+  | { kind: 'at'; options: { timestamps: number[]; mode: 'step' | 'linear' | undefined } };
+
+function requireBatchOp(value: unknown): BatchQueryOp {
+  if (value === 'range' || value === 'last' || value === 'count' || value === 'aggregate' || value === 'at') {
+    return value;
+  }
+  throw new RtdbError(
+    ERROR_CODE.InvalidPoint,
+    `query/batch body.op must be one of range|last|count|aggregate|at: ${String(value)}`,
+  );
+}
+
+function parseBatchQueryParams(body: Record<string, unknown>, op: BatchQueryOp): BatchQueryParams {
+  if (op === 'range') {
+    const options: RangeOptions = {
+      start: requireIntegerField(body.start, 'start'),
+      end: requireIntegerField(body.end, 'end'),
+    };
+    if (body.limit !== undefined) options.limit = requireIntegerField(body.limit, 'limit');
+    if (body.order !== undefined) {
+      if (body.order !== 'asc' && body.order !== 'desc') {
+        throw new RtdbError(ERROR_CODE.InvalidRange, `Invalid order: ${String(body.order)} (should be asc|desc)`);
+      }
+      options.order = body.order;
+    }
+    return { kind: 'range', options };
+  }
+  if (op === 'last') {
+    return { kind: 'last', before: body.before === undefined ? undefined : requireIntegerField(body.before, 'before') };
+  }
+  if (op === 'count') {
+    return {
+      kind: 'count',
+      options: {
+        start: requireIntegerField(body.start, 'start'),
+        end: requireIntegerField(body.end, 'end'),
+        exact: body.exact === true,
+      },
+    };
+  }
+  if (op === 'aggregate') {
+    return {
+      kind: 'aggregate',
+      options: {
+        start: requireIntegerField(body.start, 'start'),
+        end: requireIntegerField(body.end, 'end'),
+        type: toAggregateType(body.type),
+        windowMs: requireIntegerField(body.windowMs, 'windowMs'),
+      },
+    };
+  }
+  const timestamps = body.timestamps;
+  if (!Array.isArray(timestamps)) {
+    throw new RtdbError(ERROR_CODE.InvalidPoint, 'query/batch body.timestamps must be an integer array');
+  }
+  for (let index = 0; index < timestamps.length; index += 1) {
+    if (typeof timestamps[index] !== 'number' || !Number.isInteger(timestamps[index])) {
+      throw new RtdbError(ERROR_CODE.InvalidPoint, `query/batch body.timestamps[${index}] must be an integer ms epoch`);
+    }
+  }
+  let mode: 'step' | 'linear' | undefined;
+  if (body.mode !== undefined) {
+    if (body.mode !== 'step' && body.mode !== 'linear') {
+      throw new RtdbError(ERROR_CODE.InvalidPoint, `Invalid interpolation mode: ${String(body.mode)} (should be step|linear)`);
+    }
+    mode = body.mode;
+  }
+  return { kind: 'at', options: { timestamps: timestamps as number[], mode } };
 }
 
 function toAggregateType(value: unknown): AggregateType {

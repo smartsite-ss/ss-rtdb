@@ -67,9 +67,20 @@ ss-rtdb/            （仓库根目录，或发布包的根目录）
   "admin": { "enabled": true, "staticDir": "", "exposePaths": false },
   "cors": { "allowedOrigins": [] },
   "monitor": { "diskPath": "", "diskWarnPercent": 70, "diskCriticalPercent": 80 },
+  "rollup": {
+    "enabled": false,
+    "targetDatabase": "rollup",
+    "sourceDatabases": [],
+    "windowMs": 60000,
+    "intervalMs": 60000,
+    "lookbackWindows": 3,
+    "aggregate": "avg"
+  },
 
   "write": {
     "walEnabled": true,
+    "receivedTime": true,
+    "formatVersion": 1,
     "fsyncPolicy": "wal",
     "blockTargetPoints": 16384,
     "blockMinPoints": 1024,
@@ -129,6 +140,13 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `monitor.diskPath` | `""` | 磁盘监控路径；留空 = 监测 `dataDir` 所在文件系统（如 `dataDir=/home/ss-rtdb/rtdb-data` 即监测 `/home` 分区）。 |
 | `monitor.diskWarnPercent` | `70` | 磁盘使用率预警阈值（%）；使用率达到该值且低于紧急阈值时 `status.disk.state='warning'`。 |
 | `monitor.diskCriticalPercent` | `80` | 磁盘使用率紧急阈值（%）；达到或超过该值时 `status.disk.state='critical'`。 |
+| `rollup.enabled` | `false` | 是否启用定时 rollup 写入汇总库（优化方案 §9.2.4）；默认关闭。 |
+| `rollup.targetDatabase` | `rollup` | 接收汇总点的目标库（`^[a-zA-Z][a-zA-Z0-9_]{0,62}$`）；非法名称回退为 `rollup`，且目标库会从源库列表中排除。 |
+| `rollup.sourceDatabases` | `[]` | 源数据库；留空 = 除目标库外的全部现存库（每次 tick 重新发现）。非法名称与重复项会被丢弃。 |
+| `rollup.windowMs` | `60000` | 聚合窗口宽度（毫秒，按 epoch 对齐）；仅处理在当前窗口起点之前已结束的完整窗口。 |
+| `rollup.intervalMs` | `60000` | rollup 触发间隔（毫秒）。 |
+| `rollup.lookbackWindows` | `3` | 每个 tick 重算的尾部完整窗口数；重复窗口按 `(metric, windowStart)` 幂等写入（重复计数）。 |
+| `rollup.aggregate` | `avg` | 每个指标/窗口使用的聚合原语：`avg`（时间加权）\| `sum` \| `min` \| `max` \| `count` \| `last`。 |
 | `compat.influx.enabled` | `true` | InfluxDB 兼容层总开关（`/write`、`/api/v2/write`、`/api/v3/write_lp`、`/ping`、`/query`）。 |
 | `compat.influx.metricPrefix` | `""` | 折叠后指标名前缀；迁移期可设为 `influx.` 与原生指标区分。 |
 | `compat.influx.tagFolding` | `metric` | `metric` = tag 折叠进指标名；`ignore` = 丢弃 tag（显式降级，存在丢数风险）。 |
@@ -142,6 +160,8 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `compat.influx.versionHeader` | `2.7.8` | `/ping` 的 `X-Influxdb-Version` 取值（兼容基线声明，不改变真实产品版本）。 |
 | `compat.influx.cardinalityWarnThreshold` | `100000` | 折叠后指标数超过该值打印一次 `WARN`。 |
 | `write.walEnabled` | `true` | 预写日志。仅当数据可重新生成时才设为 `false`。 |
+| `write.receivedTime` | `true` | 是否写入块级服务器接收时间窗（16 B，块标志位 bit3）；`false` 时新块不写该窗口（查询不再返回 `received` 字段）。格式版本 2 的引擎默认省略该窗口，服务端默认 `true` 显式覆盖。 |
+| `write.formatVersion` | `1` | 新段写入格式版本：`1`（默认）或 `2`（可选；`SSRTDB02`、字典索引区、不写 `.idx` 镜像、稀疏质量段；见 11 §2.5 与 `spec/format/segment-v2.md`）。旧 v1/v2 段均可读，不做迁移；仅 `2` 选择 v2，其余值按 `1` 处理。 |
 | `write.fsyncPolicy` | `wal` | `wal` = 每次 WAL 追加后成组 fsync；`none` = 依赖操作系统。 |
 | `write.blockTargetPoints` | `16384` | 块封块的主触发条件（每块点数）。 |
 | `write.blockMinPoints` | `1024` | 周期性兜底封块的下限。 |
@@ -175,6 +195,9 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `monitor.diskWarnPercent` | 1 | 100 |
 | `monitor.diskCriticalPercent` | 1 | 100 |
 | `write.minFreeBytes` | 0 | 1 PiB（`1125899906842624`） |
+| `rollup.windowMs` | 1 000 | 86 400 000 |
+| `rollup.intervalMs` | 1 000 | 3 600 000 |
+| `rollup.lookbackWindows` | 1 | 1 440 |
 
 ### 兼容层（`compat.influx`）
 
@@ -196,6 +219,15 @@ RTDB_CONFIG=/etc/rtdb/rtdb.config.json npm start --workspace @ss/rtdb-server
 | `RTDB_RETENTION_DAYS` | `retentionDays` |
 | `RTDB_QUALITY_STORE` | `quality.store` |
 | `RTDB_QUALITY_ON_REJECT` | `quality.onReject` |
+| `RTDB_WRITE_RECEIVED_TIME` | `write.receivedTime` |
+| `RTDB_WRITE_FORMAT_VERSION` | `write.formatVersion` |
+| `RTDB_ROLLUP_ENABLED` | `rollup.enabled`（`true`/`1`、`false`/`0`） |
+| `RTDB_ROLLUP_TARGET_DATABASE` | `rollup.targetDatabase` |
+| `RTDB_ROLLUP_SOURCE_DATABASES` | `rollup.sourceDatabases`（逗号分隔） |
+| `RTDB_ROLLUP_WINDOW_MS` | `rollup.windowMs` |
+| `RTDB_ROLLUP_INTERVAL_MS` | `rollup.intervalMs` |
+| `RTDB_ROLLUP_LOOKBACK_WINDOWS` | `rollup.lookbackWindows` |
+| `RTDB_ROLLUP_AGGREGATE` | `rollup.aggregate` |
 | `RTDB_AUTH_ENABLED` | `auth.enabled`（`true`/`1`、`false`/`0`） |
 | `RTDB_TOKEN` | `auth.token` |
 | `RTDB_AUTH_USERNAME` | `auth.username` |
@@ -326,7 +358,9 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | `rtdb.token` | `auth.tokenFile`（默认 `./rtdb.token`） | 自动生成的 Bearer 令牌，`0600`。 |
 | `rtdb-users.json` | `{dataDir}/` | 用户目录（仅存 scrypt 哈希）。 |
 | `rtdb-tokens.json` | `{dataDir}/` | API 令牌目录（仅存哈希）。 |
-| `retention.json` | `{dataDir}/{database}/` | 按库保留策略覆盖值，由 `setRetention` 写入。 |
+| `retention.json` | `{dataDir}/{database}/` | 按库保留策略覆盖值（由 `setRetention` 写入；可选 `prefixes` 数组提供按指标前缀规则，见 `spec/format/files-v1.md` §4.1）。 |
+| `aliases.json` | `{dataDir}/{database}/` | 可选的指标别名映射，用于读侧类型迁移（由离线命令 `rtdbctl alias` 维护）。 |
+| `tag-index.json` | `{dataDir}/{database}/` | 由 `metrics.json` 建立的标签倒排索引；可重建、可安全删除。 |
 
 ## 8. 下一步
 
@@ -348,3 +382,7 @@ curl -X POST http://127.0.0.1:6180/api/v1/auth/login \
 | 2026-12-06 | `auth.enabled` 默认改为 `false`（Web 控制台免登录进入 `open access`），引导管理员口令统一为 `admin` / `admin`；同步配置示例、§3 键表、§6.4 与 Node/Go 内置默认值 | Tencent Hunyuan Hy |
 | 2026-12-15 | §2 / §3 新增 `monitor` 配置段：`diskPath`（留空 = `dataDir` 所在文件系统）、`diskWarnPercent`（默认 70）、`diskCriticalPercent`（默认 80），并补钳制范围 1..100；磁盘监控接口见 04 §8、运维基线见 08 §9 | DeepSeek-V4.1-Flash |
 | 2026-12-24 | §2 示例 / §3 键表与钳制范围新增 `write.minFreeBytes`（磁盘低水位写保护，默认 `0` 关闭；> 0 时可用空间低于阈值在进入 WAL 前返回 `500 E_IO`，`0..1 PiB` 钳制）；同步 `spec/config/rtdb-server.schema.json` 与 `conf/rtdb-server.json` | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2 示例 / §3 键表与环境变量表新增 `write.receivedTime` / `RTDB_WRITE_RECEIVED_TIME`（块级 16 字节接收时间窗，默认 `true`；`false` 时新块省略该窗口） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §2 示例 / §3 键表、钳制范围表与环境变量表新增 `rollup` 配置段及其 7 个 `RTDB_ROLLUP_*` 环境变量（定时 rollup 写入汇总库，默认关闭，含窗口/间隔/回看数钳制） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §7 运行时状态表新增 `aliases.json` / `tag-index.json`，并说明 `retention.json` 可选 `prefixes` 规则 | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §2 示例 / §3 键表与环境变量表新增 `write.formatVersion` / `RTDB_WRITE_FORMAT_VERSION`（新段格式版本 `1 \| 2`，默认 `1`，v2 见 11 §2.5 与 `spec/format/segment-v2.md`）；`write.receivedTime` 补充 v2 引擎默认省略该窗口的说明 | DeepSeek-V4.1-Flash |

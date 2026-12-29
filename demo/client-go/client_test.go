@@ -399,6 +399,129 @@ func TestQueryAtDecodesRows(t *testing.T) {
 	}
 }
 
+func TestWriteSnapshotSendsOneBatchWithSharedTimestamp(t *testing.T) {
+	client, _ := stubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/write" || r.URL.Query().Get("db") != "demo" {
+			t.Errorf("unexpected request %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var points []map[string]any
+		if err := json.Unmarshal(raw, &points); err != nil {
+			t.Fatalf("body: %v", err)
+		}
+		if len(points) != 2 {
+			t.Fatalf("points: %v", points)
+		}
+		// Fields are sent in sorted metric order with the shared timestamp.
+		if points[0]["metricName"] != "a" || points[1]["metricName"] != "b" {
+			t.Fatalf("metric order: %v", points)
+		}
+		if points[0]["timestamp"] != float64(1000) || points[1]["timestamp"] != float64(1000) {
+			t.Fatalf("shared timestamp: %v", points)
+		}
+		_, _ = w.Write([]byte(`{"accepted":2,"duplicates":0}`))
+	}, Options{})
+
+	result, err := client.WriteSnapshot(context.Background(), "demo", 1000, map[string]any{"b": 2.5, "a": int64(1)})
+	if err != nil {
+		t.Fatalf("WriteSnapshot failed: %v", err)
+	}
+	if result.Accepted != 2 {
+		t.Fatalf("Accepted: got %d, want 2", result.Accepted)
+	}
+}
+
+func TestWriteSnapshotRejectsInvalidArgumentsLocally(t *testing.T) {
+	client, _ := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("no request must be sent for local validation failures")
+	}, Options{})
+
+	if _, err := client.WriteSnapshot(context.Background(), "demo", 1000, nil); err == nil || !IsClientError(err) {
+		t.Fatalf("empty fields must fail locally, got %v", err)
+	}
+}
+
+func TestQueryBatchDecodesRangeAndCountGroups(t *testing.T) {
+	requests := 0
+	client, _ := stubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Path != "/api/v1/query/batch" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("body: %v", err)
+		}
+		if body["db"] != "demo" || body["op"] != "range" {
+			t.Fatalf("request not forwarded: %v", body)
+		}
+		filter, ok := body["tagFilter"].(map[string]any)
+		if !ok || filter["site"] != "A" {
+			t.Fatalf("tagFilter not forwarded: %v", body)
+		}
+		_, _ = w.Write([]byte(`{"op":"range","groups":[{"tags":{"site":"A"},"results":[` +
+			`{"metricName":"m.a","series":{"metricName":"m.a","points":[{"t":1000,"v":1.5,"vt":1}]}}` +
+			`]}],"missing":["ghost"]}`))
+	}, Options{})
+
+	start, end := int64(0), int64(2000)
+	response, err := client.QueryBatch(context.Background(), "demo", BatchQueryRequest{
+		Op:        "range",
+		TagFilter: map[string]string{"site": "A"},
+		GroupBy:   "site",
+		Start:     &start,
+		End:       &end,
+	})
+	if err != nil {
+		t.Fatalf("QueryBatch failed: %v", err)
+	}
+	if requests != 1 {
+		t.Fatalf("requests: got %d, want 1", requests)
+	}
+	if response.Op != "range" || len(response.Groups) != 1 {
+		t.Fatalf("response: %+v", response)
+	}
+	if response.Groups[0].Tags["site"] != "A" {
+		t.Fatalf("group tags: %+v", response.Groups[0].Tags)
+	}
+	result := response.Groups[0].Results[0]
+	if result.MetricName != "m.a" || result.Series == nil || result.Series.Points[0].Value != 1.5 {
+		t.Fatalf("metric result: %+v", result)
+	}
+	if len(response.Missing) != 1 || response.Missing[0] != "ghost" {
+		t.Fatalf("missing: %+v", response.Missing)
+	}
+
+	// The count primitive decodes into Count while leaving other fields zero-valued.
+	countClient, _ := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"op":"count","groups":[{"tags":{},"results":[{"metricName":"m.a","count":3}]}],"missing":[]}`))
+	}, Options{})
+	counted, err := countClient.QueryBatch(context.Background(), "demo", BatchQueryRequest{
+		Op:          "count",
+		MetricNames: []string{"m.a"},
+		Start:       &start,
+		End:         &end,
+	})
+	if err != nil {
+		t.Fatalf("QueryBatch count failed: %v", err)
+	}
+	if counted.Groups[0].Results[0].Count != 3 {
+		t.Fatalf("count: %+v", counted.Groups[0].Results[0])
+	}
+}
+
+func TestQueryBatchRejectsInvalidMetricNameLocally(t *testing.T) {
+	client, _ := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("no request must be sent for local validation failures")
+	}, Options{})
+
+	_, err := client.QueryBatch(context.Background(), "demo", BatchQueryRequest{Op: "count", MetricNames: []string{""}})
+	if err == nil || !IsClientError(err) || err.(*ClientError).Code != CodeInvalidArgument {
+		t.Fatalf("expected E_CLIENT_INVALID_ARGUMENT, got %v", err)
+	}
+}
+
 func TestLocalInvalidArguments(t *testing.T) {
 	client, _ := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("no request must be sent for local validation failures")

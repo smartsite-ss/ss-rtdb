@@ -16,7 +16,7 @@
  */
 
 /** Flags that never consume the next token */
-const BOOLEAN_FLAGS = new Set(['json', 'by-day', 'help', 'version', 'disabled', 'recover-wal']);
+const BOOLEAN_FLAGS = new Set(['json', 'by-day', 'help', 'version', 'disabled', 'recover-wal', 'remove', 'expire']);
 
 export interface ParsedArgs {
   /** Subcommand name (empty when not provided) */
@@ -97,7 +97,10 @@ export const USAGE_TEXT = [
   '  retention <db> [days]                   Print (no days) or set the retention policy',
   '  metrics <db> [--prefix <text>]          List metric summaries',
   '  size <db> [--by-day]                    Report the on-disk size of a database',
+  '  diagnose [<db>]                         Read-only block-level storage diagnostics (no lock needed)',
   '  repair <db> [<date>] [--recover-wal]      Rebuild indexes / truncate block tails; --recover-wal salvages embedded WAL records',
+  '  alias <db> [<old> <new>] [--remove]     List, set or remove metric aliases (offline; read-time redirect)',
+  '  compact <db> [<date>] [--expire]        Rewrite day segments dropping expired metric blocks (offline)',
   '  user add <name> --password <pw> [--role <role>] [--disabled]  Create a user',
   '  user list                               List users',
   '  user remove <name>                      Remove a user',
@@ -127,4 +130,5 @@ export const USAGE_TEXT = [
   '',
   'Offline commands (size / repair / restore / archive / metadata rebuild / "retention" without days) read the local',
   'data root directly and must not run while a server holds the data root lock.',
+  'The diagnose command is read-only: it reads only .seg/.idx files and can run while the server is up.',
 ].join('\n');

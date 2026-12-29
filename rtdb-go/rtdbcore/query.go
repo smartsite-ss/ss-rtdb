@@ -461,11 +461,12 @@ func (e *Engine) QueryRange(ctx context.Context, database string, metric string,
 			"Illegal order: %q (want %q or %q)", options.Order, orderAscending, orderDescending)
 	}
 
+	resolved := e.ResolveMetricAlias(database, metric)
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	startedAt := time.Now()
 	defer func() { e.recordQueryLatency(time.Since(startedAt)) }()
-	iterator, err := e.openMergedIterator(database, metric, options.Start, options.End, order)
+	iterator, err := e.openMergedIterator(database, resolved, options.Start, options.End, order)
 	if err != nil {
 		return types.Series{}, err
 	}
@@ -485,7 +486,7 @@ func (e *Engine) QueryRange(ctx context.Context, database string, metric string,
 		window := iterator.segments.received
 		series.Received = &window
 	}
-	if window := e.bufferedReceivedWindow(database, metric); window != nil {
+	if window := e.bufferedReceivedWindow(database, resolved); window != nil {
 		if series.Received == nil {
 			series.Received = window
 		} else {
@@ -522,7 +523,7 @@ func (e *Engine) QueryLast(ctx context.Context, database string, metric string, 
 	if options.Before != nil {
 		before = *options.Before
 	}
-	return e.latestPointAtOrBefore(database, metric, before)
+	return e.latestPointAtOrBefore(database, e.ResolveMetricAlias(database, metric), before)
 }
 
 // QueryLastMany returns one latest point per metric in request order. A metric without points maps
@@ -548,7 +549,7 @@ func (e *Engine) QueryLastMany(ctx context.Context, database string, metrics []s
 	defer func() { e.recordQueryLatency(time.Since(startedAt)) }()
 	results := make([]types.LastResult, len(metrics))
 	for index, metric := range metrics {
-		point, err := e.latestPointAtOrBefore(database, metric, before)
+		point, err := e.latestPointAtOrBefore(database, e.ResolveMetricAlias(database, metric), before)
 		if err != nil {
 			return nil, err
 		}
@@ -566,12 +567,13 @@ func (e *Engine) QueryCount(ctx context.Context, database string, metric string,
 	if err := validateQueryRange(options.Start, options.End); err != nil {
 		return 0, err
 	}
+	resolved := e.ResolveMetricAlias(database, metric)
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	startedAt := time.Now()
 	defer func() { e.recordQueryLatency(time.Since(startedAt)) }()
 	if options.Exact {
-		iterator, err := e.openMergedIterator(database, metric, options.Start, options.End, orderAscending)
+		iterator, err := e.openMergedIterator(database, resolved, options.Start, options.End, orderAscending)
 		if err != nil {
 			return 0, err
 		}
@@ -593,10 +595,10 @@ func (e *Engine) QueryCount(ctx context.Context, database string, metric string,
 		return 0, err
 	}
 	var estimate int64
-	for _, block := range snapshot.Locate(metric, options.Start, options.End) {
+	for _, block := range snapshot.Locate(resolved, options.Start, options.End) {
 		estimate += int64(block.PointCount)
 	}
-	estimate += int64(len(e.bufferedPointsInRange(database, metric, options.Start, options.End)))
+	estimate += int64(len(e.bufferedPointsInRange(database, resolved, options.Start, options.End)))
 	return estimate, nil
 }
 
@@ -623,6 +625,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, database string, metric str
 			"Aggregate window count exceeds the limit: %d > %d (windowMs=%d)", windowCount, types.MaxAggregateWindows, options.WindowMs)
 	}
 	lastWindowEnd := options.Start + windowCount*options.WindowMs
+	resolved := e.ResolveMetricAlias(database, metric)
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
@@ -630,7 +633,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, database string, metric str
 	defer func() { e.recordQueryLatency(time.Since(startedAt)) }()
 	aggregator := newStreamingAggregator(options.Type, metric, options.Start, options.WindowMs, int(windowCount))
 	if options.Type == AggregateAvg {
-		before, err := e.latestPointAtOrBefore(database, metric, options.Start-1)
+		before, err := e.latestPointAtOrBefore(database, resolved, options.Start-1)
 		if err != nil {
 			return nil, err
 		}
@@ -641,7 +644,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, database string, metric str
 		}
 	}
 	interiorCount := 0
-	iterator, err := e.openMergedIterator(database, metric, options.Start, lastWindowEnd-1, orderAscending)
+	iterator, err := e.openMergedIterator(database, resolved, options.Start, lastWindowEnd-1, orderAscending)
 	if err != nil {
 		return nil, err
 	}
@@ -659,7 +662,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, database string, metric str
 		interiorCount++
 	}
 	if options.Type == AggregateAvg {
-		after, err := e.earliestPointAtOrAfter(database, metric, lastWindowEnd)
+		after, err := e.earliestPointAtOrAfter(database, resolved, lastWindowEnd)
 		if err != nil {
 			return nil, err
 		}
@@ -670,7 +673,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, database string, metric str
 		}
 	} else if interiorCount == 0 {
 		// A metric with points outside the range still yields every window (all empty).
-		before, err := e.latestPointAtOrBefore(database, metric, options.Start-1)
+		before, err := e.latestPointAtOrBefore(database, resolved, options.Start-1)
 		if err != nil {
 			return nil, err
 		}
@@ -680,7 +683,7 @@ func (e *Engine) QueryAggregate(ctx context.Context, database string, metric str
 			}
 		}
 		if !aggregator.hasPoints() {
-			after, err := e.earliestPointAtOrAfter(database, metric, lastWindowEnd)
+			after, err := e.earliestPointAtOrAfter(database, resolved, lastWindowEnd)
 			if err != nil {
 				return nil, err
 			}
@@ -732,8 +735,9 @@ func (e *Engine) QueryAt(ctx context.Context, database string, metric string, op
 	defer e.writeMu.Unlock()
 	startedAt := time.Now()
 	defer func() { e.recordQueryLatency(time.Since(startedAt)) }()
+	resolved := e.ResolveMetricAlias(database, metric)
 	results := make([]types.AtPoint, len(options.Timestamps))
-	iterator, err := e.openMergedIterator(database, metric, minTimestamp, maxTimestamp, orderAscending)
+	iterator, err := e.openMergedIterator(database, resolved, minTimestamp, maxTimestamp, orderAscending)
 	if err != nil {
 		return nil, err
 	}
@@ -793,7 +797,7 @@ func (e *Engine) QueryAt(ctx context.Context, database string, metric string, op
 		}
 		if left == nil && !beforeFirstFetched {
 			beforeFirstFetched = true
-			point, err := e.latestPointAtOrBefore(database, metric, minTimestamp)
+			point, err := e.latestPointAtOrBefore(database, resolved, minTimestamp)
 			if err != nil {
 				return nil, err
 			}
@@ -806,7 +810,7 @@ func (e *Engine) QueryAt(ctx context.Context, database string, metric string, op
 		}
 		if mode == InterpolationLinear && right == nil && !afterLastFetched {
 			afterLastFetched = true
-			point, err := e.earliestPointAtOrAfter(database, metric, maxTimestamp)
+			point, err := e.earliestPointAtOrAfter(database, resolved, maxTimestamp)
 			if err != nil {
 				return nil, err
 			}

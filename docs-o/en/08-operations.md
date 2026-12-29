@@ -9,8 +9,10 @@
 ├── rtdb-tokens.json          # API token directory (hashes only)
 ├── archive/                  # cold archives: {db}/yyyyMMdd.tar.gz
 └── {database}/
-    ├── retention.json        # per-database retention override (optional)
+    ├── retention.json        # per-database retention override + optional per-metric-prefix rules
     ├── metrics.json          # database metric inventory (derived cache; aggregates the day inventories)
+    ├── aliases.json          # metric aliases for read-side type migration (optional operator config)
+    ├── tag-index.json        # inverted tag index (derived cache; rebuilt from metrics.json)
     └── 20261017/             # day directory — the unit of retention / backup / damage isolation
         ├── 20261017-000.seg  # capacity segment (sealed segments are read-only & immutable)
         ├── 20261017-000.idx  # per-segment index snapshot (rebuildable from the .seg)
@@ -48,6 +50,16 @@ Two-level design:
   database inventory also carries per-metric display data in `metricInfo` (name / probed value type /
   label / unit / tags), read and written through `GET` / `PUT /api/v1/metrics/{db}/metadata` (see 04 §5.1).
   Contract: `spec/format/database-metrics-v1.md`.
+- **Metric aliases** (`aliases.json`) = optional operator-managed mapping `old metric -> target metric`
+  for read-side type migration: segment bytes are never rewritten, every query primitive resolves the
+  alias (transitively, max 16 hops; cycles fall back to the requested name) and results keep the
+  requested metric name. Maintained offline with `rtdbctl alias` (see 03 §2.15); the running server
+  caches the map per database, so restart after edits. Copied by full and range backups. Contract:/n  `spec/format/files-v1.md` §8.2.
+- **Tag index** (`tag-index.json`) = derived inverted cache built from the `metricInfo` tags of
+  `metrics.json`: each `(key, value)` pair maps to the sorted metric names carrying it, tied to the
+  `metrics.json` fingerprint. It is refreshed on every metadata write, rebuilt on demand when missing
+  or stale, and safe to delete. Tag-only `POST /api/v1/query/batch` selection reads it directly.
+  Contract: `spec/format/files-v1.md` §8.3.
 
 ### 1.1 Segment creation and rolling rules
 
@@ -81,7 +93,9 @@ capacity rollover, day rollover, shutdown `close()`. Actions: write the footer (
 index offset) → write the in-segment index region → fsync → close the write handle → atomically rewrite
 the `.idx` mirror. A missing or corrupt `.idx` is rebuilt by startup recovery from a block scan; a process
 killed before sealing still reads fine, but that segment has no `.idx` mirror and its index is rebuilt in
-memory during recovery.
+memory during recovery. The `.idx` mirror is written for format version 1 only; format version 2
+(`write.formatVersion: 2`) seals without `.idx` and detects sealing by scanning blocks and probing the
+footer (see 11 §2.5 and `spec/format/segment-v2.md`).
 
 ## 2. The data-root lock
 
@@ -190,12 +204,20 @@ To archive automatically instead of deleting, set in the config file:
   to `{dataDir}/{db}/retention.json` and surviving restarts.
 - The sweep runs on a timer and **deletes whole day directories** that are fully expired. Only sealed,
   non-current day directories are removed, so it never competes with active writes.
+- Per-metric-prefix overrides: `retention.json` accepts an optional `prefixes` array
+  (`[{"prefix":"temp.","retentionDays":7}]`, up to 256 rules, prefix 1..512 UTF-8 bytes). For each
+  metric the longest matching prefix rule wins, then the database `retentionDays`, then the global
+  default (`0` = keep forever).
 - Read the effective value offline with `rtdbctl retention plant_a` (shows
   `(not set; the global default applies)` when no override exists).
-- Force a sweep now from Form A: `await rtdb.runRetention()`.
+- Force a sweep now from Form A: `await rtdb.runRetention()`; both Node and Go run the sweep on the
+  hourly background timer.
 
-Retention is also why day directories exist: expiry is a directory deletion, not a segment merge, so
-there is no compaction pressure.
+Retention is also why day directories exist: an online sweep deletes a day directory only when **all**
+metrics in it are expired. Days with mixed expiry are physically cleaned by the offline
+`rtdbctl compact --expire` command, which rewrites each segment dropping only expired blocks (kept
+blocks are copied byte-for-byte, `.seg`/`.idx` replaced atomically, days with a non-empty WAL skipped;
+see 03 §2.16 and `spec/format/files-v1.md` §8.4).
 
 ## 7. Repair
 
@@ -334,7 +356,7 @@ Suggested baselines for `GET /api/v1/status` and `/metrics`:
 | `wal.outstandingBatches` (`rtdb_wal_outstanding_batches`) | Steady state returns to 0 within each flush interval (default `write.flushIntervalMs=5000`); short bursts are normal. If it stays >0 with no `429`s, the FIFO head is pinned by an idle metric's small buffer (an idle metric is force-released after 12 consecutive fallback sweeps; a still-growing metric that never reaches `blockMinPoints` is force-released after at most 180 sweeps, see 11 §6.2); watch `wal.pendingBytes` and safe-point log hints alongside | When it stays elevated, check disk / flush latency and metric activity |
 | `segments.bytesToday` (`rtdb_segments_bytes_today`) | Cumulative bytes written today, reset daily; baseline = the previous day's total and recent hourly average (production observation on 2026-12-15: 171 MB for the previous day, ~206.8 MB by 13:15 today ≈ 15.7 MB/h ≈ 376 MB/day) | Compare against available space to estimate remaining days (14 GB available ≈ 37 days) and set retention and disk alerts accordingly |
 
-Production disk snapshot on 2026-12-15: `/home/ss-rtdb` ~4.0 GB (including the undeleted `discarded-wal-20261212` archive of ~3.0 GB), `/` 59 GB at 76% used with ~14 GB available; six active system databases wrote ~206.8 MB that day. Note that `retentionDays:0` keeps data forever and the Go runtime currently has no automatic retention sweep timer, so capacity planning must rely on the baseline alerts above.
+Production disk snapshot on 2026-12-15: `/home/ss-rtdb` ~4.0 GB (including the undeleted `discarded-wal-20261212` archive of ~3.0 GB), `/` 59 GB at 76% used with ~14 GB available; six active system databases wrote ~206.8 MB that day. Note that `retentionDays:0` keeps data forever (the hourly retention sweep only deletes days older than the configured policy), so capacity planning must rely on the baseline alerts above.
 
 Prometheus alert rule example:
 
@@ -382,6 +404,9 @@ groups:
 | Segment index cache ceiling | One block index per segment (~120 B per block), globally capped at 400 000 entries (tens of MB) with LRU eviction; sealed segments are parsed once and reused, active segments only scan the appended blocks (effective 2026-10-18) |
 | Block count under high write rates | ↑ `write.flushIntervalMs` (default 5 s): blocks ≈ metrics × 86400 / `flushIntervalMs`×1000, i.e. 17 280 blocks per metric per day; the block count drives index size and active-segment scan cost, so raise this first on write-heavy instances |
 | Event-loop blocking under high write rates | The fallback flush runs in slices (yield every 2 metrics, one `fsync` per sweep): measured at 20k points/s, the worst single-sweep stall dropped from ~210–275 ms to ≤58 ms; residual spikes ≈ the write batches themselves (a 20k-point batch costs ~40–65 ms), which can be smoothed with smaller client batches or a larger `flushIntervalMs` |
+| Diagnose where the bytes go | `rtdbctl diagnose [<db>] --json` reports blocks, points/block, block-header ratio, intra-segment index ratio, `.idx` mirror ratio, codec mix and flag mix per day/library; read-only, no lock |
+| Drop the per-block receive-time window | `write.receivedTime: false` omits the 16 B receive window (flag bit3) on new blocks; saves 16 B per block and drops the `received` query field for those blocks |
+| Keep history bounded without losing long-term trends | Set a short `retentionDays` on the raw database and enable `rollup` to write `avg`/`sum`/... of completed `windowMs` windows into a summary database (`rollup.targetDatabase`, metadata label/unit/tags copied; `rollup.sourceDatabases` empty = all non-target databases). Ticks recompute the trailing `rollup.lookbackWindows` completed windows and rely on idempotent duplicate writes, so no checkpoint file exists; rollup points are stored as ordinary f64 v1 blocks |
 
 Reference budgets: idle footprint well under 100 MB RSS; 10 000 mixed-period metrics stay under ~500 MB.
 Query-side memory is decoupled from the hit point count (see the table above); long-range queries no
@@ -446,3 +471,7 @@ rtdbctl archive plant_a            # review cold archives
 | 2026-12-19 | §1 two-level metadata is now strictly preloaded during `open()`: WAL replay entries are grouped by local target day and merged as stable-key overlays into both metadata levels (including WAL-only days); failures degrade to a warning and are retried by `metricCount` | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 adds the v2 per-metric `metricInfo` (name / probed value type / label / unit / tags) and the `GET` / `PUT /api/v1/metrics/{db}/metadata` endpoints (see 04 §5.1); contract pointer updated to `spec/format/database-metrics-v1.md` v2.0 | Tencent Hunyuan Hy |
 | 2026-12-24 | §7 / §8 / §9.1 add full-disk handling: WAL append-failure rollback and poisoning semantics, explicit `repair --recover-wal` salvage with the "after the disk filled up" steps, the `write.minFreeBytes` low-watermark guard, and `StartLimitIntervalSec=300` / `StartLimitBurst=5` in the systemd unit | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §10 tuning table adds the read-only `rtdbctl diagnose` block-level diagnostics and `write.receivedTime: false` (omit the 16 B per-block receive-time window) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §10 tuning table adds the scheduled `rollup` row (short raw retention + summary database; idempotent trailing-window recomputation, metadata copy, f64 v1 blocks) | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1 layout adds `aliases.json` (read-side metric aliases) and `tag-index.json` (derived inverted tag index); §6 documents `retention.json` prefix rules and offline `compact --expire` for mixed-expiry days; corrected the disk-snapshot note (both runtimes now run the hourly retention sweep) | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §1 sealing notes that the `.idx` mirror is written for format version 1 only; format version 2 (`write.formatVersion: 2`) seals without `.idx` and detects sealing by block scan + footer probe | DeepSeek-V4.1-Flash |

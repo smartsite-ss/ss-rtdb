@@ -180,7 +180,10 @@ async function runSegmentDecodeCase(fixtureRelative: string): Promise<void> {
     const dayDirectory = join(dataDir, data.database, String(data.date).padStart(8, '0'));
     mkdirSync(dayDirectory, { recursive: true });
     writeFileSync(join(dayDirectory, data.fileName), Buffer.from(data.fileHex, 'hex'));
-    writeFileSync(join(dayDirectory, data.fileName.replace(/\.seg$/, '.idx')), Buffer.from(data.indexHex, 'hex'));
+    // Format v1 segments carry the `.idx` mirror; format v2 seals without it (indexHex is empty).
+    if (data.indexHex.length > 0) {
+      writeFileSync(join(dayDirectory, data.fileName.replace(/\.seg$/, '.idx')), Buffer.from(data.indexHex, 'hex'));
+    }
 
     const engine = new RtdbEngine({ dataDir });
     await engine.open();

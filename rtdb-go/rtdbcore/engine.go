@@ -7,15 +7,12 @@ package rtdbcore
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 
-	"smartsite.top/ss-rtdb/rtdb-go/internal/atomicfile"
 	rtdberrors "smartsite.top/ss-rtdb/rtdb-go/rtdbcore/errors"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/format"
 	"smartsite.top/ss-rtdb/rtdb-go/rtdbcore/index"
@@ -28,8 +25,6 @@ import (
 )
 
 const (
-	// retentionFileName is the per-database retention override (files-v1 §4.1).
-	retentionFileName = "retention.json"
 	// durabilityFlushIntervalMs bounds the ticker period used by the periodic fallback flush.
 	durabilityFlushIntervalMs = 5_000
 
@@ -81,6 +76,10 @@ type Engine struct {
 	metricMetadataVerified map[string]bool
 	metricMetadataEpoch    map[string]int64
 
+	// metricAliases caches each database's aliases.json map (loaded lazily; read-side only).
+	aliasMu       sync.RWMutex
+	metricAliases map[string]map[string]string
+
 	// bytesTodayCache avoids re-statting every day directory on interleaved /status and /metrics
 	// scrapes. The caller holds writeMu; writes and read-state invalidation clear it.
 	bytesTodayCache struct {
@@ -94,8 +93,9 @@ type Engine struct {
 	queryCount   int64
 	querySamples []float64
 
-	stopCh chan struct{}
-	doneCh chan struct{}
+	stopCh     chan struct{}
+	doneCh     chan struct{}
+	rollupDone chan struct{}
 
 	openedAt             int64
 	firstWriteEpochMs    int64
@@ -120,6 +120,9 @@ type database struct {
 	// (inherit the global default) from an explicit 0 (keep forever).
 	retentionDays        int
 	hasRetentionOverride bool
+
+	// retentionPrefixes holds the metric-prefix rules read from retention.json (longest prefix wins).
+	retentionPrefixes []retention.PrefixRule
 
 	// qualityStore is the per-database `quality.json` override; empty means inherit the global policy.
 	qualityStore       QualityStorePolicy
@@ -181,8 +184,10 @@ func Open(ctx context.Context, options Options) (*Engine, error) {
 		metricCounts:           make(map[string]*metricCountEntry),
 		metricMetadataVerified: make(map[string]bool),
 		metricMetadataEpoch:    make(map[string]int64),
+		metricAliases:          make(map[string]map[string]string),
 		stopCh:                 make(chan struct{}),
 		doneCh:                 make(chan struct{}),
+		rollupDone:             make(chan struct{}),
 		openedAt:               time.Now().UnixMilli(),
 	}
 	if err := engine.restore(); err != nil {
@@ -190,6 +195,7 @@ func Open(ctx context.Context, options Options) (*Engine, error) {
 		return nil, err
 	}
 	go engine.flushLoop(time.Duration(normalized.FlushIntervalMs) * time.Millisecond)
+	go engine.rollupLoop()
 	return engine, nil
 }
 
@@ -280,6 +286,7 @@ func (e *Engine) openDatabase(name string) (*database, error) {
 		Database:          name,
 		MaxBytes:          e.options.SegmentMaxBytes,
 		MaxSegmentsPerDay: e.options.SegmentMaxPerDay,
+		FormatVersion:     e.options.FormatVersion,
 	})
 	if err != nil {
 		_ = log.Close()
@@ -297,9 +304,16 @@ func (e *Engine) openDatabase(name string) (*database, error) {
 		_ = appender.Close()
 		return nil, err
 	}
-	if days, ok := readRetentionDays(filepath.Join(e.dataDir, name, retentionFileName)); ok {
-		context.retentionDays = days
-		context.hasRetentionOverride = true
+	if policy, ok, policyErr := retention.ReadRetentionPolicy(filepath.Join(e.dataDir, name)); policyErr != nil {
+		_ = log.Close()
+		_ = appender.Close()
+		return nil, policyErr
+	} else if ok {
+		if policy.RetentionDays != nil {
+			context.retentionDays = *policy.RetentionDays
+			context.hasRetentionOverride = true
+		}
+		context.retentionPrefixes = policy.Prefixes
 	}
 	if store, ok, err := retention.ReadQualityStore(e.dataDir, name); err != nil {
 		_ = log.Close()
@@ -446,6 +460,7 @@ func (e *Engine) Close(ctx context.Context) error {
 	e.mu.Unlock()
 
 	<-e.doneCh
+	<-e.rollupDone
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 
@@ -650,16 +665,77 @@ func (e *Engine) HasMetric(ctx context.Context, database string, metric string) 
 	if err := e.ready(ctx); err != nil {
 		return false, err
 	}
+	resolved := e.ResolveMetricAlias(database, metric)
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	context, ok := e.existingDatabase(database)
 	if !ok {
 		return false, nil
 	}
-	if _, found := context.summaries[metric]; found {
+	if _, found := context.summaries[resolved]; found {
 		return true, nil
 	}
-	return context.writer.hasBuffered(metric), nil
+	return context.writer.hasBuffered(resolved), nil
+}
+
+// ResolveMetricAlias follows the database's aliases.json mapping (transitively, hop-limited; an
+// unknown name, cycle or over-long chain returns the requested name unchanged). Read-side only.
+func (e *Engine) ResolveMetricAlias(database string, metric string) string {
+	return store.ResolveMetricAlias(e.loadMetricAliases(database), metric)
+}
+
+// loadMetricAliases loads (and caches) the database's alias map; missing/invalid file yields an empty map.
+func (e *Engine) loadMetricAliases(database string) map[string]string {
+	e.aliasMu.RLock()
+	cached, ok := e.metricAliases[database]
+	e.aliasMu.RUnlock()
+	if ok {
+		return cached
+	}
+	aliases := map[string]string{}
+	if record, valid := store.ReadMetricAliases(filepath.Join(e.dataDir, database), database); valid {
+		aliases = record.Aliases
+	}
+	e.aliasMu.Lock()
+	e.metricAliases[database] = aliases
+	e.aliasMu.Unlock()
+	return aliases
+}
+
+// ListMetricNamesByTags returns the metric names matching all (key, value) metadata tag pairs (AND),
+// sorted by UTF-8 bytes. Uses the derived tag-index.json cache, rebuilding it from metrics.json when
+// stale or missing.
+func (e *Engine) ListMetricNamesByTags(ctx context.Context, database string, filter [][2]string) ([]string, error) {
+	if err := e.ready(ctx); err != nil {
+		return nil, err
+	}
+	directory := filepath.Join(e.dataDir, database)
+	record, ok := store.ReadValidDatabaseMetricsFile(directory, database)
+	if !ok {
+		metadata, err := e.ListMetricMetadata(ctx, database)
+		if err != nil {
+			return nil, err
+		}
+		record, ok = store.ReadValidDatabaseMetricsFile(directory, database)
+		if !ok {
+			matches := make([]string, 0)
+			for _, entry := range metadata {
+				matched := true
+				for _, pair := range filter {
+					if entry.Tags[pair[0]] != pair[1] {
+						matched = false
+						break
+					}
+				}
+				if matched {
+					matches = append(matches, entry.Name)
+				}
+			}
+			sort.Strings(matches)
+			return matches, nil
+		}
+	}
+	return store.QueryTagIndex(directory, record, filter), nil
 }
 
 // SetRetention writes the per-database retention override (clamped to 0..3650; 0 = keep forever).
@@ -683,12 +759,17 @@ func (e *Engine) SetRetention(ctx context.Context, database string, days int) er
 	if err := os.MkdirAll(databaseDirectory, 0o755); err != nil {
 		return rtdberrors.Wrap(rtdberrors.CodeIO, err, "engine: create the database directory %s", databaseDirectory)
 	}
-	payload := []byte(`{"retentionDays":` + strconv.Itoa(clamped) + "}\n")
-	if err := atomicfile.Write(filepath.Join(databaseDirectory, retentionFileName), payload, 0o644); err != nil {
+	policy, _, policyErr := retention.ReadRetentionPolicy(databaseDirectory)
+	if policyErr != nil {
+		return policyErr
+	}
+	if err := retention.WriteRetentionPolicyFile(databaseDirectory, clamped, policy.Prefixes); err != nil {
 		return err
 	}
 	if context, ok := e.existingDatabase(database); ok {
 		context.retentionDays = clamped
+		context.hasRetentionOverride = true
+		context.retentionPrefixes = policy.Prefixes
 	}
 	return nil
 }
@@ -1005,25 +1086,4 @@ func (d *database) blockedMetrics() []string {
 	}
 	sort.Strings(metrics)
 	return metrics
-}
-
-func readRetentionDays(path string) (int, bool) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return 0, false
-	}
-	var payload struct {
-		RetentionDays *int `json:"retentionDays"`
-	}
-	if err := json.Unmarshal(content, &payload); err != nil || payload.RetentionDays == nil {
-		return 0, false
-	}
-	days := *payload.RetentionDays
-	if days < 0 {
-		days = 0
-	}
-	if days > 3650 {
-		days = 3650
-	}
-	return days, true
 }

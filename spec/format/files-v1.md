@@ -1,6 +1,6 @@
 # 数据目录与文件格式 v1
 
-> 版本 v1.2 · 2026-12-19 · `formatVersion` = 1 · 常量见 [`constants.json`](./constants.json) 的 `files` / `auth` 段
+> 版本 v1.4 · 2026-12-29 · `formatVersion` = 1 · 常量见 [`constants.json`](./constants.json) 的 `files` / `auth` 段
 >
 > 本文件定义段文件与 WAL 之外的**全部落盘对象**：目录布局、命名规则、锁文件、数据库级策略文件、
 > 认证文件（静态令牌 / 用户 / API 令牌）、归档与备份布局。段文件与 WAL 分别见
@@ -18,9 +18,11 @@
 │   ├── retention.json                # 可选：本库保留天数
 │   ├── quality.json                  # 可选：本库质量落盘策略
 │   ├── metrics.json                  # 可选：库级指标清单（派生缓存，见 database-metrics-v1.md）
+│   ├── aliases.json                  # 可选：指标别名映射（读侧类型迁移，见 §8.2）
+│   ├── tag-index.json                # 可选：标签倒排索引（派生缓存，见 §8.3）
 │   ├── {yyyyMMdd}/                   # 日目录，本地时区
 │   │   ├── {yyyyMMdd}-{NNN}.seg
-│   │   ├── {yyyyMMdd}-{NNN}.idx      # 仅封口段
+│   │   ├── {yyyyMMdd}-{NNN}.idx      # 仅封口段（仅格式 v1；格式 v2 不写 .idx，见 segment-v2.md §1）
 │   │   ├── {yyyyMMdd}.metrics        # 可选：日指标清单（派生缓存，见 day-metrics-v1.md）
 │   │   └── {yyyyMMdd}.wal
 │   └── …
@@ -39,10 +41,12 @@
 | 用户名 | `^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`（1..64 字符，字母开头） |
 | 日目录 | `^[0-9]{8}$`，`yyyyMMdd`，**服务端本地时区** |
 | 段文件 | `{yyyyMMdd}-{NNN}.seg`，`NNN` 为 `001..999` |
-| 索引镜像 | 与段同名 `.idx` |
+| 索引镜像 | 与段同名 `.idx`（仅格式 v1 封口段写；格式 v2 不写） |
 | 回填段 | `{yyyyMMdd}.bfill.seg` / `{yyyyMMdd}.bfill.idx`（v0.1.0 不写） |
 | 日指标清单 | `{yyyyMMdd}.metrics`（可选派生缓存，可删除可重建，见 [`day-metrics-v1.md`](./day-metrics-v1.md)） |
 | 库级指标清单 | `{database}/metrics.json`（可选派生缓存，可删除可重建，见 [`database-metrics-v1.md`](./database-metrics-v1.md)） |
+| 指标别名 | `{database}/aliases.json`（可选运维配置，读侧重定向，见 §8.2） |
+| 标签倒排索引 | `{database}/tag-index.json`（可选派生缓存，可删除可重建，见 §8.3） |
 | WAL | `{yyyyMMdd}.wal` |
 | 归档 | `{yyyyMMdd}.tar.gz`，内部条目以 `{yyyyMMdd}/` 为前缀 |
 
@@ -64,12 +68,17 @@
 ### 4.1 `retention.json`
 
 ```json
-{ "retentionDays": 30 }
+{ "retentionDays": 30, "prefixes": [{ "prefix": "temp.", "retentionDays": 7 }] }
 ```
 
 - `retentionDays` 为非负整数，读取时钳位到 `0..3650`；`0` = 永久保留。
-- 字段缺失/类型不符/JSON 损坏 → 视为未设置（沿用全局 `retentionDays`）。
-- 写入内容固定为 `{"retentionDays":N}\n`（单行 + 换行）。
+- `prefixes` 为可选的按指标前缀覆盖规则数组：每项 `prefix` 为 1..512 字节的 UTF-8 字符串，`retentionDays` 为整数（钳位到 `0..3650`）。
+  空/超长前缀、非整数 `retentionDays` 或非对象条目被**跳过**；最多接受 256 条规则（超出部分忽略），重复前缀以后出现的条目为准。
+- 字段缺失/类型不符/JSON 损坏 → 视为未设置（沿用全局 `retentionDays`）；`retentionDays` 无效但 `prefixes` 有效时前缀规则仍生效。
+- 某指标的生效保留天数按「最长匹配前缀规则 → 本库 `retentionDays` → 全局默认」依次决定；在线保留扫描仅在**当日全部指标均已过期**时整日删除，
+  混合过期需离线 `rtdbctl compact --expire` 重写段（见 §8.4 与 `../cli/commands.md`）。
+- 写入内容单行 + 结尾换行：无前缀规则时为 `{"retentionDays":N}\n`；有前缀规则时为
+  `{"retentionDays":N,"prefixes":[{"prefix":"…","retentionDays":…},…]}\n`，其中 `prefixes` **按 `prefix` 的 UTF-8 字节序升序**排列（与 Node/Go 编码逐字节一致）。
 
 ### 4.2 `quality.json`
 
@@ -171,6 +180,7 @@ scrypt$16384$8$1$<saltHex>$<derivedKeyHex>
 ├── {yyyyMMdd}/…            # 完整备份：全部日目录
 ├── retention.json          # 存在时一并复制
 ├── quality.json            # 存在时一并复制
+├── aliases.json            # 存在时一并复制（整库与范围备份均包含）
 └── manifest.json           # 仅范围备份写入
 ```
 
@@ -210,17 +220,46 @@ scrypt$16384$8$1$<saltHex>$<derivedKeyHex>
 - 该文件不参与备份范围清单（`manifest.json` 的 `days` 仍只列日目录）；整库备份会随库目录整体复制，
   恢复后立即重建。
 
+## 8.2 指标别名 `aliases.json`
+
+- 库目录根部的可选**运维配置**（不是派生缓存），用于值类型迁移：新类型写入新 metric，旧名通过别名在读侧重定向，段文件不改写。
+- 内容为单行紧凑 JSON + 结尾换行，键按 UTF-8 字节序升序：
+  `{"version":1,"database":"plant","aliases":{"old.metric":"new.metric"}}\n`。
+- 校验：`version` 必须为 1、`database` 与所在库一致、`aliases` 为对象；每个键与值均为 1..512 字符的字符串，禁止自映射（`a -> a`）。
+  文件缺失、超过 4 MiB 或校验失败时按空别名表处理（不阻塞查询）。
+- 解析语义：读侧按 `old -> target -> …` 传递解析，最多 16 跳；未知名称、环或超长链返回请求名本身（不报错）。
+  `range` / `last` / `lastMany` / `count` / `aggregate` / `at` / `hasMetric` 均先解析别名再读取目标指标，
+  `range` 响应中的 `metricName` 仍是请求名。写路径不解析别名。
+- 由离线命令 `rtdbctl alias`（见 `../cli/commands.md`）维护；服务进程按库缓存别名表，离线修改后需重启服务生效。
+
+## 8.3 标签倒排索引 `tag-index.json`
+
+- 库目录根部的**派生缓存**，由 `metrics.json` 的 `metricInfo[].tags` 建立：每个 `(key, value)` 对映射到携带该标签的指标名升序数组。
+- 内容为单行紧凑 JSON、**无结尾换行**：
+  `{"version":1,"database":"plant","fingerprint":"<metrics.json 指纹>","entries":[{"key":"site","value":"A","metrics":["m.a"]}]}`。
+  `entries` 按 `(key, value)` 的 UTF-8 字节序升序，`metrics` 按 UTF-8 字节序升序且去重。
+- `fingerprint` 必须等于当前 `metrics.json` 的指纹；文件缺失、校验失败或指纹不一致时由 `metrics.json` 重建并原子写回，
+  因此删除该文件是安全的。每次写入 `metrics.json` 时同步刷新。
+- 查询语义为全部 `(key, value)` 对同时满足（AND），结果按指标名 UTF-8 字节序升序；`POST /api/v1/query/batch` 的纯标签选择直接使用该索引。
+
+## 8.4 离线细粒度保留压缩 `compact`
+
+- 在线保留扫描以日目录为最小删除单位（整日全部指标过期才删除）；混合指标过期由离线 `rtdbctl compact [--expire]` 按块重写当日段：
+  仅丢弃生效保留天数已过期的指标块，保留块字节不变，重算段头标志 / Footer CRC / 索引区并原子替换 `.seg` 与 `.idx`；
+  段内无剩余块时删除该段，日目录无剩余段时整日删除并计入 `deletedDays`；WAL 非空的日直接跳过（`skippedDays`），避免丢失未刷盘点。
+  缺省为干跑（只统计不改文件），加 `--expire` 才落盘；完成后刷新受影响日的派生指标清单。命令语法与 JSON 载荷见 `../cli/commands.md`。
+
 ## 9. 原子写入约定
 
-所有小型配置文件（策略、用户、令牌、清单、`.idx`）统一使用：
+所有小型配置文件（策略、用户、令牌、清单、`aliases.json`、`tag-index.json`、`.idx`）统一使用：
 
 1. 写同目录临时文件 `<目标>.tmp`；
 2. `fsync` 临时文件；
 3. `rename` 覆盖目标（同卷原子）；
 4. 失败时删除临时文件并报 `E_IO`。
 
-JSON 文档统一 `2` 空格缩进 + 结尾换行；单行策略文件（`retention.json`、`quality.json`）与派生指标清单
-（`{yyyyMMdd}.metrics`、`metrics.json`，单行紧凑 JSON 无结尾换行）除外。
+JSON 文档统一 `2` 空格缩进 + 结尾换行；单行策略文件（`retention.json`、`quality.json`、`aliases.json`）与派生缓存
+（`{yyyyMMdd}.metrics`、`metrics.json`、`tag-index.json`，单行紧凑 JSON 无结尾换行）除外。
 扫描器必须忽略 `*.tmp`——它不匹配任何正式文件名。
 
 ## 10. 尚未写入的文件
@@ -237,3 +276,5 @@ JSON 文档统一 `2` 空格缩进 + 结尾换行；单行策略文件（`retent
 | v1.0 | 2026-12-05 | 首版：数据根目录布局、库/用户/日目录/段/归档命名规则、`lock` 的 O_EXCL 语义与存活判定、`retention.json` 与 `quality.json` 结构与回退规则、静态令牌/用户库/API 令牌库字段（口令 scrypt 串、令牌仅存 SHA-256、`lastUsedAt` 不落盘）、归档与备份布局及范围备份清单、tmp+rename 原子写入约定、未写入文件的显式边界 | DeepSeek-V4.1-Flash |
 | v1.1 | 2026-12-19 | §1 目录布局与 §2 命名表新增日指标清单 `{yyyyMMdd}.metrics`（可选派生缓存）；新增 §8「日指标清单」并链接 `day-metrics-v1.md`，原 §8/§9 顺延为 §9/§10；§9 原子写入约定注明 `.metrics` 为单行紧凑 JSON 无结尾换行 | DeepSeek-V4.1-Flash |
 | v1.2 | 2026-12-19 | §1 目录布局与 §2 命名表新增库级指标清单 `{database}/metrics.json`（二级派生缓存）；新增 §8.1 并链接 `database-metrics-v1.md`，说明其不进入备份范围清单但随整库备份复制；§9 原子写入约定补充 `metrics.json` 为单行紧凑 JSON 无结尾换行 | DeepSeek-V4.1-Flash |
+| v1.3 | 2026-12-28 | §1 目录布局、§2 命名表与 §7.2 备份布局新增 `aliases.json`（指标别名，读侧类型迁移）与 `tag-index.json`（标签倒排索引派生缓存）；§4.1 `retention.json` 扩展可选 `prefixes` 前缀保留规则（最长前缀生效、256 条上限、编码按 UTF-8 前缀排序）；新增 §8.2 / §8.3 / §8.4 说明别名解析、标签索引与离线 `compact`；§9 原子写入约定补充两类新文件 | DeepSeek-V4.1-Flash |
+| v1.4 | 2026-12-29 | §1 目录布局与 §2 命名表注明 `.idx` 索引镜像仅格式 v1 封口段写出，格式 v2 段不写 `.idx`（见 `segment-v2.md`） | DeepSeek-V4.1-Flash |

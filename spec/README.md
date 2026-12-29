@@ -30,6 +30,7 @@
 | [`compat.json`](./compat.json) | 契约版本号（format / api / config / cli）与产品版本 | ✅ |
 | [`format/constants.json`](./format/constants.json) | 段 / WAL / 索引 / 认证文件的全部数值常量 | ✅ |
 | [`format/segment-v1.md`](./format/segment-v1.md) | 段文件 v1：Header、Block、Footer、索引区、`.idx` 镜像、CRC 范围 | ✅ |
+| [`format/segment-v2.md`](./format/segment-v2.md) | 段文件 v2（`SSRTDB02`）：无 `.idx`、字典索引区、稀疏质量段、引擎默认省略接收时间窗 | ✅ |
 | [`format/walfile-v1.md`](./format/walfile-v1.md) | WAL 行格式、批次与安全点、截断与接管规则 | ✅ |
 | [`format/files-v1.md`](./format/files-v1.md) | 目录布局、文件名、`lock` / `retention.json` / 用户与令牌 JSON、口令哈希串 | ✅ |
 | [`format/day-metrics-v1.md`](./format/day-metrics-v1.md) | 日指标清单 `{yyyyMMdd}.metrics`：路径、JSON、段指纹、校验与重建规则 | ✅ |
@@ -132,3 +133,4 @@ Go 侧的黄金文件由 `RTDB_GO_UPDATE_GOLDEN=1 go test ./...`（在 `rtdb-go/
 | v1.4 | 2026-12-05 | `conformance/` 交付（G2）：仓库根目录、`format/cases.json` 用例目录（段解码 / WAL 解码 / 用户哈希 / 令牌哈希 / 锁文档 5 例）与双端运行器 `run.mjs`（Node 半边 `rtdb-node/__tests__/conformance.format.test.ts` + Go 半边 `rtdb-go/conformance/`）；§2 状态表登记 ✅ | GLM-5.3-Flash |
 | v1.5 | 2026-12-19 | §2 状态表新增 `format/day-metrics-v1.md`（日指标清单派生缓存格式：路径、JSON、指纹、校验与重建）；`files-v1.md` 升至 v1.1 登记 `.metrics` 命名，`fixtures/files/day-metrics.json` 与 `conformance` 用例 `FMT-DAYMETRICS-01` 覆盖跨运行时字节一致 | DeepSeek-V4.1-Flash |
 | v1.6 | 2026-12-19 | §2 状态表新增 `format/database-metrics-v1.md`（二级库级指标清单：级联更新、快速路径与范围重建）；同步 `files-v1.md` v1.2、`constants.json` 库级常量、`cli/commands.md` v1.2 的 `metadata rebuild`，新增 `fixtures/files/database-metrics.json` 与 `FMT-DBMETRICS-01`，Go 写 → Node 读门禁覆盖 Go 侧 `metrics.json` | DeepSeek-V4.1-Flash |
+| v1.7 | 2026-12-29 | §2 状态表新增 `format/segment-v2.md`（格式版本 2：`SSRTDB02`、无 `.idx` 镜像、字典索引区、稀疏质量段 bit4 与 `reserved` 长度、引擎默认省略接收时间窗）；`constants.json` 补 `formatVersions` / `magicAsciiV2` / `qualitySparse` / `blockFlagMask`；新增 `fixtures/segment/v2.json` 与 `FMT-SEG-02` 跨运行时用例 | DeepSeek-V4.1-Flash |

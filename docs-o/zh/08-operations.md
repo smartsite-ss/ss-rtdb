@@ -9,8 +9,10 @@
 ├── rtdb-tokens.json          # API 令牌目录（仅哈希）
 ├── archive/                  # 冷归档：{db}/yyyyMMdd.tar.gz
 └── {database}/
-    ├── retention.json        # 按库保留策略覆盖值（可选）
+    ├── retention.json        # 按库保留策略覆盖值 + 可选按指标前缀规则
     ├── metrics.json          # 库级指标清单（派生缓存、可重建；聚合日级清单）
+    ├── aliases.json          # 指标别名（读侧类型迁移，可选运维配置）
+    ├── tag-index.json        # 标签倒排索引（派生缓存；由 metrics.json 重建）
     └── 20261017/             # 日目录 —— 保留 / 备份 / 故障隔离的单位
         ├── 20261017-000.seg  # 按容量滚动的段文件（已封存的段只读且不可变）
         ├── 20261017-000.idx  # 段内索引快照（可由 .seg 重建）
@@ -39,6 +41,14 @@
   两级不一致时，用 `rtdbctl metadata rebuild <db> [--from <yyyyMMdd>] [--to <yyyyMMdd>]` 按时间段修复
   （见 03 §2.14）。v2 起库级清单还含逐指标展示元数据 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签），
   由 `GET` / `PUT /api/v1/metrics/{db}/metadata` 读写（见 04 §5.1）；契约见 `spec/format/database-metrics-v1.md`。
+- **指标别名**（`aliases.json`）= 可选的运维配置映射 `旧指标名 -> 目标指标名`，用于读侧类型迁移：
+  段字节不改写，全部查询原语在读取前按别名传递解析（最多 16 跳；成环时回退为请求名），结果仍使用请求名。
+  由离线命令 `rtdbctl alias` 维护（见 03 §2.15）；运行中的服务按库缓存别名表，修改后需重启服务。
+  整库与范围备份都会复制该文件。契约见 `spec/format/files-v1.md` §8.2。
+- **标签倒排索引**（`tag-index.json`）= 由 `metrics.json` 的 `metricInfo` 标签建立的派生缓存：
+  每个 `(key, value)` 映射到携带该标签的指标名升序数组，并绑定 `metrics.json` 的指纹。
+  每次写入指标元数据时同步刷新，缺失或过期时按需重建，删除是安全的；仅按标签选择的
+  `POST /api/v1/query/batch` 直接读取该索引。契约见 `spec/format/files-v1.md` §8.3。
 
 ### 1.1 段文件的生成与滚动规则
 
@@ -64,8 +74,9 @@
 
 封口（seal）= 段文件终结，之后不可再追加（拷走即备份）。触发：容量滚动、跨天、停机 `close()`。
 动作：写 Footer（16 B，CRC 覆盖段头 + 索引偏移）→ 写段内索引区 → fsync → 关写句柄 → 原子重写
-`.idx` 镜像。`.idx` 丢失或损坏时由启动恢复按扫块结果重建；进程被强制终止（未封口）不影响读取，
-但该段没有 `.idx` 镜像，恢复时索引在内存中重建。
+`.idx` 镜像（仅格式 v1）。`.idx` 丢失或损坏时由启动恢复按扫块结果重建；进程被强制终止（未封口）不影响读取，
+但该段没有 `.idx` 镜像，恢复时索引在内存中重建。格式版本 2（`write.formatVersion: 2`）封口时不写 `.idx`，
+封口判定改由块扫描 + Footer 探测完成（见 11 §2.5 与 `spec/format/segment-v2.md`）。
 
 ## 2. 数据根锁
 
@@ -167,13 +178,18 @@ rtdbctl archive plant_a 20261015   # 把该日打包到 {dataDir}/archive/plant_
 - 全局默认值：配置文件中的 `retentionDays`（`0` = 永久保留）。
 - 按库覆盖：`rtdbctl retention plant_a 90` 或 `PUT /api/v1/retention/plant_a`，
   持久化到 `{dataDir}/{db}/retention.json`，重启后仍然有效。
+- 按指标前缀覆盖：`retention.json` 支持可选 `prefixes` 数组
+  （`[{"prefix":"temp.","retentionDays":7}]`，最多 256 条，前缀 1..512 字节 UTF-8）。某指标的生效天数按
+  「最长匹配前缀规则 → 库级 `retentionDays` → 全局默认」依次决定（`0` = 永久保留）。
 - 清理按定时器运行，只**删除完全过期的整个日目录**。只有已封存、非当日的日目录会被删除，
-  因此不会与活跃写入竞争。
+  因此不会与活跃写入竞争；Node 与 Go 均按每小时后台定时器执行保留扫描。
 - 用 `rtdbctl retention plant_a` 离线读取生效值（无覆盖时显示
   `(not set; the global default applies)`，即未设置、沿用全局默认）。
 - 形态 A 可立即强制执行一次清理：`await rtdb.runRetention()`。
 
-保留策略也正是日目录存在的原因：过期即删除目录，而不是做段合并，因此没有压实压力。
+保留策略也正是日目录存在的原因：在线扫描只有在**当日全部指标均已过期**时才删除整个日目录；混合过期日由离线
+`rtdbctl compact --expire` 物理清理——逐个段重写，只丢弃已过期指标的块（保留块按原字节复制，`.seg`/`.idx`
+原子替换，WAL 非空的日跳过）；见 03 §2.16 与 `spec/format/files-v1.md` §8.4。
 
 ## 7. 修复
 
@@ -301,7 +317,7 @@ WatchdogSec=0
 | `wal.outstandingBatches`（`rtdb_wal_outstanding_batches`） | 稳态在每次刷盘周期（默认 `write.flushIntervalMs=5000`）内回落到 0；短时积压属正常。若持续 >0 且无 `429`，说明队首批次被停更指标的少量缓冲钉住（停更指标连续 12 次兜底 sweep 后强制解卡；仍在增长但长期达不到 `blockMinPoints` 的指标最多保留 180 次 sweep，见 11 §6.2），应同时观察 `wal.pendingBytes` 与日志中的安全点提示 | 持续积压时检查磁盘 / 刷盘延迟与指标活跃度 |
 | `segments.bytesToday`（`rtdb_segments_bytes_today`） | 今日累计写入容量，按日重置；基线取前一日总量与近期小时均值（生产实例 2026-12-15 观测：前一日 171 MB，当日截至 13:15 约 206.8 MB ≈ 15.7 MB/h ≈ 376 MB/天） | 与可用空间对比估算剩余天数（14 GB 可用 ≈ 37 天），据此设置保留天数与磁盘告警 |
 
-生产实例 2026-12-15 磁盘快照：`/home/ss-rtdb` 约 4.0 GB（其中 `discarded-wal-20261212` 归档约 3.0 GB 未删除），`/` 59 GB 已用 76%、剩余约 14 GB；6 个活跃系统库当日写入约 206.8 MB。注意 `retentionDays:0`（永久保留）且 Go 运行时当前未启用自动保留清理定时器，容量规划必须依赖上述基线告警。
+生产实例 2026-12-15 磁盘快照：`/home/ss-rtdb` 约 4.0 GB（其中 `discarded-wal-20261212` 归档约 3.0 GB 未删除），`/` 59 GB 已用 76%、剩余约 14 GB；6 个活跃系统库当日写入约 206.8 MB。注意 `retentionDays:0` 表示永久保留（每小时保留扫描只清理超过配置保留期的日目录），容量规划必须依赖上述基线告警。
 
 Prometheus 告警规则示例：
 
@@ -349,6 +365,9 @@ groups:
 | 段索引缓存的内存上界 | 每段一份块索引（约 120 B/块），全局上限 40 万条（约几十 MB），满额按 LRU 淘汰；封口段解析一次后长期复用，活跃段只增量扫描新增块（2026-10-18 起生效） |
 | 高写入率下的块数量 | ↑ `write.flushIntervalMs`（默认 5 s）：块数 ≈ 指标数 × 86400 / `flushIntervalMs`×1000，即每天每指标 17 280 块；块数直接决定索引大小与活跃段扫描成本，写率高时优先调大该值 |
 | 高写入率下的事件循环阻塞 | 兜底刷盘按切片执行（每 2 个指标让出一次事件循环，整个 sweep 只做一次段 fsync）：20k 点/s 实测单次 sweep 阻塞由 ~210–275 ms 降至 ≤58 ms；残余尖峰 ≈ 单批写入自身成本（20k 点一批 ~40–65 ms），可通过调小客户端批大小或调大 `flushIntervalMs` 进一步平滑 |
+| 定位存储开销来源 | `rtdbctl diagnose [<db>] --json` 输出每库/每日块数、平均点数每块、块头占比、段内索引占比、`.idx` 镜像占比、codec 与标志分布；只读且不加锁 |
+| 关闭块级接收时间窗 | `write.receivedTime: false` 使新块不再写 16 B 接收时间窗（标志 bit3）；每块省 16 B，这些块查询不返回 `received` 字段 |
+| 在保留长期趋势的同时控制历史占用 | 原始库设置较短 `retentionDays` 并开启 `rollup`，把完整 `windowMs` 窗口的 `avg`/`sum` 等聚合写入汇总库（`rollup.targetDatabase`，同步 label/unit/tags 元数据；`rollup.sourceDatabases` 留空 = 除目标库外全部库）。每个 tick 重算尾部 `rollup.lookbackWindows` 个完整窗口并依赖幂等重复写入，无需检查点文件；汇总点按普通 f64 v1 块存储 |
 
 参考预算：空闲时内存占用远低于 100 MB RSS；1 万个混合周期指标保持在约 500 MB 以内。
 查询侧内存与命中点数解耦（见上表），长区间查询不再随命中点数线性增长。
@@ -411,3 +430,7 @@ rtdbctl archive plant_a            # 复查冷归档
 | 2026-12-19 | §1 两级指标元数据改为 `open()` 启动严格预加载：WAL 重放条目按本地目标日分组、仅取稳定指标名合并为覆盖层刷新两级元数据（含仅有 WAL 的日期），失败降级为告警并由 `metricCount` 重试 | DeepSeek-V4.1-Flash |
 | 2026-12-19 | §1 补充 v2 库级清单的逐指标 `metricInfo`（名称 / 探测值类型 / 显示名 / 单位 / 标签）与 `GET`/`PUT /api/v1/metrics/{db}/metadata` 读写端点（见 04 §5.1）；契约指针指向 `spec/format/database-metrics-v1.md` v2.0 | Tencent Hunyuan Hy |
 | 2026-12-24 | §7 / §8 / §9.1 补充磁盘满治理：WAL 追加失败回滚与中毒语义、`repair --recover-wal` 显式回收与「磁盘写满后的处理」步骤、`write.minFreeBytes` 低水位写保护、systemd 单元补 `StartLimitIntervalSec=300` / `StartLimitBurst=5` | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §10 调优表新增只读块级诊断命令 `rtdbctl diagnose` 与 `write.receivedTime: false`（省略块级 16 B 接收时间窗） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §10 调优表新增 `rollup` 定时汇总行（原始库短保留 + 汇总库；尾部窗口幂等重算、元数据复制、f64 v1 块存储） | DeepSeek-V4.1-Flash |
+| 2026-12-28 | §1 磁盘布局新增 `aliases.json`（读侧指标别名）与 `tag-index.json`（标签倒排索引派生缓存）；§6 补充 `retention.json` 前缀规则与混合过期日的离线 `compact --expire`；修正磁盘快照说明（Node/Go 均已启用每小时保留扫描） | DeepSeek-V4.1-Flash |
+| 2026-12-29 | §1 封口说明补充 `.idx` 镜像仅格式 v1 写出，格式版本 2（`write.formatVersion: 2`）不写 `.idx`，封口判定改块扫描 + Footer 探测 | DeepSeek-V4.1-Flash |

@@ -36,6 +36,16 @@ import {
   extractTarGzipArchive,
   listArchivedDays,
 } from '../../core/src/retention.ts';
+import {
+  hasMetricAliasCycle,
+  metricAliasesFilePath,
+  normalizeAliases,
+  readMetricAliases,
+  writeMetricAliases,
+} from '../../core/src/metric-alias.ts';
+import type { MetricAliasRecord } from '../../core/src/metric-alias.ts';
+import { compactDatabase } from '../../core/src/compaction.ts';
+import type { CompactionOptions, CompactionSummary } from '../../core/src/compaction.ts';
 import { SegmentStore } from '../../core/src/segment-store.ts';
 
 /* ---------- Public types ---------- */
@@ -370,6 +380,116 @@ export function restoreDatabaseDayFromArchive(
     };
   } finally {
     store.close();
+    lock.release();
+  }
+}
+
+/* ---------- compaction (offline, fine-grained retention) ---------- */
+
+export type { CompactionOptions, CompactionSummary } from '../../core/src/compaction.ts';
+
+/** Rewrite day segments dropping expired metric blocks (offline, data root lock acquired in core) */
+export function compactDatabaseOffline(
+  dataDir: string,
+  database: string,
+  options: CompactionOptions,
+): CompactionSummary {
+  return compactDatabase(dataDir, database, options);
+}
+
+/* ---------- aliases (offline) ---------- */
+
+/** Alias listing text; `aliases` is sorted by UTF-8 bytes (empty object when the file is absent) */
+export interface MetricAliasSummary {
+  database: string;
+  aliases: Record<string, string>;
+}
+
+function requireAliasDatabaseDirectory(dataDir: string, database: string): string {
+  const directory = join(resolve(dataDir), database);
+  if (!directoryExists(directory)) {
+    throw new RtdbError(ERROR_CODE.DatabaseNotFound, `Database does not exist: ${directory}`);
+  }
+  return directory;
+}
+
+function readAliasesOrThrow(directory: string, database: string): MetricAliasRecord {
+  const record = readMetricAliases(directory, database);
+  if (record !== null) return record;
+  if (existsSync(metricAliasesFilePath(directory))) {
+    throw new RtdbError(ERROR_CODE.Io, `Metric alias file is invalid: ${metricAliasesFilePath(directory)}`);
+  }
+  return { version: 1, database, aliases: {} };
+}
+
+function validateAliasName(name: string, field: string): void {
+  if (name.length === 0 || Buffer.byteLength(name, 'utf8') > 512) {
+    throw new RtdbError(ERROR_CODE.BadMetricName, `Invalid ${field} metric name: ${name}`);
+  }
+}
+
+/** List a database's metric aliases (read-only, no data root lock needed) */
+export function listMetricAliases(dataDir: string, database: string): MetricAliasSummary {
+  const directory = requireAliasDatabaseDirectory(dataDir, database);
+  const record = readAliasesOrThrow(directory, database);
+  return { database, aliases: record.aliases };
+}
+
+/** Set one alias `old -> target` offline under the data root lock (rejects self mappings and cycles) */
+export function setMetricAlias(
+  dataDir: string,
+  database: string,
+  oldName: string,
+  targetName: string,
+): MetricAliasSummary {
+  validateAliasName(oldName, 'source');
+  validateAliasName(targetName, 'target');
+  if (oldName === targetName) {
+    throw new RtdbError(ERROR_CODE.InvalidPoint, 'Alias source and target must differ');
+  }
+  const directory = requireAliasDatabaseDirectory(dataDir, database);
+  const lock = new DataRootLock({ dataDir: resolve(dataDir) });
+  lock.acquire();
+  try {
+    const record = readAliasesOrThrow(directory, database);
+    const aliases: Record<string, string> = { ...record.aliases, [oldName]: targetName };
+    if (hasMetricAliasCycle(aliases)) {
+      throw new RtdbError(ERROR_CODE.InvalidPoint, `Alias ${oldName} -> ${targetName} would create a cycle`);
+    }
+    const next: MetricAliasRecord = { version: 1, database, aliases: normalizeAliases(aliases) };
+    if (!writeMetricAliases(directory, next)) {
+      throw new RtdbError(ERROR_CODE.Io, `Failed to write the metric alias file: ${metricAliasesFilePath(directory)}`);
+    }
+    return { database, aliases: next.aliases };
+  } finally {
+    lock.release();
+  }
+}
+
+/** Remove one alias offline under the data root lock; returns `removed=false` when it was not mapped */
+export function removeMetricAlias(
+  dataDir: string,
+  database: string,
+  oldName: string,
+): MetricAliasSummary & { removed: boolean } {
+  validateAliasName(oldName, 'source');
+  const directory = requireAliasDatabaseDirectory(dataDir, database);
+  const lock = new DataRootLock({ dataDir: resolve(dataDir) });
+  lock.acquire();
+  try {
+    const record = readAliasesOrThrow(directory, database);
+    const removed = record.aliases[oldName] !== undefined;
+    if (removed) {
+      const aliases: Record<string, string> = { ...record.aliases };
+      delete aliases[oldName];
+      const next: MetricAliasRecord = { version: 1, database, aliases: normalizeAliases(aliases) };
+      if (!writeMetricAliases(directory, next)) {
+        throw new RtdbError(ERROR_CODE.Io, `Failed to write the metric alias file: ${metricAliasesFilePath(directory)}`);
+      }
+      return { database, aliases: next.aliases, removed };
+    }
+    return { database, aliases: record.aliases, removed };
+  } finally {
     lock.release();
   }
 }

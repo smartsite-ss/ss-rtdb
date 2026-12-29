@@ -163,6 +163,33 @@ class RtdbClient:
             offset += self._max_batch_points
         return WriteBatchResult(accepted=accepted, duplicates=duplicates)
 
+    def write_snapshot(
+        self,
+        database: str,
+        timestamp: int,
+        fields: Dict[str, Any],
+    ) -> WriteBatchResult:
+        """Write one snapshot: many metrics sharing a single timestamp in one request.
+
+        The batch is accepted or rejected as a whole (no partial success), keeping the fields aligned
+        in time.
+        """
+        if not _is_integer_number(timestamp):
+            raise RtdbClientError(
+                CLIENT_ERROR_CODE["InvalidArgument"],
+                "write_snapshot timestamp must be an integer ms epoch",
+            )
+        if not fields:
+            raise RtdbClientError(
+                CLIENT_ERROR_CODE["InvalidArgument"],
+                "write_snapshot fields must contain at least one metric",
+            )
+        points = [
+            WritePoint(metric_name=name, timestamp=int(timestamp), value=value)
+            for name, value in fields.items()
+        ]
+        return self.write_batch(database, points)
+
     def write_line_protocol(self, database: str, body: str) -> WriteBatchResult:
         """Extra method beyond the six JSON methods: write raw Line Protocol text.
 
@@ -275,6 +302,98 @@ class RtdbClient:
             point = item.get("point")
             latest[metric_name] = None if point is None else decode_point(point)
         return latest
+
+    def query_batch(self, database: str, request: Dict[str, Any]) -> Dict[str, Any]:
+        """Batch query (POST /api/v1/query/batch).
+
+        request mirrors the JSON body without db: op plus metricNames and/or tagFilter, optional
+        groupBy and the primitive parameters (start / end / limit / order / exact / before / type /
+        windowMs / timestamps / mode). Returns {"op", "groups": [{"tags", "results"}], "missing"}
+        with each result decoded into the same dataclasses as the single-metric methods.
+        """
+        body: Dict[str, Any] = dict(request)
+        metric_names = body.get("metricNames")
+        if metric_names is not None:
+            if not isinstance(metric_names, list):
+                raise RtdbClientError(
+                    CLIENT_ERROR_CODE["InvalidArgument"],
+                    "query_batch metricNames must be a list",
+                )
+            body["metricNames"] = [_require_metric_name(name) for name in metric_names]
+        body["db"] = _require_database_name(database)
+        response = self._request("POST", "/api/v1/query/batch", body)
+        record = _require_object(response, "query/batch response body")
+        op = record.get("op")
+        if op not in ("range", "last", "count", "aggregate", "at"):
+            raise RtdbClientError(
+                CLIENT_ERROR_CODE["Transport"],
+                "query/batch response op is invalid: %s" % (op,),
+            )
+        raw_groups = record.get("groups")
+        if not isinstance(raw_groups, list):
+            raise RtdbClientError(
+                CLIENT_ERROR_CODE["Transport"],
+                "query/batch response body.groups must be a list",
+            )
+        groups: List[Dict[str, Any]] = []
+        for raw_group in raw_groups:
+            group = _require_object(raw_group, "query/batch group")
+            tags: Dict[str, str] = {}
+            raw_tags = group.get("tags")
+            if raw_tags is not None:
+                for key, value in _require_object(raw_tags, "query/batch group.tags").items():
+                    if not isinstance(value, str):
+                        raise RtdbClientError(
+                            CLIENT_ERROR_CODE["Transport"],
+                            "query/batch group tag values must be strings",
+                        )
+                    tags[key] = value
+            raw_results = group.get("results")
+            if not isinstance(raw_results, list):
+                raise RtdbClientError(
+                    CLIENT_ERROR_CODE["Transport"],
+                    "query/batch group.results must be a list",
+                )
+            results: List[Dict[str, Any]] = []
+            for raw_result in raw_results:
+                item = _require_object(raw_result, "query/batch result")
+                metric_name = item.get("metricName")
+                if not isinstance(metric_name, str):
+                    raise RtdbClientError(
+                        CLIENT_ERROR_CODE["Transport"],
+                        "query/batch result.metricName must be a string",
+                    )
+                decoded: Dict[str, Any] = {"metricName": metric_name}
+                if op == "range":
+                    decoded["series"] = decode_series(
+                        _require_object(item.get("series"), "query/batch result.series")
+                    )
+                elif op == "last":
+                    point = item.get("point")
+                    decoded["point"] = None if point is None else decode_point(point)
+                elif op == "count":
+                    decoded["count"] = _read_integer_field(item, "count")
+                elif op == "aggregate":
+                    windows = item.get("windows")
+                    if not isinstance(windows, list):
+                        raise RtdbClientError(
+                            CLIENT_ERROR_CODE["Transport"],
+                            "query/batch result.windows must be a list",
+                        )
+                    decoded["windows"] = decode_aggregate_windows(windows)
+                else:
+                    points = item.get("points")
+                    if not isinstance(points, list):
+                        raise RtdbClientError(
+                            CLIENT_ERROR_CODE["Transport"],
+                            "query/batch result.points must be a list",
+                        )
+                    decoded["points"] = decode_at_points(points)
+                results.append(decoded)
+            groups.append({"tags": tags, "results": results})
+        raw_missing = record.get("missing")
+        missing = [str(value) for value in raw_missing] if isinstance(raw_missing, list) else []
+        return {"op": op, "groups": groups, "missing": missing}
 
     def query_count(
         self,

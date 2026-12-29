@@ -124,6 +124,154 @@ export interface RetentionSweepResult {
   deletedBytes: number;
 }
 
+/* ---------- Retention policy file (retention.json) ---------- */
+
+/** Per-metric-prefix retention rule stored in `retention.json` */
+export interface RetentionPrefixRule {
+  /** Metric name prefix (UTF-8, 1..512 bytes) */
+  prefix: string;
+  /** Retention days for matching metrics (clamped 0..3650; 0 = keep forever) */
+  retentionDays: number;
+}
+
+/** Parsed `retention.json` policy; `retentionDays` is null when absent/invalid (global default applies) */
+export interface RetentionPolicy {
+  retentionDays: number | null;
+  prefixes: RetentionPrefixRule[];
+}
+
+/** Upper bound of prefix rules accepted from one policy file */
+export const RETENTION_PREFIX_MAX_RULES = 256;
+
+function compareUtf8Text(left: string, right: string): number {
+  return Buffer.compare(Buffer.from(left, 'utf8'), Buffer.from(right, 'utf8'));
+}
+
+function clampPolicyDays(days: number): number {
+  const truncated = Math.trunc(days);
+  return truncated < 0 ? 0 : truncated > 3650 ? 3650 : truncated;
+}
+
+/** Validate and normalize the `prefixes` array of a retention policy (invalid entries are skipped) */
+export function normalizeRetentionPrefixes(input: unknown): RetentionPrefixRule[] {
+  if (!Array.isArray(input)) return [];
+  const byPrefix = new Map<string, number>();
+  for (const item of input) {
+    if (byPrefix.size >= RETENTION_PREFIX_MAX_RULES) break;
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.prefix !== 'string' || entry.prefix.length === 0) continue;
+    if (Buffer.byteLength(entry.prefix, 'utf8') > 512) continue;
+    if (typeof entry.retentionDays !== 'number' || !Number.isFinite(entry.retentionDays) || !Number.isInteger(entry.retentionDays)) {
+      continue;
+    }
+    byPrefix.set(entry.prefix, clampPolicyDays(entry.retentionDays));
+  }
+  return [...byPrefix.entries()]
+    .map(([prefix, retentionDays]) => ({ prefix, retentionDays }))
+    .sort((left, right) =>
+      right.prefix.length - left.prefix.length || compareUtf8Text(left.prefix, right.prefix),
+    );
+}
+
+/**
+ * Read `{databaseDirectory}/retention.json`; returns null when missing, unreadable or not a JSON object.
+ * Invalid `retentionDays` yields `retentionDays: null` while valid prefix rules still apply.
+ */
+export function readRetentionPolicyFile(databaseDirectory: string): RetentionPolicy | null {
+  let text: string;
+  try {
+    text = readFileSync(join(databaseDirectory, 'retention.json'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw toIoError(`Failed to read the retention policy file under ${databaseDirectory}`, error);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  const rawDays = record.retentionDays;
+  const retentionDays =
+    typeof rawDays === 'number' && Number.isFinite(rawDays) && Number.isInteger(rawDays)
+      ? clampPolicyDays(rawDays)
+      : null;
+  return { retentionDays, prefixes: normalizeRetentionPrefixes(record.prefixes) };
+}
+
+/** Canonical single-line JSON of `retention.json` + trailing newline (byte-identical with Go) */
+export function encodeRetentionPolicyFile(retentionDays: number, prefixes: readonly RetentionPrefixRule[]): string {
+  if (prefixes.length === 0) return `{"retentionDays":${retentionDays}}\n`;
+  const ordered = [...prefixes]
+    .map((rule) => ({ prefix: rule.prefix, retentionDays: clampPolicyDays(rule.retentionDays) }))
+    .sort((left, right) => compareUtf8Text(left.prefix, right.prefix));
+  const rules = ordered
+    .map((rule) => `{"prefix":${JSON.stringify(rule.prefix)},"retentionDays":${rule.retentionDays}}`)
+    .join(',');
+  return `{"retentionDays":${retentionDays},"prefixes":[${rules}]}\n`;
+}
+
+/** Write `{databaseDirectory}/retention.json` atomically (tmp + fsync + rename) */
+export function writeRetentionPolicyFile(
+  databaseDirectory: string,
+  retentionDays: number,
+  prefixes: readonly RetentionPrefixRule[],
+): void {
+  const filePath = join(databaseDirectory, 'retention.json');
+  const temporaryFilePath = `${filePath}.tmp`;
+  const content = encodeRetentionPolicyFile(retentionDays, prefixes);
+  try {
+    mkdirSync(databaseDirectory, { recursive: true });
+    const fileDescriptor = openSync(temporaryFilePath, 'w');
+    try {
+      const bytes = Buffer.from(content, 'utf8');
+      let written = 0;
+      while (written < bytes.length) {
+        const chunk = writeSync(fileDescriptor, bytes, written, bytes.length - written, written);
+        if (chunk <= 0) throw new Error('write made no progress');
+        written += chunk;
+      }
+      fsyncSync(fileDescriptor);
+    } finally {
+      closeSync(fileDescriptor);
+    }
+    renameSync(temporaryFilePath, filePath);
+  } catch (error) {
+    try {
+      unlinkSync(temporaryFilePath);
+    } catch {
+      // Cleanup failure does not affect the main flow (the temporary file is ignored by scanners)
+    }
+    throw toIoError(`Failed to write the retention policy file ${filePath}`, error);
+  }
+}
+
+/**
+ * Effective retention days for one metric: the longest matching prefix rule wins; otherwise the
+ * database-level `retentionDays` override, otherwise `fallbackDays` (global default).
+ */
+export function effectiveRetentionDays(
+  policy: RetentionPolicy | null,
+  metricName: string,
+  fallbackDays: number,
+): number {
+  if (policy !== null && policy.prefixes.length > 0) {
+    let matched = -1;
+    let matchedDays = 0;
+    for (const rule of policy.prefixes) {
+      if (rule.prefix.length > matched && metricName.startsWith(rule.prefix)) {
+        matched = rule.prefix.length;
+        matchedDays = rule.retentionDays;
+      }
+    }
+    if (matched >= 0) return matchedDays;
+  }
+  return policy?.retentionDays ?? fallbackDays;
+}
+
 /* ---------- Expiration test (pure functions) ---------- */
 
 /**

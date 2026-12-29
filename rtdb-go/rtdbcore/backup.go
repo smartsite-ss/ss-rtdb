@@ -127,12 +127,14 @@ func (e *Engine) sweepDatabase(ctx context.Context, database string) (RetentionS
 	e.writeMu.Lock()
 	context, hasContext := e.existingDatabase(database)
 	retentionDays := e.options.RetentionDays
+	var prefixes []retention.PrefixRule
 	if hasContext {
 		retentionDays = e.effectiveRetentionDays(context)
+		prefixes = append([]retention.PrefixRule(nil), context.retentionPrefixes...)
 	}
 	e.writeMu.Unlock()
 	result.RetentionDays = retentionDays
-	if retentionDays <= 0 {
+	if retentionDays <= 0 && len(prefixes) == 0 {
 		return result, nil
 	}
 
@@ -141,11 +143,46 @@ func (e *Engine) sweepDatabase(ctx context.Context, database string) (RetentionS
 	if err != nil {
 		return result, err
 	}
-	excluded := []uint32{format.DateNumberFromTimestamp(nowMs)}
+	excludedSet := map[uint32]struct{}{format.DateNumberFromTimestamp(nowMs): {}}
 	if activeDay, ok := e.activeSegmentDay(database); ok {
-		excluded = append(excluded, activeDay)
+		excludedSet[activeDay] = struct{}{}
 	}
-	candidates := retention.PlanExpiredDayDirectories(days, retentionDays, nowMs, excluded)
+	policy := retention.RetentionPolicy{RetentionDays: &retentionDays, Prefixes: prefixes}
+	candidates := make([]uint32, 0)
+	for _, dateNumber := range days {
+		if _, skip := excludedSet[dateNumber]; skip {
+			continue
+		}
+		if retention.IsDayDirectoryExpired(dateNumber, retentionDays, nowMs) {
+			candidates = append(candidates, dateNumber)
+			continue
+		}
+		if len(prefixes) == 0 {
+			continue
+		}
+		// Prefix rules can expire only part of a day: only delete the whole day online when every
+		// metric in it has expired under its own effective retention; partial expiry needs compact.
+		snapshot, snapshotErr := store.LoadDayMetrics(store.DayMetricsLoadOptions{
+			DataDir:    e.dataDir,
+			Database:   database,
+			DateNumber: dateNumber,
+			Persist:    false,
+		})
+		if snapshotErr != nil || len(snapshot.Metrics) == 0 {
+			continue
+		}
+		allExpired := true
+		for _, metric := range snapshot.Metrics {
+			if !retention.IsDayDirectoryExpired(dateNumber, retention.EffectiveRetentionDays(policy, metric, retentionDays), nowMs) {
+				allExpired = false
+				break
+			}
+		}
+		if allExpired {
+			candidates = append(candidates, dateNumber)
+		}
+	}
+	sort.Slice(candidates, func(left, right int) bool { return candidates[left] < candidates[right] })
 
 	for _, dateNumber := range candidates {
 		dayDirectory := retention.DayDirectoryPath(e.dataDir, database, dateNumber)
@@ -283,7 +320,7 @@ func (e *Engine) Backup(ctx context.Context, database string, targetDir string, 
 		SourceDirectory: sourceDirectory,
 		TargetDirectory: targetDirectory,
 		DateNumbers:     days,
-		RootFileNames:   []string{retention.RetentionFileName, retention.QualityFileName},
+		RootFileNames:   []string{retention.RetentionFileName, retention.QualityFileName, store.MetricAliasesFileName},
 	})
 	if err != nil {
 		return BackupResult{}, err
@@ -374,7 +411,7 @@ func (e *Engine) Restore(ctx context.Context, targetDir string, database string)
 			SourceDirectory: sourceDirectory,
 			TargetDirectory: targetDirectory,
 			DateNumbers:     manifest.Days,
-			RootFileNames:   []string{retention.RetentionFileName, retention.QualityFileName},
+			RootFileNames:   []string{retention.RetentionFileName, retention.QualityFileName, store.MetricAliasesFileName},
 		})
 		if err != nil {
 			return RestoreResult{}, err
@@ -408,6 +445,10 @@ func (e *Engine) Restore(ctx context.Context, targetDir string, database string)
 		}
 	}
 	e.invalidateReadState(database)
+	// Aliases may have been replaced/merged with the backup; drop the cached map.
+	e.aliasMu.Lock()
+	delete(e.metricAliases, database)
+	e.aliasMu.Unlock()
 	// The restored directory set may differ from the backup's metrics.json (merge) or its day
 	// fingerprints may have changed during recovery: rebuild the database-level metadata eagerly.
 	e.tryRefreshDatabaseMetricsLocked(database)
