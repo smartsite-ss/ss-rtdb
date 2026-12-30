@@ -418,6 +418,12 @@ function tagsText(metric: RtdbMetricSummary): string {
   return entries.length === 0 ? '—' : entries.join(', ');
 }
 
+/** Display name from `metrics.json` for selectors, falling back to the metric name when unset */
+function metricDisplayName(metricName: string): string {
+  const label = metadataByMetric.value[metricName]?.label;
+  return label !== undefined && label.trim().length > 0 ? label : metricName;
+}
+
 async function selectDatabase(): Promise<void> {
   clearPreview();
   latestByMetric.value = {};
@@ -561,6 +567,7 @@ function exportMetricsCsv(): void {
     t('metrics.csv.firstMs'),
     t('metrics.csv.lastPoint'),
     t('metrics.csv.lastMs'),
+    t('metrics.column.label'),
   ];
   const rows = metrics.value.map((metric) => [
     database,
@@ -570,6 +577,7 @@ function exportMetricsCsv(): void {
     metric.firstTs,
     formatDateTimeWithOffset(metric.lastTs),
     metric.lastTs,
+    metadataByMetric.value[metric.metricName]?.label ?? '',
   ]);
   const stamp = formatDateTime(Date.now()).replaceAll(/[: ]/g, '-');
   const safeDatabase = database.replaceAll(/[^A-Za-z0-9._-]+/g, '_');
@@ -848,8 +856,13 @@ watch(
             @change="onMetricSelect"
           >
             <option value="">{{ t('metrics.notSelected') }}</option>
-            <option v-for="metric in metrics" :key="metric.metricName" :value="metric.metricName">
-              {{ metric.metricName }}
+            <option
+              v-for="metric in metrics"
+              :key="metric.metricName"
+              :value="metric.metricName"
+              :title="metric.metricName"
+            >
+              {{ metricDisplayName(metric.metricName) }}
             </option>
           </select>
         </div>
@@ -974,6 +987,7 @@ watch(
       :client="client"
       :database="selectedDatabase"
       :metric="dialogMetric"
+      :label="metadataByMetric[dialogMetric.metricName]?.label ?? ''"
       @close="dialogMetric = null"
     />
 

@@ -43,6 +43,8 @@ const props = defineProps<{
   client: RtdbAdminApiClient;
   database: string;
   metric: RtdbMetricSummary;
+  /** Display label from `{database}/metrics.json`, exported as the CSV Label column */
+  label: string;
 }>();
 
 const emit = defineEmits<{ close: [] }>();
@@ -138,6 +140,7 @@ function exportCsv(): void {
     t('metrics.csv.value'),
     t('metrics.csv.typeVt'),
     t('metrics.csv.quality'),
+    t('metrics.column.label'),
   ];
   const rows = current.points.map((point) => [
     point.t,
@@ -145,6 +148,7 @@ function exportCsv(): void {
     point.v,
     point.vt,
     point.q ?? null,
+    props.label,
   ]);
   const stamp = formatDateTime(Date.now()).replaceAll(/[: ]/g, '-');
   const safeMetric = props.metric.metricName.replaceAll(/[^A-Za-z0-9._-]+/g, '_');
